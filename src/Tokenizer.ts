@@ -627,22 +627,26 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 }
               }
 
-              // paragraph continuation unless last line was a different block level element
+              // paragraph continuation unless last line was a different block level element.
+              // A lazy last line was paragraph text, and cutting the item indent off it
+              // could make it look like the start of a block, so it is not checked
               const indented = lastBlock.replace(this.rules.other.tabCharGlobal, '    ').search(this.rules.other.nonSpaceChar) >= 4;
-              if (indented && textCol < 0) { // indented code block
-                break;
-              }
-              if (fencesBeginRegex.test(lastBlock)) {
-                break;
-              }
-              if (headingBeginRegex.test(lastBlock)) {
-                break;
-              }
-              if (htmlBeginRegex.test(lastBlock)) {
-                break;
-              }
-              if (hrRegex.test(lastBlock)) {
-                break;
+              if (!lineIsLazy) {
+                if (indented && textCol < 0) { // indented code block
+                  break;
+                }
+                if (fencesBeginRegex.test(lastBlock)) {
+                  break;
+                }
+                if (headingBeginRegex.test(lastBlock)) {
+                  break;
+                }
+                if (htmlBeginRegex.test(lastBlock)) {
+                  break;
+                }
+                if (hrRegex.test(lastBlock)) {
+                  break;
+                }
               }
               if (!this.options.pedantic && !lineIsLazy) {
                 // `line` is relative to the item content, so a block on it can be indented up to 3 spaces whatever
@@ -658,7 +662,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               // list indentation is removed. Keep it in the paragraph.
               const setextContinuation = !this.options.pedantic
                 && this.rules.other.listSetextUnderline.test(nextLine)
-                && (indented || (!nextLine.includes('\t') && this.rules.block.lheading.test(`${line}\n${nextLine}`)));
+                && (indented || lineIsLazy || (!nextLine.includes('\t') && this.rules.block.lheading.test(`${line}\n${nextLine}`)));
               // After indented paragraph text, indent it past where a block could start
               let continuation = setextContinuation
                 ? ' '.repeat(indented ? textPad : 4) + nextLine.trimStart()
