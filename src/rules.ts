@@ -386,6 +386,10 @@ const emStrongRDelimAst = edit(emStrongRDelimAstCore, 'gu')
   .getRegex();
 
 const emStrongRDelimAstGfm = edit(emStrongRDelimAstCore, 'gu')
+  .replace(/\(\?=\[\\s\]\|\$\)/g, '(?=~*(?:[\\s]|$))')
+  .replace(/\(\?=punctSpace\|\$\)/g, '(?=~*(?:punctSpace|$))')
+  .replace(/\(\?=notPunctSpace\)/g, `(?=~*${_notPunctuationOrSpace.source})`)
+  .replace(/\(\?=punct\)/g, '(?=~*punct)')
   .replace(/notPunctSpace/g, _notPunctuationOrSpaceGfmStrongEm)
   .replace(/punctSpace/g, _punctuationOrSpaceGfmStrongEm)
   .replace(/punct/g, _punctuationGfmStrongEm)
