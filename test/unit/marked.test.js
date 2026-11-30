@@ -22,6 +22,12 @@ describe('marked unit', () => {
     });
   });
 
+  describe('blockquote ordered list lazy continuation', () => {
+    it('keeps the lazy line in the quoted list item without throwing', () => {
+      assert.strictEqual(marked.parse('- a\n  > 2. b\nc'), '<ul>\n<li>a<blockquote>\n<ol start="2">\n<li>b\nc</li>\n</ol>\n</blockquote>\n</li>\n</ul>\n');
+    });
+  });
+
   describe('rejected table paragraph continuation', () => {
     it('keeps one inline queue entry so emphasis can cross the rejected table header', () => {
       assert.strictEqual(marked.parse('*a\nb|c\n-|-|-*'), '<p><em>a\nb|c\n-|-|-</em></p>\n');
