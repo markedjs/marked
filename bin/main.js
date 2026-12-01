@@ -68,18 +68,20 @@ export async function main(nodeProcess) {
     let config;
     let opt;
     let noclobber;
+    let argValue;
 
     function getArg() {
       let arg = argv.shift();
+      argValue = undefined;
 
       if (arg.indexOf('--') === 0) {
         // e.g. --opt
-        arg = arg.split('=');
-        if (arg.length > 1) {
+        const eqIndex = arg.indexOf('=');
+        if (eqIndex !== -1) {
           // e.g. --opt=val
-          argv.unshift(arg.slice(1).join('='));
+          argValue = arg.slice(eqIndex + 1);
+          arg = arg.slice(0, eqIndex);
         }
-        arg = arg[0];
       } else if (arg[0] === '-') {
         if (arg.length > 2) {
           // e.g. -abc
@@ -97,20 +99,34 @@ export async function main(nodeProcess) {
       return arg;
     }
 
+    function getOptionValue(option) {
+      if (argValue !== undefined) {
+        return argValue;
+      }
+      if (argv.length === 0) {
+        throw new Error(`marked: option '${option}' requires an argument`);
+      }
+      return argv.shift();
+    }
+
     while (argv.length) {
+      if (argv[0] === '--') {
+        files.push(...argv.slice(1));
+        break;
+      }
       arg = getArg();
       switch (arg) {
         case '-o':
         case '--output':
-          output = argv.shift();
+          output = getOptionValue(arg);
           break;
         case '-i':
         case '--input':
-          input = argv.shift();
+          input = getOptionValue(arg);
           break;
         case '-s':
         case '--string':
-          string = argv.shift();
+          string = getOptionValue(arg);
           break;
         case '-t':
         case '--tokens':
@@ -118,7 +134,7 @@ export async function main(nodeProcess) {
           break;
         case '-c':
         case '--config':
-          config = argv.shift();
+          config = getOptionValue(arg);
           break;
         case '-n':
         case '--no-clobber':
@@ -133,17 +149,19 @@ export async function main(nodeProcess) {
         default:
           if (arg.indexOf('--') === 0) {
             opt = camelize(arg.replace(/^--(no-)?/, ''));
-            if (!(opt in marked.defaults)) {
+            if (!Object.hasOwn(marked.defaults, opt)) {
               continue;
             }
             if (arg.indexOf('--no-') === 0) {
               cliOptions[opt] = typeof marked.defaults[opt] !== 'boolean'
                 ? null
                 : false;
+            } else if (typeof marked.defaults[opt] === 'boolean') {
+              cliOptions[opt] = argValue === undefined
+                ? true
+                : argValue !== 'false';
             } else {
-              cliOptions[opt] = typeof marked.defaults[opt] !== 'boolean'
-                ? argv.shift()
-                : true;
+              cliOptions[opt] = getOptionValue(arg);
             }
           } else {
             files.push(arg);
@@ -287,11 +305,12 @@ export async function main(nodeProcess) {
     await start(nodeProcess.argv.slice(2));
     nodeProcess.exit(0);
   } catch(err) {
-    if (err.code === 'ENOENT') {
-      nodeProcess.stderr.write('marked: ' + err.path + ': No such file or directory');
-    } else {
-      nodeProcess.stderr.write(err.message);
-    }
+    const message = err.code === 'ENOENT'
+      ? 'marked: ' + err.path + ': No such file or directory'
+      : err.message;
+    await new Promise(resolve => {
+      nodeProcess.stderr.write(message, resolve);
+    });
     return nodeProcess.exit(1);
   }
 }
