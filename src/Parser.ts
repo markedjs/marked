@@ -24,7 +24,7 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
   /**
    * Static Parse Method
    */
-  static parse<ParserOutput = string, RendererOutput = string>(tokens: Token[], options?: MarkedOptions<ParserOutput, RendererOutput>) {
+  static parse<ParserOutput = string, RendererOutput = string>(tokens: Token[], options?: MarkedOptions<ParserOutput, RendererOutput>): NoInfer<ParserOutput> {
     const parser = new _Parser<ParserOutput, RendererOutput>(options);
     return parser.parse(tokens);
   }
@@ -32,7 +32,7 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
   /**
    * Static Parse Inline Method
    */
-  static parseInline<ParserOutput = string, RendererOutput = string>(tokens: Token[], options?: MarkedOptions<ParserOutput, RendererOutput>) {
+  static parseInline<ParserOutput = string, RendererOutput = string>(tokens: Token[], options?: MarkedOptions<ParserOutput, RendererOutput>): NoInfer<ParserOutput> {
     const parser = new _Parser<ParserOutput, RendererOutput>(options);
     return parser.parseInline(tokens);
   }
@@ -48,9 +48,10 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
       const anyToken = tokens[i];
 
       // Run any renderer extensions
-      if (this.options.extensions?.renderers?.[anyToken.type]) {
+      const rendererExt = this.options.extensions?.renderers;
+      if (rendererExt && Object.hasOwn(rendererExt, anyToken.type) && rendererExt[anyToken.type]) {
         const genericToken = anyToken as Tokens.Generic;
-        const ret = this.options.extensions.renderers[genericToken.type].call({ parser: this }, genericToken);
+        const ret = rendererExt[genericToken.type].call({ parser: this }, genericToken);
         if (ret !== false || !['space', 'hr', 'heading', 'code', 'table', 'blockquote', 'list', 'checkbox', 'html', 'def', 'paragraph', 'text'].includes(genericToken.type)) {
           out += ret === false ? '' : ret ?? '';
           continue;
@@ -135,8 +136,9 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
       const anyToken = tokens[i];
 
       // Run any renderer extensions
-      if (this.options.extensions?.renderers?.[anyToken.type]) {
-        const ret = this.options.extensions.renderers[anyToken.type].call({ parser: this }, anyToken);
+      const rendererExt = this.options.extensions?.renderers;
+      if (rendererExt && Object.hasOwn(rendererExt, anyToken.type) && rendererExt[anyToken.type]) {
+        const ret = rendererExt[anyToken.type].call({ parser: this }, anyToken);
         if (ret !== false || !['escape', 'html', 'link', 'image', 'checkbox', 'strong', 'em', 'codespan', 'br', 'del', 'text'].includes(anyToken.type)) {
           out += ret === false ? '' : ret ?? '';
           continue;
