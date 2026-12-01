@@ -1106,7 +1106,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     if (!nextChar || !prevChar || prevPunct) {
       // unicode Regex counts emoji as 1 char; spread into array for proper count (used multiple times below)
       const lLength = [...match[0]].length - 1;
-      let rDelim, rLength, delimTotal = lLength, midDelimTotal = 0;
+      let rDelim, rLength, delimTotal = lLength, midDelimTotal = 0, pendingOpeners = 0;
 
       // Rules 9-10 count the whole run, and also apply when the opener could
       // close as well (`a*b**`, where `*` is both left- and right-flanking).
@@ -1138,8 +1138,20 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         if (match[3] || match[4]) { // found another Left Delim
           delimTotal += rLength;
           continue;
-        } else if (match[5] || match[6] || (openerCanClose && closesRun)) { // either Left or Right Delim
-          if (runLength % 3 && !((runLength + rLength) % 3)) { // CommonMark Emphasis Rules 9-10
+        }
+
+        const runCloserLength = rLength;
+        let used = 0;
+        if (pendingOpeners && (pendingOpeners + rLength) % 3) {
+          used = Math.min(pendingOpeners, rLength);
+          pendingOpeners -= used;
+          midDelimTotal -= used;
+          rLength -= used;
+          if (!rLength) continue;
+        }
+
+        if (match[5] || match[6] || (openerCanClose && closesRun)) { // either Left or Right Delim
+          if (runLength % 3 && !((runLength + runCloserLength) % 3)) { // CommonMark Emphasis Rules 9-10
             if (midRun && (match[5] || match[6])) {
               // A delimiter that can also open and cannot close this run
               // opens its own span; a later closer pairs with it, not with a
@@ -1147,6 +1159,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               break;
             }
             midDelimTotal += rLength;
+            pendingOpeners += rLength;
             continue;
           }
         }
@@ -1159,7 +1172,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         rLength = Math.min(rLength, rLength + delimTotal + midDelimTotal);
         // char length can be >1 for unicode characters;
         const lastCharLength = [...match[0]][0].length;
-        const raw = src.slice(0, lLength + match.index + lastCharLength + rLength);
+        const raw = src.slice(0, lLength + match.index + lastCharLength + used + rLength);
 
         // Create `em` if smallest delimiter has odd char count. *a***
         if (Math.min(lLength, rLength) % 2) {
