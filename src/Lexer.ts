@@ -25,6 +25,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     /** Length of the suffix starting at the last '>' in the current inline run. */
     tagCloserSuffixLength: number;
     top: boolean;
+    /** lexing the content of a block quote, whose nested markers the outermost one has expanded */
+    inBlockquote: boolean;
     /** the last block token lexed in the current block run, so a tokenizer can check the token before it */
     lastToken?: Token;
   };
@@ -50,6 +52,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       linkParenPossible: true,
       tagCloserSuffixLength: 0,
       top: true,
+      inBlockquote: false,
     };
 
     const rules = {
@@ -95,6 +98,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    */
   static lexInline<ParserOutput = string, RendererOutput = string>(src: string, options?: MarkedOptions<ParserOutput, RendererOutput>) {
     const lexer = new _Lexer<ParserOutput, RendererOutput>(options);
+    if (src.includes('\r')) {
+      src = src.replace(other.carriageReturn, '\n');
+    }
     return lexer.inlineTokens(src);
   }
 
@@ -354,7 +360,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     for (const match of text.matchAll(this.tokenizer.rules.inline.reflinkSearch)) {
       const match0 = match[0];
       const refStart = match0.lastIndexOf('[');
-      if (match0.charAt(0) === '!' || !Object.hasOwn(this.tokens.links, normalizeLabel(match0.slice(refStart + 1, -1)))) {
+      if (match0.charAt(0) === '!' || !Object.hasOwn(this.tokens.links, normalizeLabel(match0.slice(refStart + 1, -1), this.options.pedantic))) {
         continue;
       }
       // a candidate holding a link is not a link either, so it does not count
@@ -657,7 +663,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       const reflinkSearch = this.tokenizer.rules.inline.reflinkSearch;
       const maskReflink = (match0: string): string => {
         const refStart = match0.lastIndexOf('[');
-        if (!Object.hasOwn(this.tokens.links, normalizeLabel(match0.slice(refStart + 1, -1)))) {
+        if (!Object.hasOwn(this.tokens.links, normalizeLabel(match0.slice(refStart + 1, -1), this.options.pedantic))) {
           return match0;
         }
         // CommonMark: "Links may not contain other links, at any level of
