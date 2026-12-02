@@ -396,16 +396,22 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
   private onError(silent: boolean, async: boolean) {
     return (error: unknown): string | Promise<string> => {
       const e = error instanceof Error ? error : new Error(String(error));
-      e.message += '\nPlease report this to https://github.com/markedjs/marked.';
+      const message = e.message + '\nPlease report this to https://github.com/markedjs/marked.';
 
       if (silent) {
         const msg = '<p>An error occurred:</p><pre>'
-          + escapeHtmlEntities(e.message + '', true)
+          + escapeHtmlEntities(message, true)
           + '</pre>';
         if (async) {
           return Promise.resolve(msg);
         }
         return msg;
+      }
+
+      try {
+        e.message = message;
+      } catch {
+        // A read-only message must not replace the original error.
       }
 
       if (async) {
