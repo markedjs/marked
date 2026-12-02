@@ -384,6 +384,34 @@ describe('Hooks', () => {
     assert.strictEqual(html3.trim(), '<p><em>italic</em></p>');
   });
 
+  it('keeps async hook options and block mode scoped to each parse', async() => {
+    let resume;
+    const paused = new Promise(resolve => { resume = resolve; });
+    marked.use({
+      async: true,
+      hooks: {
+        async preprocess(markdown) {
+          if (markdown.startsWith('first')) {
+            await paused;
+            this.options.breaks = true;
+          }
+          return markdown;
+        },
+        postprocess(html) {
+          return html.trim() + (this.block ? ' [block]' : ' [inline]');
+        },
+      },
+    });
+
+    const block = marked.parse('first\nline');
+    const inline = marked.parseInline('second');
+    resume();
+
+    const [blockHtml, inlineHtml] = await Promise.all([block, inline]);
+    assert.strictEqual(blockHtml, '<p>first<br>line</p> [block]');
+    assert.strictEqual(inlineHtml, 'second [inline]');
+  });
+
   it('should pass block=true to provideLexer when called from parse', () => {
     let receivedBlock;
     marked.use({

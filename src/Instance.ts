@@ -250,34 +250,36 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
           }
           const prevHook = hooks[hooksProp] as UnknownFunction;
           if (_Hooks.passThroughHooks.has(prop)) {
+            const respectAsync = _Hooks.passThroughHooksRespectAsync.has(prop);
             // @ts-expect-error cannot type hook function dynamically
-            hooks[hooksProp] = (arg: unknown) => {
-              if (hooks.options.async && _Hooks.passThroughHooksRespectAsync.has(prop)) {
+            hooks[hooksProp] = function(this: _Hooks<ParserOutput, RendererOutput>, arg: unknown) {
+              const context = respectAsync ? this : hooks;
+              if (respectAsync && context.options.async) {
                 return (async() => {
-                  const ret = await hooksFunc.call(hooks, arg);
-                  return prevHook.call(hooks, ret);
+                  const ret = await hooksFunc.call(context, arg);
+                  return prevHook.call(context, ret);
                 })();
               }
 
-              const ret = hooksFunc.call(hooks, arg);
-              return prevHook.call(hooks, ret);
+              const ret = hooksFunc.call(context, arg);
+              return prevHook.call(context, ret);
             };
           } else {
             // @ts-expect-error cannot type hook function dynamically
-            hooks[hooksProp] = (...args: unknown[]) => {
-              if (hooks.options.async) {
+            hooks[hooksProp] = function(this: _Hooks<ParserOutput, RendererOutput>, ...args: unknown[]) {
+              if (this.options.async) {
                 return (async() => {
-                  let ret = await hooksFunc.apply(hooks, args);
+                  let ret = await hooksFunc.apply(this, args);
                   if (ret === false) {
-                    ret = await prevHook.apply(hooks, args);
+                    ret = await prevHook.apply(this, args);
                   }
                   return ret;
                 })();
               }
 
-              let ret = hooksFunc.apply(hooks, args);
+              let ret = hooksFunc.apply(this, args);
               if (ret === false) {
-                ret = prevHook.apply(hooks, args);
+                ret = prevHook.apply(this, args);
               }
               return ret;
             };
@@ -348,6 +350,11 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
       }
 
       if (opt.hooks) {
+        // Keep the per-call state of standard hooks across awaits. Custom
+        // subclasses may use private fields on their original instance.
+        if (opt.async && Object.getPrototypeOf(opt.hooks) === _Hooks.prototype) {
+          opt.hooks = Object.create(opt.hooks) as _Hooks<ParserOutput, RendererOutput>;
+        }
         opt.hooks.options = opt;
         opt.hooks.block = blockType;
       }
