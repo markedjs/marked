@@ -412,6 +412,28 @@ describe('Hooks', () => {
     assert.strictEqual(inlineHtml, 'second [inline]');
   });
 
+  it('should provide the current parse context to a synchronous mask in async mode', async() => {
+    const blocks = new Set();
+    marked.use({
+      hooks: {
+        emStrongMask(src) {
+          blocks.add(this.block);
+          return this.options.breaks
+            ? src.replace(/\$[^$]+\$/g, match => `[${'a'.repeat(match.length - 2)}]`)
+            : src;
+        },
+      },
+    });
+
+    const markdown = '_The formula is $a_ b=c_ d$._';
+    const options = { async: true, breaks: true };
+    assert.strictEqual(await marked.parseInline(markdown, options), '<em>The formula is $a_ b=c_ d$.</em>');
+    assert.deepStrictEqual(blocks, new Set([false]));
+    blocks.clear();
+    assert.strictEqual(await marked.parse(markdown, options), '<p><em>The formula is $a_ b=c_ d$.</em></p>\n');
+    assert.deepStrictEqual(blocks, new Set([true]));
+  });
+
   it('should pass block=true to provideLexer when called from parse', () => {
     let receivedBlock;
     marked.use({

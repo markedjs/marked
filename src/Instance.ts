@@ -252,8 +252,9 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
           if (_Hooks.passThroughHooks.has(prop)) {
             const respectAsync = _Hooks.passThroughHooksRespectAsync.has(prop);
             // @ts-expect-error cannot type hook function dynamically
-            hooks[hooksProp] = function(this: _Hooks<ParserOutput, RendererOutput>, arg: unknown) {
-              const context = respectAsync ? this : hooks;
+            hooks[hooksProp] = function(this: _Hooks<ParserOutput, RendererOutput> | { lexer: _Lexer<ParserOutput, RendererOutput> }, arg: unknown) {
+              // emStrongMask is called with a lexer receiver.
+              const context = this && !('options' in this) ? this.lexer.options.hooks ?? hooks : this ?? hooks;
               if (respectAsync && context.options.async) {
                 return (async() => {
                   const ret = await hooksFunc.call(context, arg);
