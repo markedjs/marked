@@ -205,3 +205,41 @@ renderExact: true
  b]
 
 [ascii b]: /ascii
+
+---
+
+[ case30 ] [case30]
+
+[ case30 ]: /distinct
+[case30]: /ascii
+
+---
+
+[ case31 ] [case31]
+
+[case31]: /ascii
+
+---
+
+[ case32 ] [case32]
+
+[ case32 ]: /distinct
+
+---
+
+[ case33 ] [case33]
+
+[ case33 ]: /ascii
+
+---
+
+[	case34	] [case34]
+
+[	case34	]: /ascii
+
+---
+
+[ case35 ] [case35]
+
+[ case35 ]: /distinct
+[case35]: /ascii
