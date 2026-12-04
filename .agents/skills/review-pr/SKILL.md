@@ -3,10 +3,10 @@ name: review-pr
 description: >-
   Review pull requests in the marked repository for code bugs, test quality and
   passing status, proper test format (paired .md/.html in test/specs/new and
-  unit tests only when spec tests won't work), benchmark parity against master,
-  duplicate CommonMark/GFM tests, failure of new tests on master, and output
-  compliance against CommonMark, GFM, and Original markdown.pl. Use when the
-  user asks to review a marked PR, branch, or diff.
+  unit tests only when spec tests won't work), benchmark and npm bundle size
+  parity against master, duplicate CommonMark/GFM tests, failure of new tests
+  on master, and output compliance against CommonMark, GFM, and Original
+  markdown.pl. Use when the user asks to review a marked PR, branch, or diff.
 ---
 
 # Review Marked PR
@@ -129,7 +129,23 @@ If the difference is close (~3-5%) or noisy, run 2-3 times on each and compare m
 
 ---
 
-## 6. Verify New/Updated Tests Fail on `master`
+## 6. Bundled npm Code Size Against `master`
+
+Both `<base-wt>` and `<pr-dir>` already have freshly built `lib/` and `man/` artifacts from running `npm run bench` above (if not, run `npm run build` in both). Compare the bundled code and npm package size between `<base-wt>` and `<pr-dir>`:
+
+```bash
+node -e "const fs=require('node:fs'), zlib=require('node:zlib'), {execSync}=require('node:child_process'); function stats(d){ const esm=fs.readFileSync(d+'/lib/marked.esm.js'), umd=fs.readFileSync(d+'/lib/marked.umd.js'), pack=JSON.parse(execSync('npm pack --dry-run --json', {cwd:d, encoding:'utf8'}))[0]; return { esmMin:esm.length, esmGz:zlib.gzipSync(esm).length, umdMin:umd.length, umdGz:zlib.gzipSync(umd).length, packSize:pack.size, unpacked:pack.unpackedSize, files:pack.entryCount }; } console.table({ base: stats('<base-wt>'), pr: stats('<pr-dir>') });"
+```
+
+Check:
+
+- **Lean npm bundle**: the bundled code shipped to npm (`files`: `bin/`, `lib/`, `man/`) must stay lean and should not increase disproportionately to the PR's scope.
+- **No unexpected packaged files**: verify `npm pack --dry-run --json` (`entryCount` / `files` list) does not pull unexpected extra files into the published package.
+- **Flag disproportionate growth**: flag noticeable bundle growth (e.g., `> ~1 KB` minified or `> ~500 B` gzipped in `lib/marked.esm.js` / `lib/marked.umd.js`, or an unjustified jump in npm tarball/unpacked size) — inspect for bloated regexes, large inline lookup tables, duplicated helpers, or unnecessary abstractions, and request a leaner implementation unless the increase is strictly justified by a required CommonMark/GFM spec feature.
+
+---
+
+## 7. Verify New/Updated Tests Fail on `master`
 
 After running the clean `master` benchmark in `<base-wt>`, copy ONLY the PR's added/modified test files (`test/specs/...`, `test/unit/...`) from `<pr-dir>` into `<base-wt>` (leave `src/` untouched on `<base>`).
 
@@ -145,7 +161,7 @@ npm run test:unit
 
 ---
 
-## 7. Cleanup
+## 8. Cleanup
 
 Remove all temporary worktrees and verify the main repository is clean:
 
@@ -158,7 +174,7 @@ Run `npm run build:reset` in `<main-repo>` if generated `lib/` or `public/` file
 
 ---
 
-## 8. Output Structured Review Report
+## 9. Output Structured Review Report
 
 Present a concise Markdown report in chat with these sections (do **not** post to GitHub unless the user explicitly asks):
 
@@ -173,7 +189,9 @@ Present a concise Markdown report in chat with these sections (do **not** post t
    - GFM output compliance
    - Pedantic (`Markdown.pl`) output compliance
    - `npm run bench` parity vs `master`
+   - Bundled npm code size vs `master` (`lib/marked.esm.js`, `lib/marked.umd.js`, `npm pack`)
    - New/updated tests fail on `master`
 3. **Code & Bug Findings**: file paths, line numbers, severity, and concrete fix suggestions (or "None").
 4. **Test & Spec Output Findings**: details on any duplicate tests, reference parser diffs, or `master` failure checks.
 5. **Benchmark Comparison**: table comparing `master` vs PR (`marked ms`, `commonmark ms`, `% slower than commonmark`).
+6. **Bundle Size Comparison**: table comparing `master` vs PR (`lib/marked.esm.js` minified & gzipped, `lib/marked.umd.js` minified & gzipped, and `npm pack` tarball & unpacked sizes with deltas).
