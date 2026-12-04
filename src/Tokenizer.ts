@@ -10,6 +10,7 @@ import {
   trimTrailingBlankLines,
   cachedLastPossibleEmStrongCloserIndex,
   cachedLastPossibleDelCloserIndex,
+  registeredDefTokens,
 } from './helpers.ts';
 import type { Rules } from './rules.ts';
 import type { _Lexer } from './Lexer.ts';
@@ -155,6 +156,15 @@ function isLabelEndInsideToken(src: string, label: string, labelStart: number, r
     i += token[0].length - 1;
   }
   return false;
+}
+
+function countLines(str: string): number {
+  let lines = 1;
+  let idx = -1;
+  while ((idx = str.indexOf('\n', idx + 1)) !== -1) {
+    lines++;
+  }
+  return lines;
 }
 
 /**
@@ -370,32 +380,216 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           }
           break;
         } else if (lastToken?.type === 'list') {
-          // include continuation in nested list
-          const oldToken = lastToken as Tokens.List;
-          const newText = oldToken.raw + '\n' + lines.join('\n');
-          // Re-lex within this blockquote, not after the outer block run's lastToken
-          this.lexer.state.inBlockquote = true;
-          this.lexer.state.lastToken = tokens.at(-2);
-          const newToken = this.list(newText)!;
-          this.lexer.state.top = top;
-          this.lexer.state.inBlockquote = outerInBlockquote;
-          this.lexer.state.lastToken = outerLastToken;
-          tokens[tokens.length - 1] = newToken;
-
-          // The list raw has no '>' markers, so it cannot be cut out of `raw`.
-          // Count the continuation lines the list took and add those lines instead.
-          const consumedCount = newToken.raw.length > oldToken.raw.length
-            ? newText.slice(oldToken.raw.length + 1, newToken.raw.length).split('\n').length
-            : 0;
-          if (consumedCount > 0) {
-            const consumed = lines.slice(0, consumedCount).join('\n');
-            raw = `${raw}\n${consumed}`;
-            text = `${text}\n${consumed}`;
+          // A lazy continuation line has no '>' marker, so it can only continue
+          // an open paragraph inside the list — never open a nested list or other
+          // block (CommonMark §5.1).
+          let lazyEnd = 0;
+          while (lazyEnd < lines.length
+            && !this.rules.other.blockquoteStart.test(lines[lazyEnd])
+            && !this.rules.other.blankLine.test(lines[lazyEnd])) {
+            lazyEnd++;
           }
-          lines = lines.slice(consumedCount);
+          if (lazyEnd === 0) {
+            break;
+          }
 
-          // A lazy line the list did not take is not a paragraph continuation,
-          // e.g. after an empty list item, so it ends the blockquote.
+          // Walk down the last open containers to find the trailing leaf block.
+          const chain: Token[] = [lastToken];
+          let tip: Token | undefined = lastToken;
+          while (tip) {
+            if (tip.type === 'list') {
+              const lastItem = (tip as Tokens.List).items.at(-1);
+              if (!lastItem) {
+                tip = undefined;
+                break;
+              }
+              chain.push(lastItem);
+              tip = lastItem.tokens.at(-1);
+              if (tip) {
+                chain.push(tip);
+              }
+            } else if (tip.type === 'blockquote') {
+              const bq = tip as Tokens.Blockquote;
+              const lastLine = bq.text.slice(bq.text.lastIndexOf('\n') + 1);
+              if (this.rules.other.blankLine.test(lastLine)) {
+                tip = undefined;
+                break;
+              }
+              tip = bq.tokens.at(-1);
+              if (tip) {
+                chain.push(tip);
+              }
+            } else {
+              break;
+            }
+          }
+
+          if (tip?.type !== 'paragraph' && tip?.type !== 'text' && tip?.type !== 'def') {
+            break;
+          }
+
+          const lazyLines = lines.slice(0, lazyEnd);
+          const lazyRaw = lazyLines.join('\n');
+          const strippedLines = lazyLines.map(line => line.replace(this.rules.other.leadingSpaceTab, ''));
+          const lazyText = strippedLines.join('\n');
+
+          const parent = chain.at(-2) as Tokens.ListItem | Tokens.Blockquote;
+          let parseDefs = false;
+          let offset = 0;
+          let remText = lazyText;
+
+          if (tip.type === 'def') {
+            parseDefs = true;
+            if (tip.title === undefined) {
+              const tipText = rtrim(tip.raw, '\n').replace(this.rules.other.leadingSpaceTab, '');
+              const mergedDef = this.def(tipText + '\n' + remText);
+              if (mergedDef && mergedDef.raw.length > tipText.length && mergedDef.raw.startsWith(tipText + '\n')) {
+                const extraRaw = rtrim(mergedDef.raw, '\n').slice(tipText.length + 1);
+                if (extraRaw.length === remText.length || remText.charCodeAt(extraRaw.length) === 10) {
+                  const extraLineCount = countLines(extraRaw);
+                  const extraLazyRaw = extraLineCount === 1
+                    ? lazyLines[0]
+                    : lazyLines.slice(0, extraLineCount).join('\n');
+                  tip.raw += (tip.raw.endsWith('\n') ? '' : '\n') + extraLazyRaw;
+                  tip.title = mergedDef.title;
+                  if (registeredDefTokens.has(tip) && this.lexer.tokens.links[tip.tag]) {
+                    this.lexer.tokens.links[tip.tag].title = mergedDef.title;
+                  }
+                  const consumed = extraRaw.length < remText.length ? extraRaw.length + 1 : extraRaw.length;
+                  remText = remText.slice(consumed);
+                  offset = extraLineCount;
+                }
+              }
+            }
+          } else {
+            const leaf = tip as Tokens.Paragraph | Tokens.Text;
+            const isAfterCheckbox = parent.tokens.at(-2)?.type === 'checkbox'
+              || leaf.tokens?.[0]?.type === 'checkbox';
+            let leadingSpaces = 0;
+            const maxLead = this.options.pedantic ? leaf.text.length : 3;
+            while (leadingSpaces < maxLead && leaf.text.charCodeAt(leadingSpaces) === 32) {
+              leadingSpaces++;
+            }
+            if (!isAfterCheckbox && leaf.text.charCodeAt(leadingSpaces) === 91) { // '['
+              const leafText = rtrim(leaf.text, '\n');
+              const firstDef = this.def(leafText + '\n' + lazyText);
+              if (firstDef && firstDef.raw.length > leafText.length && firstDef.raw.startsWith(leafText + '\n')) {
+                const extraRaw = rtrim(firstDef.raw, '\n').slice(leafText.length + 1);
+                if (extraRaw.length === remText.length || remText.charCodeAt(extraRaw.length) === 10) {
+                  const lazyConsumed = countLines(extraRaw);
+                  const extraLazyRaw = lazyConsumed === 1
+                    ? lazyLines[0]
+                    : lazyLines.slice(0, lazyConsumed).join('\n');
+                  firstDef.raw = leaf.raw + (leaf.raw.endsWith('\n') ? '' : '\n') + extraLazyRaw;
+
+                  parent.tokens.pop();
+                  if (leaf.tokens) {
+                    const inlineQueue = this.lexer.inlineQueue;
+                    for (let j = inlineQueue.length - 1; j >= 0; j--) {
+                      if (inlineQueue[j].tokens === leaf.tokens) {
+                        inlineQueue.splice(j, 1);
+                        break;
+                      }
+                    }
+                  }
+                  if (!this.lexer.tokens.links[firstDef.tag]) {
+                    this.lexer.tokens.links[firstDef.tag] = {
+                      href: firstDef.href,
+                      title: firstDef.title,
+                    };
+                    registeredDefTokens.add(firstDef);
+                  }
+                  parent.tokens.push(firstDef);
+
+                  const consumed = extraRaw.length < remText.length ? extraRaw.length + 1 : extraRaw.length;
+                  remText = remText.slice(consumed);
+                  offset = lazyConsumed;
+                  parseDefs = true;
+                }
+              }
+            }
+
+            if (!parseDefs) {
+              leaf.raw += (leaf.raw.endsWith('\n') ? '' : '\n') + lazyRaw;
+              leaf.text += '\n' + lazyText;
+              let queued = false;
+              if (leaf.tokens) {
+                const inlineQueue = this.lexer.inlineQueue;
+                for (let j = inlineQueue.length - 1; j >= 0; j--) {
+                  if (inlineQueue[j].tokens === leaf.tokens) {
+                    inlineQueue[j].src += '\n' + lazyText;
+                    queued = true;
+                    break;
+                  }
+                }
+              }
+              if (!queued) {
+                leaf.tokens = this.lexer.inline(leaf.text);
+              }
+            }
+          }
+
+          if (parseDefs) {
+            while (offset < lazyLines.length && remText) {
+              const defToken = this.def(remText);
+              if (!defToken || defToken.raw.length === 0) {
+                break;
+              }
+              const trimmedMatch = rtrim(defToken.raw, '\n');
+              const consumedEnd = defToken.raw.length;
+              if (consumedEnd < remText.length && remText.charCodeAt(consumedEnd) !== 10) {
+                break;
+              }
+              const defLineCount = countLines(trimmedMatch);
+              const consumed = consumedEnd < remText.length ? consumedEnd + 1 : consumedEnd;
+              remText = remText.slice(consumed);
+              if (!this.lexer.tokens.links[defToken.tag]) {
+                this.lexer.tokens.links[defToken.tag] = {
+                  href: defToken.href,
+                  title: defToken.title,
+                };
+                registeredDefTokens.add(defToken);
+              }
+              const prev = parent.tokens.at(-1);
+              if (prev && !prev.raw.endsWith('\n')) {
+                prev.raw += '\n';
+              }
+              defToken.raw = defLineCount === 1
+                ? lazyLines[offset]
+                : lazyLines.slice(offset, offset + defLineCount).join('\n');
+              parent.tokens.push(defToken);
+              offset += defLineCount;
+            }
+            if (offset < lazyLines.length) {
+              const prev = parent.tokens.at(-1);
+              if (prev && !prev.raw.endsWith('\n')) {
+                prev.raw += '\n';
+              }
+              const remRaw = lazyLines.slice(offset).join('\n');
+              const isParagraph = parent.type === 'blockquote' || parent.loose;
+              parent.tokens.push({
+                type: isParagraph ? 'paragraph' : 'text',
+                raw: remRaw,
+                text: remText,
+                tokens: this.lexer.inline(remText),
+              });
+            }
+          }
+
+          for (let j = 0; j < chain.length - 1; j++) {
+            const container = chain[j];
+            container.raw += (container.raw.endsWith('\n') ? '' : '\n') + lazyRaw;
+            if (container.type === 'list_item') {
+              container.text += '\n' + lazyText;
+            } else if (container.type === 'blockquote') {
+              container.text += '\n' + lazyRaw;
+            }
+          }
+
+          raw = `${raw}\n${lazyRaw}`;
+          text = `${text}\n${lazyRaw}`;
+          lines = lines.slice(lazyEnd);
+
           if (lines.length > 0 && !this.rules.other.blockquoteStart.test(lines[0])) {
             break;
           }
