@@ -1,12 +1,13 @@
 ---
 name: review-pr
 description: >-
-  Review pull requests in the marked repository for code bugs, test quality and
-  passing status, proper test format (paired .md/.html in test/specs/new and
-  unit tests only when spec tests won't work), benchmark and npm bundle size
-  parity against master, duplicate CommonMark/GFM tests, failure of new tests
-  on master, and output compliance against CommonMark, GFM, and Original
-  markdown.pl. Use when the user asks to review a marked PR, branch, or diff.
+  Review pull requests in the marked repository for code bugs, regex placement
+  in src/rules.ts and recheck ReDoS safety, test quality and passing status,
+  proper test format (paired .md/.html in test/specs/new and unit tests only
+  when spec tests won't work), benchmark and npm bundle size parity against
+  master, duplicate CommonMark/GFM tests, failure of new tests on master, and
+  output compliance against CommonMark, GFM, and Original markdown.pl. Use when
+  the user asks to review a marked PR, branch, or diff.
 ---
 
 # Review Marked PR
@@ -49,7 +50,10 @@ Read the PR description, linked issue(s), and full diff (`git diff <base>...HEAD
 
 - **Correctness & Edge Cases**: look for off-by-one errors, EOF handling, `\r\n` vs `\n`, tabs vs spaces, nested blocks (lists, blockquotes, fences), backslash escapes, entity handling, empty/malformed inputs (Marked must never throw unhandled exceptions).
 - **Performance (Speed is #1)**: watch for unnecessary object allocations, closures, regex recompilation, or quadratic scans inside hot loops (`src/Lexer.ts`, `src/Tokenizer.ts`).
-- **ReDoS & Regexes**: if `src/rules.ts` changed, inspect compiled regexes with `npm run rules -- <rule.path>` and run `npm run test:recheck -- <rule.path>` to verify no exponential or polynomial backtracking was introduced.
+- **ReDoS & Regexes**:
+  - **All regexes in `src/rules.ts`**: inspect the full `src/` diff for any regex literals (`/.../`) or `new RegExp(...)` added outside `src/rules.ts` (e.g., `src/Tokenizer.ts`, `src/Lexer.ts`, `src/Renderer.ts`, `src/helpers.ts`). Flag any regex outside `src/rules.ts` and request moving it into `src/rules.ts` (under exported `block`, `inline`, or `other`) so it is centralized, compiled once, and covered by `recheck`.
+  - **Pass `recheck` test**: for every added or modified rule in `src/rules.ts`, inspect the compiled pattern with `npm run rules -- <rule.path>` and verify it passes `recheck` with `node test/recheck.ts --safe <rule.path>` (or `npm run test:recheck -- --safe <rule.path>`, which writes results to `vuln.js`), confirming `// safe` with no `vulnerable` backtracking or `error` entries. Note that `test/recheck.ts` currently skips function-valued rules in `src/rules.ts`, so if a PR adds/edits a regex factory function, check its generated `RegExp` directly with `recheck`. Flag any regex that fails `recheck`.
+- **Architecture (`Tokenizer.ts` / `Renderer.ts` over `Lexer.ts` / `Parser.ts`)**: prefer putting tokenizing and rendering changes in `src/Tokenizer.ts` and `src/Renderer.ts` rather than `src/Lexer.ts` and `src/Parser.ts`. If the PR modifies `src/Lexer.ts` or `src/Parser.ts`, check whether the logic can instead be implemented in `src/Tokenizer.ts` or `src/Renderer.ts` to keep `Lexer`/`Parser` lean and preserve `marked.use({ tokenizer, renderer })` extensibility; flag unnecessary changes in `src/Lexer.ts` or `src/Parser.ts`.
 - **Scope & Core Hygiene**:
   - No non-spec features or new core configuration options (direct non-spec requests to extensions via `marked.use(...)`).
   - No HTML sanitization logic in core.
@@ -170,7 +174,7 @@ git worktree remove --force "<base-wt>"
 # Also remove <pr-wt> and temporary branch pr-<num>-review if created
 ```
 
-Run `npm run build:reset` in `<main-repo>` if generated `lib/` or `public/` files were dirtied.
+Run `npm run build:reset` in `<main-repo>` if generated `lib/` or `public/` files were dirtied, and delete `vuln.js` if `npm run test:recheck` was run inside the repo or worktree.
 
 ---
 
@@ -181,6 +185,8 @@ Present a concise Markdown report in chat with these sections (do **not** post t
 1. **Summary & Verdict**: `Approve` / `Request Changes` / `Needs Discussion`, with 1-3 sentence rationale.
 2. **Checklist**: table covering all checks (`Pass` / `Fail` / `Warn` / `N/A` + concise evidence):
    - Code review (bugs, security, Marked standards)
+   - All new/modified regexes are defined in `src/rules.ts` and pass `recheck`
+   - Changes prefer `src/Tokenizer.ts` & `src/Renderer.ts` over `src/Lexer.ts` & `src/Parser.ts`
    - No runtime dependencies added; any new `devDependencies` are necessary for the fix
    - Tests cover code change & full suite passes
    - Test placement & format (`test/specs/new/` `.md` & `.html` pairs, `test/specs/redos/` for ReDoS fixes, `test/unit/` only when necessary)
