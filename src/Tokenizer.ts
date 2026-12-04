@@ -157,6 +157,349 @@ function isLabelEndInsideToken(src: string, label: string, labelStart: number, r
   return false;
 }
 
+interface ListItemBlockState {
+  inParagraph: boolean;
+  fenceChar: string;
+  fenceLen: number;
+  htmlEnd: string;
+  nestedIndent: number;
+  nestedEmpty: boolean;
+  inNestedBq: boolean;
+  inTable: boolean;
+  pendingDef: string;
+  prevLine: string;
+}
+
+const listSetextUnderline = /^ {0,3}(?:=+|-+)[ \t]*$/;
+const listNestedItemStart = /^ {0,3}([*+-]|\d{1,9}[.)])(?:[ \t]|$)/;
+const listDefLabelOnly = /^ {0,3}\[(?:\\[\s\S]|[^\[\]\\])+\]: *$/;
+const listHtmlCdataStart = /^<!\[CDATA\[/i;
+const listHtmlDeclStart = /^<![A-Za-z]/;
+const listHtmlRawTagStart = /^<(script|pre|style|textarea)(?:[\s>]|$)/i;
+
+function buildListItemBlockState(itemContents: string, startCol: number, rules: Rules, gfm: boolean): ListItemBlockState {
+  const state: ListItemBlockState = {
+    inParagraph: false,
+    fenceChar: '',
+    fenceLen: 0,
+    htmlEnd: '',
+    nestedIndent: 0,
+    nestedEmpty: false,
+    inNestedBq: false,
+    inTable: false,
+    pendingDef: '',
+    prevLine: '',
+  };
+  const lines = itemContents.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    updateListItemBlockState(state, lines[i], startCol, rules, gfm);
+  }
+  return state;
+}
+
+function endListParagraph(state: ListItemBlockState): void {
+  state.inParagraph = false;
+  state.inTable = false;
+  state.prevLine = '';
+}
+
+function closeNestedContainers(state: ListItemBlockState, includeList: boolean): void {
+  if (includeList) {
+    state.nestedIndent = 0;
+    state.nestedEmpty = false;
+  }
+  state.inNestedBq = false;
+  state.fenceLen = 0;
+  state.fenceChar = '';
+  state.htmlEnd = '';
+  state.pendingDef = '';
+  endListParagraph(state);
+}
+
+function countLeadingSpaces(s: string): number {
+  let i = 0;
+  while (i < s.length && s.charCodeAt(i) === 32) {
+    i++;
+  }
+  return i;
+}
+
+function getHtmlBlockEnd(trimmed: string): string {
+  if (trimmed.startsWith('<!--')) {
+    return trimmed.startsWith('<!-->') || trimmed.startsWith('<!--->') || trimmed.indexOf('-->', 4) !== -1
+      ? ''
+      : '-->';
+  }
+  if (trimmed.startsWith('<?')) {
+    return trimmed.includes('?>') ? '' : '?>';
+  }
+  if (listHtmlCdataStart.test(trimmed)) {
+    return trimmed.includes(']]>') ? '' : ']]>';
+  }
+  if (listHtmlDeclStart.test(trimmed)) {
+    return trimmed.includes('>') ? '' : '>';
+  }
+  const rawTag = listHtmlRawTagStart.exec(trimmed);
+  if (rawTag) {
+    const endTag = `</${rawTag[1].toLowerCase()}>`;
+    return trimmed.toLowerCase().includes(endTag) ? '' : endTag;
+  }
+  // HTML block types 6 and 7 terminate on a blank line
+  return '\n';
+}
+
+function stripBlockquoteMarker(s: string, sp: number, col: number, rules: Rules): [string, number] {
+  const afterGt = sp + 1;
+  const gtCol = col + afterGt;
+  const next = s.charCodeAt(afterGt);
+  if (next === 32 /* ' ' */) {
+    const expanded = s.slice(afterGt + 1).replace(rules.other.leadingSpaceTab, w => expandTabs(w, gtCol + 1));
+    return [expanded, gtCol + 1];
+  }
+  if (next === 9 /* '\t' */) {
+    const expanded = s.slice(afterGt).replace(rules.other.leadingSpaceTab, w => expandTabs(w, gtCol));
+    return [expanded.slice(1), gtCol + 1];
+  }
+  return [s.slice(afterGt), gtCol];
+}
+
+function interruptsListParagraph(s: string, sp: number, rules: Rules): boolean {
+  if (sp >= 4) {
+    return false;
+  }
+  const ch = s.charCodeAt(sp);
+  if (ch === 62 /* '>' */) {
+    return true;
+  }
+  if (ch === 35 /* '#' */) {
+    return rules.block.heading.test(s);
+  }
+  if (ch === 96 /* '`' */ || ch === 126 /* '~' */) {
+    return rules.other.blockquoteFenceOpen.test(s);
+  }
+  if (ch === 60 /* '<' */) {
+    return rules.other.htmlBeginRegex(3).test(s);
+  }
+  if ((ch === 45 /* '-' */ || ch === 95 /* '_' */ || ch === 42 /* '*' */) && rules.block.hr.test(s)) {
+    return true;
+  }
+  if (ch === 42 /* '*' */ || ch === 43 /* '+' */ || ch === 45 /* '-' */ || (ch >= 48 && ch <= 57)) {
+    return rules.other.listInterruptsParagraph.test(s);
+  }
+  return false;
+}
+
+function updateListItemBlockState(state: ListItemBlockState, content: string, startCol: number, rules: Rules, gfm: boolean): void {
+  if (!content.trim()) {
+    endListParagraph(state);
+    state.pendingDef = '';
+    if (state.htmlEnd === '\n') {
+      state.htmlEnd = '';
+    }
+    if (state.inNestedBq) {
+      closeNestedContainers(state, true);
+    } else if (state.nestedEmpty) {
+      state.nestedIndent = 0;
+      state.nestedEmpty = false;
+    }
+    return;
+  }
+
+  let s = content;
+  let col = startCol;
+  let sp = countLeadingSpaces(s);
+
+  if (state.nestedIndent > 0) {
+    if (sp >= state.nestedIndent) {
+      s = s.slice(state.nestedIndent);
+      col += state.nestedIndent;
+      sp -= state.nestedIndent;
+      state.nestedEmpty = false;
+    } else if (state.inParagraph && !interruptsListParagraph(s, sp, rules)
+      && !(sp < 4 && rules.other.blockquoteListItemStart.test(s))) {
+      state.inTable = false;
+      state.pendingDef = '';
+      state.prevLine = s;
+      return;
+    } else {
+      closeNestedContainers(state, true);
+    }
+  }
+
+  if (state.inNestedBq) {
+    if (sp < 4 && s.charCodeAt(sp) === 62 /* '>' */) {
+      while (sp < 4 && s.charCodeAt(sp) === 62 /* '>' */) {
+        [s, col] = stripBlockquoteMarker(s, sp, col, rules);
+        sp = countLeadingSpaces(s);
+      }
+      if (!s.trim()) {
+        endListParagraph(state);
+        state.pendingDef = '';
+        if (state.htmlEnd === '\n') {
+          state.htmlEnd = '';
+        }
+        return;
+      }
+    } else if (state.inParagraph && !interruptsListParagraph(s, sp, rules)) {
+      state.inTable = false;
+      state.pendingDef = '';
+      state.prevLine = s;
+      return;
+    } else {
+      closeNestedContainers(state, false);
+    }
+  }
+
+  if (state.fenceLen > 0) {
+    if (sp < 4) {
+      const ch = s.charCodeAt(sp);
+      if (ch === 96 /* '`' */ || ch === 126 /* '~' */) {
+        const close = rules.other.blockquoteFenceClose.exec(s);
+        if (close && close[1][0] === state.fenceChar && close[1].length >= state.fenceLen) {
+          state.fenceLen = 0;
+          state.fenceChar = '';
+        }
+      }
+    }
+    state.inParagraph = false;
+    return;
+  }
+
+  if (state.htmlEnd) {
+    if (state.htmlEnd !== '\n') {
+      const hay = state.htmlEnd.charCodeAt(0) === 60 /* '<' */ ? s.toLowerCase() : s;
+      if (hay.includes(state.htmlEnd)) {
+        state.htmlEnd = '';
+      }
+    }
+    state.inParagraph = false;
+    return;
+  }
+
+  if (state.pendingDef) {
+    const combined = `${state.pendingDef}\n${s}`;
+    if (rules.block.def.exec(combined)?.[0] === combined) {
+      state.inParagraph = false;
+      state.pendingDef = rules.block.def.test(state.pendingDef) ? '' : combined;
+      state.prevLine = '';
+      return;
+    }
+    if (!rules.block.def.test(state.pendingDef)) {
+      state.inParagraph = true;
+      state.prevLine = state.pendingDef;
+    }
+    state.pendingDef = '';
+  }
+
+  while (true) {
+    if (sp >= 4) {
+      // An indented code block cannot interrupt a paragraph (CommonMark §4.4).
+      state.inTable = false;
+      state.prevLine = state.inParagraph ? s : '';
+      return;
+    }
+
+    const ch = s.charCodeAt(sp);
+
+    if (ch === 62 /* '>' */) {
+      [s, col] = stripBlockquoteMarker(s, sp, col, rules);
+      sp = countLeadingSpaces(s);
+      state.inNestedBq = true;
+      endListParagraph(state);
+      if (!s.trim()) {
+        return;
+      }
+      continue;
+    }
+
+    if ((ch === 45 /* '-' */ || ch === 95 /* '_' */ || ch === 42 /* '*' */) && rules.block.hr.test(s)) {
+      endListParagraph(state);
+      return;
+    }
+
+    if (ch === 96 /* '`' */ || ch === 126 /* '~' */) {
+      const fence = rules.other.blockquoteFenceOpen.exec(s);
+      if (fence) {
+        state.fenceChar = fence[1][0];
+        state.fenceLen = fence[1].length;
+        endListParagraph(state);
+        return;
+      }
+    }
+
+    if (ch === 35 /* '#' */ && rules.block.heading.test(s)) {
+      endListParagraph(state);
+      return;
+    }
+
+    if (ch === 60 /* '<' */
+      && (state.inParagraph ? rules.other.htmlBeginRegex(3).test(s) : rules.block.html.test(`${s}\n`))) {
+      state.htmlEnd = getHtmlBlockEnd(s.slice(sp));
+      endListParagraph(state);
+      return;
+    }
+
+    if ((ch === 61 /* '=' */ || ch === 45 /* '-' */) && state.inParagraph && listSetextUnderline.test(s)) {
+      endListParagraph(state);
+      return;
+    }
+
+    if (gfm && state.inParagraph && (ch === 124 /* '|' */ || ch === 45 /* '-' */ || ch === 58 /* ':' */)
+      && state.prevLine && rules.other.tableDelimiter.test(s)) {
+      const tbl = rules.other.tableHeader.exec(`${state.prevLine}\n${s}`);
+      if (tbl && splitCells(tbl[1]).length === splitCells(tbl[2]).length) {
+        endListParagraph(state);
+        state.inTable = true;
+        return;
+      }
+    }
+
+    if ((ch === 42 /* '*' */ || ch === 43 /* '+' */ || ch === 45 /* '-' */ || (ch >= 48 && ch <= 57))
+      && (!state.inParagraph || rules.other.listInterruptsParagraph.test(s))) {
+      const m = listNestedItemStart.exec(s);
+      if (m) {
+        const markerEnd = sp + m[1].length;
+        const after = s.slice(markerEnd).replace(rules.other.leadingSpaceTab, w => expandTabs(w, col + markerEnd));
+        endListParagraph(state);
+        if (!after.trim()) {
+          if (!state.inNestedBq) {
+            state.nestedIndent += markerEnd + 1;
+            state.nestedEmpty = true;
+          }
+          return;
+        }
+        const pad = countLeadingSpaces(after);
+        const effPad = pad > 4 ? 1 : pad;
+        if (!state.inNestedBq) {
+          state.nestedIndent += markerEnd + effPad;
+          state.nestedEmpty = false;
+        }
+        col += markerEnd + effPad;
+        s = after.slice(effPad);
+        sp = countLeadingSpaces(s);
+        continue;
+      }
+    }
+
+    if (ch === 91 /* '[' */ && !state.inParagraph && !state.inTable && s.includes(']:')) {
+      if (rules.block.def.test(s) || listDefLabelOnly.test(s)) {
+        endListParagraph(state);
+        state.pendingDef = s;
+        return;
+      }
+    }
+
+    if (state.inTable) {
+      state.inParagraph = false;
+      return;
+    }
+
+    state.inParagraph = true;
+    state.prevLine = s;
+    return;
+  }
+}
+
 /**
  * Tokenizer
  */
@@ -502,6 +845,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
           // A lazy line continues a paragraph, so it is not checked for the start of a block
           let lineIsLazy = false;
+          let blockState: ListItemBlockState | null = null;
 
           // Check if following lines should be included in List Item
           while (src) {
@@ -548,7 +892,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
             }
 
             if (nextLineWithoutTabs.search(this.rules.other.nonSpaceChar) >= indent || !nextLine.trim()) { // Dedent if possible
-              itemContents += '\n' + nextLineWithoutTabs.slice(indent);
+              const dedented = nextLineWithoutTabs.slice(indent);
+              if (blockState !== null) {
+                updateListItemBlockState(blockState, dedented, indent, this.rules, !!this.options.gfm);
+              }
+              itemContents += '\n' + dedented;
               lineIsLazy = false;
             } else {
               // not enough indentation
@@ -571,40 +919,54 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 }
               }
 
+              const isIndented = lastBlock.replace(this.rules.other.tabCharGlobal, '    ').search(this.rules.other.nonSpaceChar) >= 4;
               // paragraph continuation unless last line was a different block level element
-              if (lastBlock.replace(this.rules.other.tabCharGlobal, '    ').search(this.rules.other.nonSpaceChar) >= 4) { // indented code block
-                break;
-              }
-              if (fencesBeginRegex.test(lastBlock)) {
-                break;
-              }
-              if (headingBeginRegex.test(lastBlock)) {
-                break;
-              }
-              if (htmlBeginRegex.test(lastBlock)) {
-                break;
-              }
-              if (hrRegex.test(lastBlock)) {
-                break;
-              }
-              if (!this.options.pedantic && !lineIsLazy) {
-                // `line` is relative to the item content, so a block on it can be indented up to 3 spaces whatever
-                // the item indent is. A nested list item or blockquote on it, as in `- # heading` or `> ---`, holds
-                // a block that a lazy line cannot continue either, so check what follows those markers too.
-                const lastBlockLine = line.replace(this.rules.other.nestedContainerMarkers, '');
-                if (this.rules.block.fences.test(lastBlockLine) || this.rules.block.heading.test(lastBlockLine) || this.rules.block.hr.test(lastBlockLine)) {
+              if (isIndented) {
+                if (this.options.pedantic) {
                   break;
+                }
+                blockState ??= buildListItemBlockState(itemContents, indent, this.rules, !!this.options.gfm);
+                if (!blockState.inParagraph) { // indented code block or non-paragraph block
+                  break;
+                }
+              } else {
+                if (fencesBeginRegex.test(lastBlock)) {
+                  break;
+                }
+                if (headingBeginRegex.test(lastBlock)) {
+                  break;
+                }
+                if (htmlBeginRegex.test(lastBlock)) {
+                  break;
+                }
+                if (hrRegex.test(lastBlock)) {
+                  break;
+                }
+                if (!this.options.pedantic && !lineIsLazy) {
+                  // `line` is relative to the item content, so a block on it can be indented up to 3 spaces whatever
+                  // the item indent is. A nested list item or blockquote on it, as in `- # heading` or `> ---`, holds
+                  // a block that a lazy line cannot continue either, so check what follows those markers too.
+                  const lastBlockLine = line.replace(this.rules.other.nestedContainerMarkers, '');
+                  if (this.rules.block.fences.test(lastBlockLine) || this.rules.block.heading.test(lastBlockLine) || this.rules.block.hr.test(lastBlockLine)) {
+                    break;
+                  }
                 }
               }
 
               // A lazy continuation can look like a setext underline after
-              // list indentation is removed. Keep it in the paragraph.
-              const setextContinuation = !this.options.pedantic
-                && /^ {0,3}(?:=+|-+) *$/.test(nextLine)
-                && this.rules.block.lheading.test(`${line}\n${nextLine}`);
-              let continuation = setextContinuation
-                ? `    ${nextLineWithoutTabs.replace(/^ {0,3}/, '')}`
-                : nextLine;
+              // list indentation is removed. Keep it in the paragraph; when
+              // inside a nested list or blockquote, leave it unindented so
+              // the inner container handles it lazily instead of dedenting
+              // it back into a heading.
+              let continuation = nextLine;
+              if (!this.options.pedantic && listSetextUnderline.test(nextLine)) {
+                const itemState = (blockState ??= buildListItemBlockState(itemContents, indent, this.rules, !!this.options.gfm));
+                const inNestedContainer = itemState.nestedIndent > 0 || itemState.inNestedBq;
+                if (itemState.inParagraph
+                  && (isIndented || inNestedContainer || this.rules.block.lheading.test(`${line}\n${nextLine}`))) {
+                  continuation = `${inNestedContainer ? '' : '    '}${nextLine.replace(/^ {0,3}/, '')}`;
+                }
+              }
               const nestedItem = !this.options.pedantic && !lineIsLazy && nextLineWithoutTabs.startsWith('    ')
                 ? this.rules.block.list.exec(line)
                 : null;
@@ -619,6 +981,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   // Removing the nested item's indent must not turn lazy text into another list.
                   continuation = `    ${nextLineWithoutTabs}`;
                 }
+              }
+              if (blockState !== null) {
+                blockState.inParagraph = true;
+                blockState.inTable = false;
+                blockState.pendingDef = '';
+                blockState.prevLine = nextLine;
               }
               itemContents += '\n' + continuation;
               lineIsLazy = true;
