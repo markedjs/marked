@@ -819,7 +819,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
     headers ??= splitCells(cap[1]);
     aligns ??= cap[2].replace(this.rules.other.tableAlignChars, '').split('|');
-    const rows = cap[3]?.trim() ? cap[3].replace(this.rules.other.tableRowBlankLine, '').split('\n') : [];
+    const rows = this.rules.other.tableContent.test(cap[3] ?? '')
+      ? cap[3].replace(this.rules.other.tableRowBlankLine, '').split('\n')
+      : [];
 
     const item: Tokens.Table = {
       type: 'table',
