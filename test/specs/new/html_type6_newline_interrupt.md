@@ -1,7 +1,3 @@
----
-renderExact: true
-gfm: true
----
 a
 <div
 class="x">
