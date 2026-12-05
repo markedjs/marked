@@ -4,6 +4,7 @@ import {
   splitCells,
   findClosingBracket,
   expandTabs,
+  expandTabsBefore,
   expandBlockquoteTabs,
   normalizeLabel,
   decodeNumericCharacterReferences,
@@ -475,6 +476,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       while (src) {
         let endEarly = false;
         let itemContents = '';
+        // Fenced code block currently open within this item's content, if any. Its content
+        // lines keep tabs that are code content literal instead of expanding them.
+        let fence: { char: string, length: number } | undefined;
         if (!(cap = itemRegex.exec(src))) {
           break;
         }
@@ -507,6 +511,14 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           // later lines are checked relative to the item content, so drop the spaces after the marker
           line = itemContents;
           indent += bulletIndent;
+          // a fenced code block opened by the item's first line keeps the tabs of its
+          // content lines literal
+          if (/^`{3}|^~{3}/.test(itemContents)) {
+            const open = this.rules.block.fences.exec(itemContents);
+            if (open) {
+              fence = { char: open[1][0], length: open[1].length };
+            }
+          }
         }
 
         if (blankLine && this.rules.other.blankLine.test(nextLine)) { // Items begin with at most one blank line
@@ -578,7 +590,35 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
             }
 
             if (nextLineWithoutTabs.search(this.rules.other.nonSpaceChar) >= indent || !nextLine.trim()) { // Dedent if possible
-              itemContents += '\n' + nextLineWithoutTabs.slice(indent);
+              let contentLine = nextLineWithoutTabs;
+              const stripped = contentLine.slice(indent);
+              if (fence) {
+                // A closing fence keeps the expanded line; other lines of the fence's content
+                // keep a tab that starts at or after the item's content column literal,
+                // because there it is code content and not indentation.
+                let i = 0;
+                while (i < 3 && stripped[i] === ' ') {
+                  i++;
+                }
+                let closeEnd = i;
+                while (closeEnd < stripped.length && stripped[closeEnd] === fence.char) {
+                  closeEnd++;
+                }
+                if (closeEnd - i >= fence.length && !stripped.slice(closeEnd).trim()) {
+                  fence = undefined;
+                } else {
+                  contentLine = expandTabsBefore(nextLine, indent);
+                }
+              } else {
+                const open = /^ {0,3}[`~]{3}/.exec(stripped);
+                if (open) {
+                  const marker = this.rules.block.fences.exec(stripped);
+                  if (marker) {
+                    fence = { char: marker[1][0], length: marker[1].length };
+                  }
+                }
+              }
+              itemContents += '\n' + contentLine.slice(indent);
               lineIsLazy = false;
             } else {
               // not enough indentation
