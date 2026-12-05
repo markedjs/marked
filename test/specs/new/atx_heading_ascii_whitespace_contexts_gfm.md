@@ -1,6 +1,3 @@
----
-gfm: true
----
 paragraph
 # continuation
 
