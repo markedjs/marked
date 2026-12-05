@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { resolve, relative } from 'node:path';
 import { Parser as CommonMarkParser, HtmlRenderer as CommonMarkHtmlRenderer } from 'commonmark';
 import { load as loadHtml } from 'cheerio';
@@ -68,9 +68,14 @@ function isUnderNewSpecs(absPath) {
 }
 
 function listChangedFiles(repoDir, baseRef, pathspec) {
+  const mergeBase = execFileSync(
+    'git',
+    ['merge-base', baseRef, 'HEAD'],
+    { cwd: repoDir, encoding: 'utf8' },
+  ).trim();
   const diffOut = execFileSync(
     'git',
-    ['diff', '--name-only', '--diff-filter=AM', `${baseRef}...HEAD`, '--', pathspec],
+    ['diff', '--name-only', '--diff-filter=AM', mergeBase, '--', pathspec],
     { cwd: repoDir, encoding: 'utf8' },
   );
   const untrackedOut = execFileSync(
@@ -89,9 +94,23 @@ function listChangedFiles(repoDir, baseRef, pathspec) {
   return Array.from(set).sort();
 }
 
+function mapSpecsToMdFiles(filePaths) {
+  const set = new Set();
+  for (const filePath of filePaths) {
+    if (filePath.endsWith('.md')) {
+      set.add(filePath);
+    } else if (filePath.endsWith('.html')) {
+      const mdPath = filePath.replace(/\.html$/, '.md');
+      if (existsSync(mdPath)) {
+        set.add(mdPath);
+      }
+    }
+  }
+  return Array.from(set).sort();
+}
+
 function discoverSpecFiles(repoDir, baseRef) {
-  return listChangedFiles(repoDir, baseRef, 'test/specs')
-    .filter((filePath) => filePath.endsWith('.md'));
+  return mapSpecsToMdFiles(listChangedFiles(repoDir, baseRef, 'test/specs'));
 }
 
 function checkNewSpecFormat(filePaths, repoDir) {
@@ -146,6 +165,15 @@ function hasExplicitGfmOption(absPath) {
   return /^gfm\s*:/m.test(fmMatch[1]);
 }
 
+function hasOnlyFrontMatter(absPath) {
+  const raw = readFileSync(absPath, 'utf8');
+  const fmMatch = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!fmMatch) {
+    return false;
+  }
+  return /^only\s*:\s*true\b/m.test(fmMatch[1]);
+}
+
 async function loadSpecFile(absPath, repoDir) {
   const htmlPath = absPath.replace(/[^.]+$/, 'html');
   if (!existsSync(htmlPath)) {
@@ -170,6 +198,7 @@ async function loadSpecFile(absPath, repoDir) {
     html: spec.html ?? '',
     options: spec.options || {},
     explicitGfm: hasExplicitGfmOption(absPath),
+    hasOnly: spec.options?.only === true || hasOnlyFrontMatter(absPath),
   };
 }
 
@@ -245,6 +274,28 @@ function stripGitHubWrappers(html) {
   });
   $('table[role="table"]').removeAttr('role');
 
+  $('div.markdown-heading').each((_, el) => {
+    const $el = $(el);
+    $el.children('a.anchor').remove();
+    $el.find('.heading-element').removeClass('heading-element').removeAttr('dir');
+    $el.replaceWith($el.html() || '');
+  });
+
+  $('div.highlight').each((_, el) => {
+    const $el = $(el);
+    const $pre = $el.children('pre').first();
+    if ($pre.length === 0) {
+      return;
+    }
+    const classAttr = $el.attr('class') || '';
+    const langMatch = classAttr.match(/\bhighlight-source-([a-z0-9_+-]+)\b/i);
+    const $code = $('<code></code>').text($pre.text());
+    if (langMatch) {
+      $code.addClass(`language-${langMatch[1].toLowerCase()}`);
+    }
+    $el.replaceWith($('<pre></pre>').append($code));
+  });
+
   $('a[rel]').each((_, el) => {
     const rel = $(el).attr('rel');
     if (rel === 'nofollow') {
@@ -300,22 +351,53 @@ async function runMarkdownPl(markdown) {
   return textarea.val() ?? textarea.text();
 }
 
-function detectDuplicates(specs) {
-  const groups = new Map();
+function normalizeMarkdownKey(markdown) {
+  return markdown.replace(/\r\n/g, '\n').replace(/\n$/, '');
+}
+
+function flavorKey(spec) {
+  return JSON.stringify({
+    gfm: spec.options.gfm !== false,
+    pedantic: spec.options.pedantic === true,
+    breaks: spec.options.breaks === true,
+  });
+}
+
+function extractMarkdownBody(absPath) {
+  const raw = readFileSync(absPath, 'utf8').replace(/\r\n/g, '\n');
+  const fmMatch = raw.match(/^---\n[\s\S]*?\n---\n?/);
+  const body = fmMatch ? raw.slice(fmMatch[0].length) : raw;
+  return body.replace(/\n$/, '');
+}
+
+function isPedanticSpec(spec) {
+  const normalizedPath = spec.absPath.replace(/\\/g, '/');
+  return spec.options.pedantic === true || normalizedPath.includes('/test/specs/original/');
+}
+
+async function detectDuplicates(specs, repoDir) {
+  const crossGroups = new Map();
+  const sameFlavorGroups = new Map();
+
   for (const spec of specs) {
-    const normalizedPath = spec.absPath.replace(/\\/g, '/');
-    if (spec.options.pedantic === true || normalizedPath.includes('/test/specs/original/')) {
+    const mdKey = normalizeMarkdownKey(spec.markdown);
+    const sfKey = `${mdKey}\0${flavorKey(spec)}`;
+    if (!sameFlavorGroups.has(sfKey)) {
+      sameFlavorGroups.set(sfKey, []);
+    }
+    sameFlavorGroups.get(sfKey).push(spec);
+
+    if (isPedanticSpec(spec)) {
       continue;
     }
-    const key = spec.markdown.replace(/\r\n/g, '\n').trim();
-    if (!groups.has(key)) {
-      groups.set(key, []);
+    if (!crossGroups.has(mdKey)) {
+      crossGroups.set(mdKey, []);
     }
-    groups.get(key).push(spec);
+    crossGroups.get(mdKey).push(spec);
   }
 
-  const duplicates = [];
-  for (const group of groups.values()) {
+  const crossFlavor = [];
+  for (const group of crossGroups.values()) {
     if (group.length < 2) {
       continue;
     }
@@ -323,13 +405,79 @@ function detectDuplicates(specs) {
     const hasGfm = group.some((s) => s.options.gfm !== false);
     if (hasCommonMark && hasGfm) {
       const htmlEqual = group.every((s) => htmlIsEqual(s.html, group[0].html));
-      duplicates.push({
+      crossFlavor.push({
         files: group.map((s) => s.relPath),
         htmlEqual,
       });
     }
   }
-  return duplicates;
+
+  const sameFlavor = [];
+  for (const group of sameFlavorGroups.values()) {
+    if (group.length >= 2) {
+      sameFlavor.push({
+        files: group.map((s) => s.relPath),
+      });
+    }
+  }
+
+  const existing = [];
+  const newSpecsDir = resolve(repoDir, 'test/specs/new');
+  if (existsSync(newSpecsDir)) {
+    const prPaths = new Set(specs.map((s) => s.absPath));
+    const prByMd = new Map();
+    const prTrimmed = new Set();
+    for (const spec of specs) {
+      const mdKey = normalizeMarkdownKey(spec.markdown);
+      prTrimmed.add(mdKey.trim());
+      if (!prByMd.has(mdKey)) {
+        prByMd.set(mdKey, []);
+      }
+      prByMd.get(mdKey).push(spec);
+    }
+
+    const entries = readdirSync(newSpecsDir).filter((name) => name.endsWith('.md')).sort();
+    for (const entry of entries) {
+      const candidatePath = resolve(newSpecsDir, entry);
+      if (prPaths.has(candidatePath)) {
+        continue;
+      }
+      if (!prTrimmed.has(extractMarkdownBody(candidatePath).trim())) {
+        continue;
+      }
+      const existingSpec = await loadSpecFile(candidatePath, repoDir);
+      if (!existingSpec) {
+        continue;
+      }
+      const mdKey = normalizeMarkdownKey(existingSpec.markdown);
+      const matchingPrSpecs = prByMd.get(mdKey);
+      if (!matchingPrSpecs) {
+        continue;
+      }
+      for (const prSpec of matchingPrSpecs) {
+        if (flavorKey(prSpec) === flavorKey(existingSpec)) {
+          existing.push({
+            prFile: prSpec.relPath,
+            existingFile: existingSpec.relPath,
+            reason: 'same flavor & markdown',
+          });
+        } else if (
+          !isPedanticSpec(prSpec)
+          && !isPedanticSpec(existingSpec)
+          && (prSpec.options.gfm === false) !== (existingSpec.options.gfm === false)
+          && htmlIsEqual(prSpec.html, existingSpec.html)
+        ) {
+          existing.push({
+            prFile: prSpec.relPath,
+            existingFile: existingSpec.relPath,
+            reason: 'CommonMark vs GFM with identical HTML',
+          });
+        }
+      }
+    }
+  }
+
+  return { crossFlavor, sameFlavor, existing };
 }
 
 function compareOutput(expectedHtml, refHtml, renderExact) {
@@ -407,11 +555,17 @@ async function checkSpec(spec, opts) {
     const cmp = compareOutput(spec.html, refHtml, renderExact);
     if (cmp.equal) {
       console.log(`  GFM (${apiMode}): PASS`);
+      if (renderExact && !cmp.exactEqual) {
+        console.log('  Note: renderExact is true and whitespace/newlines differ from GFM raw output.');
+      }
     } else {
       const stripped = stripGitHubWrappers(refHtml);
       const strippedCmp = compareOutput(spec.html, stripped, renderExact);
       if (strippedCmp.equal) {
         console.log(`  GFM (${apiMode}): PASS (GitHub wrapper diff only)`);
+        if (renderExact && !strippedCmp.exactEqual) {
+          console.log('  Note: renderExact is true and whitespace/newlines differ from stripped GFM output.');
+        }
       } else {
         failed = true;
         console.log(`  GFM (${apiMode}): MISMATCH`);
@@ -449,7 +603,7 @@ async function main() {
 
   const filePaths = opts.base
     ? discoverSpecFiles(opts.repo, opts.base)
-    : allTargetFiles.filter((filePath) => filePath.endsWith('.md'));
+    : mapSpecsToMdFiles(allTargetFiles);
 
   let hasFailures = formatViolations.length > 0;
 
@@ -478,12 +632,37 @@ async function main() {
     }
   }
 
-  const duplicates = detectDuplicates(specs);
-  if (duplicates.length > 0) {
+  const onlySpecs = specs.filter((spec) => spec.hasOnly);
+  if (onlySpecs.length > 0) {
+    hasFailures = true;
+    console.log('\nLEFTOVER only: true FLAG Detected:');
+    for (const spec of onlySpecs) {
+      console.log(`  - ${spec.relPath}`);
+    }
+  }
+
+  const duplicates = await detectDuplicates(specs, opts.repo);
+  if (duplicates.crossFlavor.length > 0) {
     hasFailures = true;
     console.log('\nDUPLICATE CommonMark / GFM Tests Detected:');
-    for (const dup of duplicates) {
+    for (const dup of duplicates.crossFlavor) {
       console.log(`  - ${dup.files.join(' <-> ')} (html equal: ${dup.htmlEqual})`);
+    }
+  }
+
+  if (duplicates.sameFlavor.length > 0) {
+    hasFailures = true;
+    console.log('\nDUPLICATE Same-Flavor Tests Detected:');
+    for (const dup of duplicates.sameFlavor) {
+      console.log(`  - ${dup.files.join(' <-> ')}`);
+    }
+  }
+
+  if (duplicates.existing.length > 0) {
+    hasFailures = true;
+    console.log('\nDUPLICATE Against Existing test/specs/new/ Detected:');
+    for (const dup of duplicates.existing) {
+      console.log(`  - ${dup.prFile} <-> ${dup.existingFile} (${dup.reason})`);
     }
   }
 

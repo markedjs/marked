@@ -15,22 +15,31 @@ description: >-
 
 Follow this runbook when reviewing a `marked` pull request, branch, or local diff. Keep the user's main working tree clean by using temporary detached `git worktree` checkouts for `master` (and for remote PRs when not already checked out).
 
-## 0. Inputs & Safe Workspace Setup
+## 0. Inputs, Scope Triage & Safe Workspace Setup
 
 1. **Identify the review target**:
-   - **PR number / URL**: inspect metadata and diff with `gh pr view <num>` and `gh pr diff <num>`.
+   - **PR number / URL**: inspect metadata, title, and diff with `gh pr view <num>` and `gh pr diff <num>`.
    - **Local branch / working tree**: inspect against `<base>`.
-2. **Determine `<base>`**: prefer `upstream/master`, else `origin/master`, else `master` (verify with `git rev-parse --verify <base>`).
-3. **Record `<main-repo>`**: note the absolute path to the primary repo so `<main-repo>/.agents/skills/review-pr/scripts/check-spec-outputs.mjs` and `<main-repo>/node_modules` remain accessible even when reviewing older branches.
-4. **Create isolated worktrees**:
-   - Always create a clean detached worktree for `<base>` (used for `master` benchmarks and verifying new tests fail on `master`).
+2. **Triage scope by PR type**:
+
+| PR Type | Sections to Run | Sections Usually `N/A` |
+| --- | --- | --- |
+| Parser / Tokenizer / Renderer / Rules (`src/*.ts`) | All (§0–§9) | — |
+| ReDoS / Performance fix | All (§0–§9); require `test/specs/redos/` test & multi-run bench if noisy | — |
+| Types / Public API only (`Tokens.ts`, `MarkedOptions.ts`, `test/types/`) | §0–§2, §6, §8–§9 | §3–§5, §7 (unless behavior changed) |
+| Docs / CI / Build / Chore only (`docs/`, `.github/`, `man/`) | §0–§2 (`npm run test:lint` / `npm test` as applicable), §8–§9 | §3–§7 (run §6 if `package.json` `files` changed) |
+
+3. **Determine `<base>`**: prefer `upstream/master`, else `origin/master`, else `master` (verify with `git rev-parse --verify <base>`).
+4. **Record `<main-repo>`**: note the absolute path to the primary repo so `<main-repo>/.agents/skills/review-pr/scripts/` and `<main-repo>/node_modules` remain accessible even when reviewing older branches.
+5. **Create isolated worktrees in `os.tmpdir()`** (outside `<main-repo>` so they never pollute ESLint or test globs):
+   - Always create a clean detached worktree for `<base>` when running §1 `--rules`, §5, §6, or §7.
    - If reviewing a PR by number/URL without changing the user's current checkout, fetch `pull/<num>/head` and create a detached PR worktree too.
-   - Link `<main-repo>/node_modules` into each worktree using a Node junction (works on Windows and POSIX without admin rights):
+   - Fetch the remote that owns `<base>` (`git fetch upstream` if `upstream` exists, else `git fetch origin`), and pass paths via `process.argv` when creating Node junctions (safe with Windows backslashes and requires no admin rights):
 
 ```bash
-git fetch origin
+git fetch upstream  # or: git fetch origin (whichever remote owns <base>)
 git worktree add --detach "<base-wt>" "<base>"
-node -e "const fs=require('node:fs'); fs.symlinkSync('<main-repo>/node_modules', '<base-wt>/node_modules', 'junction')"
+node -e "require('node:fs').symlinkSync(process.argv[1], process.argv[2], 'junction')" "<main-repo>/node_modules" "<base-wt>/node_modules"
 ```
 
 If reviewing a PR by number `<num>`:
@@ -38,10 +47,12 @@ If reviewing a PR by number `<num>`:
 ```bash
 git fetch upstream pull/<num>/head:pr-<num>-review  # or origin if upstream is absent
 git worktree add --detach "<pr-wt>" "pr-<num>-review"
-node -e "const fs=require('node:fs'); fs.symlinkSync('<main-repo>/node_modules', '<pr-wt>/node_modules', 'junction')"
+node -e "require('node:fs').symlinkSync(process.argv[1], process.argv[2], 'junction')" "<main-repo>/node_modules" "<pr-wt>/node_modules"
 ```
 
-Use `<pr-dir>` to refer to either the PR worktree or the current repo working tree.
+Note: if the PR modifies `package.json` or `package-lock.json`, run `npm ci` inside `<pr-wt>` instead of symlinking `<main-repo>/node_modules` so dependency/lockfile issues are not masked.
+
+Use `<pr-dir>` to refer to either `<pr-wt>` or the current repo working tree.
 
 ---
 
@@ -53,10 +64,17 @@ Read the PR description, linked issue(s), and full diff (`git diff <base>...HEAD
 - **Performance (Speed is #1)**: watch for unnecessary object allocations, closures, regex recompilation, or quadratic scans inside hot loops (`src/Lexer.ts`, `src/Tokenizer.ts`).
 - **ReDoS & Regexes**:
   - **All regexes in `src/rules.ts`**: inspect the full `src/` diff for any regex literals (`/.../`) or `new RegExp(...)` added outside `src/rules.ts` (e.g., `src/Tokenizer.ts`, `src/Lexer.ts`, `src/Renderer.ts`, `src/helpers.ts`). Flag any regex outside `src/rules.ts` and request moving it into `src/rules.ts` (under exported `block`, `inline`, or `other`) so it is centralized, compiled once, and covered by `recheck`.
-  - **Pass `recheck` test**: for every added or modified rule in `src/rules.ts`, inspect the compiled pattern with `npm run rules -- <rule.path>` and verify it passes `recheck` with `node test/recheck.ts --safe <rule.path>` (or `npm run test:recheck -- --safe <rule.path>`, which writes results to `vuln.js`), confirming `// safe` with no `vulnerable` backtracking or `error` entries. Note that `test/recheck.ts` currently skips function-valued rules in `src/rules.ts`, so if a PR adds/edits a regex factory function, check its generated `RegExp` directly with `recheck`. Flag any regex that fails `recheck`.
+  - **Lookbehind browser compatibility**: flag any raw lookbehind (`(?<=...)` or `(?<!...)`) in `src/rules.ts` that is not guarded with a `supportsLookbehind` fallback.
+  - **Pass `recheck` test**: build first with `npm run build:esbuild` (since `test/rules.js` imports `lib/marked.esm.js`), then for every added or modified rule in `src/rules.ts`, inspect the compiled pattern with `npm run rules -- <rule.path>` and verify it passes `recheck` by running `node test/recheck.ts --safe <rule.path>` directly (avoids writing a stray `vuln.js`). **Important**: `test/recheck.ts` always exits with code `0` even when vulnerabilities are found, so always inspect stdout to confirm `// safe` with no `vulnerable` backtracking or `error` entries. Note that `test/recheck.ts` currently skips function-valued rules in `src/rules.ts`, so if a PR adds/edits a regex factory function, check its generated `RegExp` directly with `recheck`. Flag any regex that fails `recheck`.
 - **Architecture (`Tokenizer.ts` / `Renderer.ts` over `Lexer.ts` / `Parser.ts`)**: prefer putting tokenizing and rendering changes in `src/Tokenizer.ts` and `src/Renderer.ts` rather than `src/Lexer.ts` and `src/Parser.ts`. If the PR modifies `src/Lexer.ts` or `src/Parser.ts`, check whether the logic can instead be implemented in `src/Tokenizer.ts` or `src/Renderer.ts` to keep `Lexer`/`Parser` lean and preserve `marked.use({ tokenizer, renderer })` extensibility; flag unnecessary changes in `src/Lexer.ts` or `src/Parser.ts`.
 - **Breaking Changes & Extension Compatibility**:
-  - **Rules capture groups & `rules` shape (`src/rules.ts`)**: `Lexer.rules` / `this.rules` (`block`, `inline`, `other`) are used directly by custom tokenizers and extensions. For every modified rule in `src/rules.ts`, compare its compiled pattern and capture groups against `<base>` (using `npm run rules -- <rule.path>` on `<base-wt>` vs `<pr-dir>` or inspecting the diff). Flag adding, removing, reordering, or changing the meaning of numbered capture groups (`cap[1]`, `cap[2]`, …), as well as renaming, removing, or changing the type (`RegExp` vs function) of existing `rules.block`, `rules.inline`, or `rules.other` keys. Recommend non-capturing groups `(?:...)` or adding a new helper rule when possible to avoid breaking capture indices.
+  - **Rules capture groups & `rules` shape (`src/rules.ts`)**: `Lexer.rules` / `this.rules` (`block`, `inline`, `other`) are used directly by custom tokenizers and extensions. After running `npm run build:esbuild` in both `<base-wt>` and `<pr-dir>`, run the automated rule diff:
+
+    ```bash
+    node "<main-repo>/.agents/skills/review-pr/scripts/compare-pr.mjs" --base-dir "<base-wt>" --pr-dir "<pr-dir>" --rules
+    ```
+
+    Also compare modified rules manually (`npm run rules -- <rule.path>` on `<base-wt>` vs `<pr-dir>` or inspecting the diff). Flag adding, removing, reordering, or changing the meaning of numbered capture groups (`cap[1]`, `cap[2]`, …), as well as renaming, removing, or changing the type (`RegExp` vs function) of existing `rules.block`, `rules.inline`, or `rules.other` keys. Recommend non-capturing groups `(?:...)` or adding a new helper rule when possible to avoid breaking capture indices.
   - **Extensions, token shapes, & public API**: check whether changes to `Tokenizer`, `Renderer`, `TextRenderer`, `Lexer`, `Parser`, `Hooks`, `Tokens`, `MarkedOptions`, or `Marked` could break `marked.use({ extensions, tokenizer, renderer, hooks, walkTokens })` extensions or subclasses — specifically:
     - Changed method signatures, parameter/return types, or `this` context (`this.lexer`, `this.parser`, `this.rules`, `this.options`, `lexer.state` properties like `inLink` / `inRawBlock` / `top`).
     - Changed token shapes in `src/Tokens.ts` (removed/renamed fields, altered types/semantics, changed `type` names, or altered `raw`/`text`/`tokens` population).
@@ -66,11 +84,13 @@ Read the PR description, linked issue(s), and full diff (`git diff <base>...HEAD
 - **Scope & Core Hygiene**:
   - No non-spec features or new core configuration options (direct non-spec requests to extensions via `marked.use(...)`).
   - No HTML sanitization logic in core.
+  - **Browser / runtime compatibility**: verify no Node-only built-ins or globals (`node:*`, `Buffer`, `process`) are introduced in `src/` (only `bin/` is Node-only).
   - **No dependencies**: the PR MUST NOT add any runtime `dependencies` (or `peerDependencies` / `optionalDependencies`) to `package.json`.
   - **Minimal `devDependencies`**: if the PR adds any `devDependencies` to `package.json`, verify they are strictly necessary for the fix/change; flag any unnecessary `devDependencies` for removal.
   - No manual edits to generated `lib/` or `man/marked.1`.
   - No leftover `only: true` in spec front-matter or `.only(...)` in unit tests.
   - Strict TypeScript typing maintained (`src/Tokens.ts`, `src/MarkedOptions.ts`, no unwarranted `any`).
+  - **PR title / Conventional Commit check**: verify the PR title follows [Conventional Commits](https://www.conventionalcommits.org/) (`fix:`, `feat:`, `fix!:`, `feat!:`, etc.) because CI runs `semantic-release` on `master` and derives version bumps from squash-merged titles.
 
 ---
 
@@ -81,6 +101,8 @@ Read the PR description, linked issue(s), and full diff (`git diff <base>...HEAD
    - **`test/specs/new/` must use `.md` & `.html` pairs**: verify every added or modified test in `test/specs/new/` is a paired `<name>.md` and `<name>.html` file. Reject `.js`, `.cjs`, `.mjs`, `.json`, or unpaired `.md`/`.html` files in `test/specs/new/` (`.cjs` is only for `test/specs/redos/` when generating large inputs). Note: [check-spec-outputs.mjs](./scripts/check-spec-outputs.mjs) checks this automatically with `--base`.
    - **Unit tests (`test/unit/`) only when `test/specs/new/` won't work**: inspect every added or modified test in `test/unit/*.test.js`. Unit tests are ONLY appropriate when a `test/specs/new/` `.md`/`.html` pair cannot test the behavior — e.g., JS API methods (`parseInline`, `lexer`, `walkTokens`), AST token inspection, custom `marked.use(...)` extensions/renderers/tokenizers/hooks, `async: true`, `silent: false` error handling, or CLI behavior. If a unit test just passes Markdown and standard front-matter-supported options (`gfm`, `pedantic`, `breaks`, `renderExact`) to `marked.parse()` and asserts HTML output, flag it and request moving it to a `test/specs/new/<name>.md` + `<name>.html` pair.
    - **ReDoS fixes must have a test in `test/specs/redos/`**: if the PR fixes a ReDoS / exponential or polynomial backtracking / quadratic performance bug, require a dedicated regression test in `test/specs/redos/` (typically a `.cjs` file generating a large pathological input that times out on `master` and passes quickly with the fix).
+   - **Type & docs coverage**: if the PR changes public APIs, options, or TypeScript types (`src/marked.ts`, `src/MarkedOptions.ts`, `src/Tokens.ts`), verify `test/types/*.ts` and `docs/` are updated as needed.
+   - Note: [check-spec-outputs.mjs](./scripts/check-spec-outputs.mjs) automatically flags leftover `only: true` in changed spec front-matter; still inspect `test/unit/` for `.only(...)`.
    - If `test/specs/commonmark/` or `test/specs/gfm/` changed, verify only `shouldFail` flags were updated as expected (never alter upstream spec markdown/html).
 2. In `<pr-dir>`, run the full test suite and verify everything passes:
 
@@ -133,6 +155,14 @@ npm run bench
 npm run bench
 ```
 
+By default, `npm run bench` runs `{ gfm: false, breaks: false, pedantic: false }`. If the PR modifies GFM, `pedantic`, or `breaks` behavior, also run the relevant option flags in both `<base-wt>` and `<pr-dir>`:
+
+```bash
+npm run bench -- --gfm       # when GFM rules/code paths changed
+npm run bench -- --pedantic  # when pedantic rules/code paths changed
+npm run bench -- --breaks    # when breaks behavior changed
+```
+
 Compare both:
 
 - `marked completed in <X>ms`
@@ -144,23 +174,23 @@ If the difference is close (~3-5%) or noisy, run 2-3 times on each and compare m
 
 ## 6. Bundled npm Code Size Against `master`
 
-Both `<base-wt>` and `<pr-dir>` already have freshly built `lib/` and `man/` artifacts from running `npm run bench` above (if not, run `npm run build` in both). Compare the bundled code and npm package size between `<base-wt>` and `<pr-dir>`:
+Ensure both `<base-wt>` and `<pr-dir>` have freshly built `lib/` and `man/` artifacts (`npm run build` in both if not already built from §2/§5). Compare the bundled code and npm package size between `<base-wt>` and `<pr-dir>` (pass `--bundle` if `--rules` was already run in §1):
 
 ```bash
-node -e "const fs=require('node:fs'), zlib=require('node:zlib'), {execSync}=require('node:child_process'); function stats(d){ const esm=fs.readFileSync(d+'/lib/marked.esm.js'), umd=fs.readFileSync(d+'/lib/marked.umd.js'), pack=JSON.parse(execSync('npm pack --dry-run --json', {cwd:d, encoding:'utf8'}))[0]; return { esmMin:esm.length, esmGz:zlib.gzipSync(esm).length, umdMin:umd.length, umdGz:zlib.gzipSync(umd).length, packSize:pack.size, unpacked:pack.unpackedSize, files:pack.entryCount }; } console.table({ base: stats('<base-wt>'), pr: stats('<pr-dir>') });"
+node "<main-repo>/.agents/skills/review-pr/scripts/compare-pr.mjs" --base-dir "<base-wt>" --pr-dir "<pr-dir>" --bundle
 ```
 
 Check:
 
 - **Lean npm bundle**: the bundled code shipped to npm (`files`: `bin/`, `lib/`, `man/`) must stay lean and should not increase disproportionately to the PR's scope.
-- **No unexpected packaged files**: verify `npm pack --dry-run --json` (`entryCount` / `files` list) does not pull unexpected extra files into the published package.
+- **No unexpected packaged files**: verify `compare-pr.mjs` reports no unexpected added files in `npm pack`.
 - **Flag disproportionate growth**: flag noticeable bundle growth (e.g., `> ~1 KB` minified or `> ~500 B` gzipped in `lib/marked.esm.js` / `lib/marked.umd.js`, or an unjustified jump in npm tarball/unpacked size) — inspect for bloated regexes, large inline lookup tables, duplicated helpers, or unnecessary abstractions, and request a leaner implementation unless the increase is strictly justified by a required CommonMark/GFM spec feature.
 
 ---
 
 ## 7. Verify New/Updated Tests Fail on `master`
 
-After running the clean `master` benchmark in `<base-wt>`, copy ONLY the PR's added/modified test files (`test/specs/...`, `test/unit/...`) from `<pr-dir>` into `<base-wt>` (leave `src/` untouched on `<base>`).
+Ensure `<base-wt>` is built (`npm run build:esbuild` or `npm run build`, if §5/§6 were skipped). After running any clean `master` benchmarks in `<base-wt>`, copy ONLY the PR's added/modified test files (`test/specs/...` including any updated `commonmark/*.json` / `gfm/*.json` `shouldFail` flags, and `test/unit/...`) from `<pr-dir>` into `<base-wt>` (leave `src/` untouched on `<base>`).
 
 Run the relevant tests in `<base-wt>`:
 
@@ -176,11 +206,15 @@ npm run test:unit
 
 ## 8. Cleanup
 
-Remove all temporary worktrees and verify the main repository is clean:
+Unlink any `node_modules` junctions **before** removing temporary worktrees (prevents Windows junction removal quirks), then remove all temporary worktrees and verify the main repository is clean:
 
 ```bash
+node -e "require('node:fs').rmSync(process.argv[1], { force: true })" "<base-wt>/node_modules"
 git worktree remove --force "<base-wt>"
-# Also remove <pr-wt> and temporary branch pr-<num>-review if created
+# If <pr-wt> was created:
+node -e "require('node:fs').rmSync(process.argv[1], { force: true })" "<pr-wt>/node_modules"
+git worktree remove --force "<pr-wt>"
+# Also delete temporary branch pr-<num>-review if created
 ```
 
 Run `npm run build:reset` in `<main-repo>` if generated `lib/` or `public/` files were dirtied, and delete `vuln.js` if `npm run test:recheck` was run inside the repo or worktree.
@@ -194,20 +228,22 @@ Present a concise Markdown report in chat with these sections (do **not** post t
 1. **Summary & Verdict**: `Approve` / `Request Changes` / `Needs Discussion`, with 1-3 sentence rationale.
 2. **Checklist**: table covering all checks (`Pass` / `Fail` / `Warn` / `N/A` + concise evidence):
    - Code review (bugs, security, Marked standards)
+   - Browser & runtime compatibility (`supportsLookbehind` guard for lookbehinds; no Node-only APIs in `src/`)
    - All new/modified regexes are defined in `src/rules.ts` and pass `recheck`
    - Changes prefer `src/Tokenizer.ts` & `src/Renderer.ts` over `src/Lexer.ts` & `src/Parser.ts`
    - Breaking changes & extension compatibility (rule capture groups, token shapes, public APIs, `marked.use(...)` extensions)
    - No runtime dependencies added; any new `devDependencies` are necessary for the fix
-   - Tests cover code change & full suite passes
+   - Tests cover code change & full suite passes (including `test/types/` & `docs/` when public API/options/types change)
    - Test placement & format (`test/specs/new/` `.md` & `.html` pairs, `test/specs/redos/` for ReDoS fixes, `test/unit/` only when necessary)
    - No duplicate CommonMark / GFM tests
    - CommonMark output compliance
    - GFM output compliance
    - Pedantic (`Markdown.pl`) output compliance
-   - `npm run bench` parity vs `master`
+   - `npm run bench` parity vs `master` (default, plus `--gfm` / `--pedantic` / `--breaks` when applicable)
    - Bundled npm code size vs `master` (`lib/marked.esm.js`, `lib/marked.umd.js`, `npm pack`)
    - New/updated tests fail on `master`
+   - PR title follows Conventional Commits / `semantic-release` (`fix!:`, `feat!:` for breaking changes)
 3. **Code & Bug Findings**: file paths, line numbers, severity, and concrete fix suggestions (or "None"). Explicitly highlight any **Breaking Changes** (changed rule capture groups, potential extension breakage, non-breaking alternatives, and major-version impact).
 4. **Test & Spec Output Findings**: details on any duplicate tests, reference parser diffs, or `master` failure checks.
-5. **Benchmark Comparison**: table comparing `master` vs PR (`marked ms`, `commonmark ms`, `% slower than commonmark`).
+5. **Benchmark Comparison**: table comparing `master` vs PR (`marked ms`, `commonmark ms`, `% slower than commonmark`; include GFM / `pedantic` / `breaks` rows when applicable).
 6. **Bundle Size Comparison**: table comparing `master` vs PR (`lib/marked.esm.js` minified & gzipped, `lib/marked.umd.js` minified & gzipped, and `npm pack` tarball & unpacked sizes with deltas).
