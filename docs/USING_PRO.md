@@ -291,9 +291,37 @@ Hooks are methods that hook into some part of marked. The following hooks are av
 | `processAllTokens(tokens: Token[]): Token[]` | Process all tokens before walk tokens. |
 | `emStrongMask(src: string): string` | Mask part of the content that should not be interpreted as Markdown em/strong delimiters. |
 | `provideLexer(): (src: string, options?: MarkedOptions) => Token[]` | Provide function to tokenize markdown. |
-| `provideParser(): (tokens: Token[], options?: MarkedOptions) => string` | Provide function to parse tokens. |
+| `provideParser(block?: boolean)` | Provide the function that parses tokens. Marked passes `true` for `parse()` and `false` for `parseInline()`. |
 
 `marked.use()` can be called multiple times with different `hooks` functions. Each function will be called in order, starting with the function that was assigned *last*.
+
+`provideParser` hooks are an exception: the most recently registered hook can return `false` to let the previous hook handle the parse. Once a hook supplies a parser, Marked calls only that parser; the parsers' results are not chained.
+
+**Example:** Return HTML paired with each top-level token
+
+```js
+import { Marked, Parser } from 'marked';
+
+const marked = new Marked({
+  hooks: {
+    provideParser(block) {
+      if (!block) return false;
+
+      return (tokens, options) => tokens.map((token) => ({
+        type: token.type,
+        html: Parser.parse([token], options),
+      }));
+    },
+  },
+});
+
+console.log(marked.parse('# Title'));
+// [ { type: 'heading', html: '<h1>Title</h1>\n' } ]
+console.log(marked.parseInline('**bold**'));
+// '<strong>bold</strong>'
+```
+
+This renders each top-level token independently. To preserve interactions between adjacent tokens, pass the entire token list to `Parser.parse` instead.
 
 **Example:** Set options based on [front-matter](https://www.npmjs.com/package/front-matter)
 
