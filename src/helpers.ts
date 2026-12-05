@@ -164,13 +164,6 @@ export function normalizeLabel(label: string, pedantic = false) {
   return label.trim().replace(spaces, ' ').toLowerCase().toUpperCase().toLowerCase();
 }
 
-/**
- * Tracks `def` tokens that established the first link definition for their label,
- * so a lazy continuation title can update `tokens.links[tag]` without overwriting
- * an earlier definition of the same label.
- */
-export const registeredDefTokens = new WeakSet<object>();
-
 export function findClosingBracket(str: string, b: string) {
   // an opening bracket on its own is still unbalanced, so both have to be absent
   if (str.indexOf(b[0]) === -1 && str.indexOf(b[1]) === -1) {
