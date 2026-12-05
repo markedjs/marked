@@ -653,9 +653,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
               // A lazy continuation can look like a setext underline after
               // list indentation is removed. Keep it in the paragraph.
-              const setextContinuation = !this.options.pedantic
-                && this.rules.other.listSetextUnderline.test(nextLine)
-                && (indented ? !paragraph?.nested : this.rules.block.lheading.test(`${line}\n${nextLine}`));
+              const setextContinuation = !this.options.pedantic && (indented
+                ? !paragraph?.nested && this.rules.other.setextUnderlineLine.test(nextLine)
+                : this.rules.other.listSetextUnderline.test(nextLine) && this.rules.block.lheading.test(`${line}\n${nextLine}`));
               let continuation = setextContinuation
                 ? `    ${nextLineWithoutTabs.replace(this.rules.other.listSetextIndent, '')}`
                 : nextLine;

@@ -75,6 +75,7 @@ export const other = {
   nestedBlockMarker: /^ {0,3}(?:(?:[*+-]|\d{1,9}[.)])(?: |$)|> ?)/,
   listReplaceNesting: /^ {1,4}(?=( {4})*[^ ])/g,
   listSetextUnderline: /^ {0,3}(?:=+|-+) *$/,
+  setextUnderlineLine: /^ {0,3}(?:=+|-+)[ \t]*$/,
   listSetextIndent: /^ {0,3}/,
   setextUnderlineStart: /\n {0,3}[=-]/,
   listIsTask: /^\[[ xX]\][ \t]+\S/,
