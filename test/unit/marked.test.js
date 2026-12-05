@@ -1,4 +1,4 @@
-import { Marked, Renderer, lexer, parseInline, getDefaults, walkTokens, defaults, setOptions } from '../../lib/marked.esm.js';
+import { Marked, Renderer, Lexer, Tokenizer, lexer, parseInline, getDefaults, walkTokens, defaults, setOptions } from '../../lib/marked.esm.js';
 import { timeout } from './utils.js';
 import assert from 'node:assert';
 import { describe, it, beforeEach, mock } from 'node:test';
@@ -41,6 +41,431 @@ describe('marked unit', () => {
         },
       });
       assert.strictEqual(marked.parse('abc'), '<p>a</p>\n<p>b</p>\n<p>c</p>\n');
+    });
+  });
+
+  describe('blockquote list lazy continuation', () => {
+    it('preserves prepended checkbox on a loose task-list item when leaf.tokens is not in inlineQueue', () => {
+      marked.use({
+        tokenizer: {
+          list(src) {
+            const list = Object.getPrototypeOf(this).list.call(this, src);
+            if (list) {
+              // Simulate a custom tokenizer that resolves inline tokens eagerly
+              // instead of leaving leaf.tokens in lexer.inlineQueue.
+              const lastItem = list.items.at(-1);
+              const leaf = lastItem?.tokens.at(-1);
+              if (leaf?.tokens) {
+                const idx = this.lexer.inlineQueue.findIndex(q => q.tokens === leaf.tokens);
+                if (idx !== -1) {
+                  const [entry] = this.lexer.inlineQueue.splice(idx, 1);
+                  this.lexer.inlineTokens(entry.src, entry.tokens);
+                }
+              }
+            }
+            return list;
+          },
+        },
+      });
+      const html = marked.parse('> - [ ] a\n>\n> - [x] *b\n    - c*');
+      assert.strictEqual(
+        html,
+        '<blockquote>\n<ul>\n<li><p><input disabled="" type="checkbox"> a</p>\n</li>\n<li><p><input checked="" disabled="" type="checkbox"> <em>b\n- c</em></p>\n</li>\n</ul>\n</blockquote>\n',
+      );
+    });
+
+    it('keeps outer reference links as own properties for block extensions calling inlineTokens', () => {
+      marked.use({
+        extensions: [{
+          name: 'box',
+          level: 'block',
+          start(src) { return src.indexOf(':::'); },
+          tokenizer(src) {
+            const m = /^:::([^\n]+)\n?/.exec(src);
+            if (m) {
+              return { type: 'box', raw: m[0], tokens: this.lexer.inlineTokens(m[1]) };
+            }
+          },
+          renderer(token) {
+            return `<div class="box">${this.parser.parseInline(token.tokens)}</div>\n`;
+          },
+        }],
+      });
+      assert.strictEqual(
+        marked.parse('[a*b]: /url\n\n> :::*[a*b] c*\n> - d\n    - lazy'),
+        '<blockquote>\n<div class="box"><em><a href="/url">a*b</a> c</em></div>\n<ul>\n<li>d\n- lazy</li>\n</ul>\n</blockquote>\n',
+      );
+    });
+
+    it('keeps outer reference links as own properties for eager-inline custom list tokenizers', () => {
+      marked.use({
+        tokenizer: {
+          list(src) {
+            const list = Object.getPrototypeOf(this).list.call(this, src);
+            if (list) {
+              for (const item of list.items) {
+                for (const tok of item.tokens) {
+                  if (tok.tokens) {
+                    const idx = this.lexer.inlineQueue.findIndex(q => q.tokens === tok.tokens);
+                    if (idx !== -1) {
+                      const [entry] = this.lexer.inlineQueue.splice(idx, 1);
+                      this.lexer.inlineTokens(entry.src, entry.tokens);
+                    }
+                  }
+                }
+              }
+            }
+            return list;
+          },
+        },
+      });
+      assert.strictEqual(
+        marked.parse('[a*b]: /url\n\n> - *[a*b] c*\n> - d\n    - lazy'),
+        '<blockquote>\n<ul>\n<li><em><a href="/url">a*b</a> c</em></li>\n<li>d\n- lazy</li>\n</ul>\n</blockquote>\n',
+      );
+    });
+
+    it('preserves defs lexed inside custom block containers before a nested lazy blockquote', () => {
+      marked.use({
+        extensions: [{
+          name: 'callout',
+          level: 'block',
+          start(src) { return src.indexOf(':::'); },
+          tokenizer(src) {
+            const m = /^:::\n([\s\S]*?)\n:::(?:\n|$)/.exec(src);
+            if (m) {
+              const tokens = [];
+              this.lexer.blockTokens(m[1], tokens);
+              return { type: 'callout', raw: m[0], tokens };
+            }
+          },
+          renderer(token) {
+            return `<div class="callout">${this.parser.parse(token.tokens)}</div>\n`;
+          },
+        }],
+      });
+      assert.strictEqual(
+        marked.parse('> :::\n> [x]: /from-callout\n> :::\n> > - a\n    - lazy\n\n[x]'),
+        '<blockquote>\n<div class="callout"></div>\n<blockquote>\n<ul>\n<li>a\n- lazy</li>\n</ul>\n</blockquote>\n</blockquote>\n<p><a href="/from-callout">x</a></p>\n',
+      );
+    });
+
+    it('preserves direct lexer.tokens.links writes before a nested lazy blockquote and protects them from duplicate def titles', () => {
+      marked.use({
+        extensions: [{
+          name: 'autodef',
+          level: 'block',
+          start(src) { return src.indexOf('@def '); },
+          tokenizer(src) {
+            const m = /^@def (\S+) (\S+)(?:\n|$)/.exec(src);
+            if (m) {
+              this.lexer.tokens.links[m[1]] = { href: m[2], title: null };
+              return { type: 'autodef', raw: m[0] };
+            }
+          },
+          renderer() { return ''; },
+        }],
+      });
+      assert.strictEqual(
+        marked.parse('> @def y /direct\n> > - a\n    - lazy\n\n[y]'),
+        '<blockquote>\n<blockquote>\n<ul>\n<li>a\n- lazy</li>\n</ul>\n</blockquote>\n</blockquote>\n<p><a href="/direct">y</a></p>\n',
+      );
+      assert.strictEqual(
+        marked.parse('> @def m1 /first\n> - [m1]: /second\n    "title"\n\n[m1]'),
+        '<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n<p><a href="/first">m1</a></p>\n',
+      );
+    });
+
+    it('handles prototype-named reference labels in lazy blockquotes', () => {
+      for (const label of ['__proto__', 'constructor', 'toString']) {
+        assert.strictEqual(
+          marked.parse(`> > - [${label}]: /u\n    "t"\n\n[x][${label}]`),
+          '<blockquote>\n<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n</blockquote>\n<p><a href="/u" title="t">x</a></p>\n',
+        );
+      }
+    });
+
+    it('works with delegated, proxied, and unbound Tokenizer instances', () => {
+      assert.strictEqual(
+        marked.parse('> hello', { tokenizer: Object.create(new Tokenizer()) }),
+        '<blockquote>\n<p>hello</p>\n</blockquote>\n',
+      );
+      assert.strictEqual(
+        marked.parse('[a]: /u\n\n[a]', { tokenizer: Object.create(new Tokenizer()) }),
+        '<p><a href="/u">a</a></p>\n',
+      );
+      assert.strictEqual(
+        marked.parse('> hello', { tokenizer: Object.create(Tokenizer.prototype) }),
+        '<blockquote>\n<p>hello</p>\n</blockquote>\n',
+      );
+      assert.strictEqual(
+        marked.parse('> hello', { tokenizer: new Proxy(new Tokenizer(), {}) }),
+        '<blockquote>\n<p>hello</p>\n</blockquote>\n',
+      );
+      const lex = new Lexer();
+      const customObj = { rules: lex.tokenizer.rules, options: lex.options, lexer: lex };
+      assert.strictEqual(Tokenizer.prototype.blockquote.call(customObj, '> hello')?.text, 'hello');
+      assert.strictEqual(Tokenizer.prototype.def.call(customObj, '[a]: /u')?.href, '/u');
+    });
+
+    it('preserves lazy def titles with custom or shallow-cloned def and blockquote tokenizers', () => {
+      const m1 = new Marked();
+      m1.use({
+        tokenizer: {
+          def(src) {
+            const m = /^\[([^\]]+)\]:[ \t]*(\S+)(?:\n[ \t]*"([^"]+)")?/.exec(src);
+            if (m) {
+              return { type: 'def', raw: m[0], tag: m[1].toLowerCase(), href: m[2], title: m[3] };
+            }
+          },
+        },
+      });
+      assert.strictEqual(
+        m1.parse('> - [a]: /u\n    "t"\n\n[a]'),
+        '<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n<p><a href="/u" title="t">a</a></p>\n',
+      );
+
+      const m2 = new Marked();
+      m2.use({
+        tokenizer: {
+          def(src) {
+            const t = Object.getPrototypeOf(this).def.call(this, src);
+            return t && { ...t };
+          },
+        },
+      });
+      assert.strictEqual(
+        m2.parse('> - [a]: /u\n    "t"\n\n[a]'),
+        '<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n<p><a href="/u" title="t">a</a></p>\n',
+      );
+
+      const m3 = new Marked();
+      m3.use({
+        tokenizer: {
+          blockquote(src) {
+            const tok = Object.getPrototypeOf(this).blockquote.call(this, src);
+            return tok && { ...tok, tokens: [...tok.tokens] };
+          },
+        },
+      });
+      assert.strictEqual(
+        m3.parse('> > - [a]: /u\n    "t"\n\n[a]'),
+        '<blockquote>\n<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n</blockquote>\n<p><a href="/u" title="t">a</a></p>\n',
+      );
+    });
+
+    it('preserves lazy def titles across re-entrant Marked.parse calls with a shared custom tokenizer', () => {
+      const m = new Marked();
+      m.use({
+        tokenizer: {
+          hr() { return false; },
+        },
+        extensions: [{
+          name: 'embed',
+          level: 'block',
+          start(src) { return src.indexOf('@embed'); },
+          tokenizer(src) {
+            const match = /^@embed(?:\n|$)/.exec(src);
+            if (match) {
+              const html = m.parse('> > - [inner]: /inner-url\n    "inner-title"\n\n[inner]');
+              return { type: 'embed', raw: match[0], html };
+            }
+          },
+          renderer(token) {
+            return `<div class="embed">${token.html}</div>\n`;
+          },
+        }],
+      });
+      const html = m.parse('> @embed\n> - a\n    - b');
+      assert.ok(html.includes('<a href="/inner-url" title="inner-title">inner</a>'));
+    });
+
+    it('does not clobber lexer.tokens.links replaced by an extension and handles deleted def links', () => {
+      const m1 = new Marked();
+      m1.use({
+        extensions: [{
+          name: 'swap',
+          level: 'block',
+          start(src) { return src.indexOf('@swap'); },
+          tokenizer(src) {
+            const m = /^@swap(?:\n|$)/.exec(src);
+            if (m) {
+              this.lexer.tokens.links = Object.assign(
+                Object.create(null),
+                this.lexer.tokens.links,
+                { injected: { href: '/inj', title: null } },
+              );
+              return { type: 'swap', raw: m[0] };
+            }
+          },
+          renderer() { return ''; },
+        }],
+      });
+      assert.strictEqual(
+        m1.parse('> @swap\n> - a\n    - b\n\n[injected]'),
+        '<blockquote>\n<ul>\n<li>a\n- b</li>\n</ul>\n</blockquote>\n<p><a href="/inj">injected</a></p>\n',
+      );
+      assert.strictEqual(
+        m1.parse('> @swap\n> - [a]: /u\n    "t"\n\n[a] [injected]'),
+        '<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n<p><a href="/u" title="t">a</a> <a href="/inj">injected</a></p>\n',
+      );
+      assert.strictEqual(
+        m1.parse('> @swap\n> > - [a]: /u\n    "t"\n\n[a] [injected]'),
+        '<blockquote>\n<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n</blockquote>\n<p><a href="/u" title="t">a</a> <a href="/inj">injected</a></p>\n',
+      );
+
+      const m2 = new Marked();
+      m2.use({
+        tokenizer: {
+          list(src) {
+            const list = Object.getPrototypeOf(this).list.call(this, src);
+            if (list) {
+              delete this.lexer.tokens.links.a;
+            }
+            return list;
+          },
+        },
+      });
+      assert.strictEqual(
+        m2.parse('> - [a]: /u\n    "t"\n\n[a]'),
+        '<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n<p>[a]</p>\n',
+      );
+    });
+
+    it('preserves lexer.tokens.links identity and handles mock lexers without tokens', () => {
+      const m = new Marked();
+      let seenLinks;
+      m.use({
+        extensions: [{
+          name: 'probe',
+          level: 'block',
+          start(src) { return src.indexOf('@probe'); },
+          tokenizer(src) {
+            const match = /^@probe(?:\n|$)/.exec(src);
+            if (match) {
+              seenLinks = this.lexer.tokens.links;
+              return { type: 'probe', raw: match[0] };
+            }
+          },
+          renderer() { return ''; },
+        }],
+      });
+      const tokens = m.lexer('> @probe\n> - a\n    - b');
+      assert.strictEqual(seenLinks, tokens.links);
+
+      const mockLexer = new Lexer();
+      mockLexer.tokens = undefined;
+      const bq = mockLexer.tokenizer.blockquote('> - [a]:\n    /u');
+      assert.strictEqual(bq?.tokens[0]?.items[0]?.tokens[0]?.type, 'def');
+    });
+
+    it('does not overwrite or delete same-iteration links with title: undefined from extensions or custom containers', () => {
+      const m1 = new Marked();
+      m1.use({
+        extensions: [{
+          name: 'autodefUndef',
+          level: 'block',
+          start(src) { return src.indexOf('@def '); },
+          tokenizer(src) {
+            const m = /^@def (\S+) (\S+)(?:\n|$)/.exec(src);
+            if (m) {
+              this.lexer.tokens.links[m[1]] = { href: m[2], title: undefined };
+              return { type: 'autodefUndef', raw: m[0] };
+            }
+          },
+          renderer() { return ''; },
+        }],
+      });
+      assert.strictEqual(
+        m1.parse('> @def m1 /same\n> - [m1]: /same\n    "should-not-overwrite"\n\n[m1]'),
+        '<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n<p><a href="/same">m1</a></p>\n',
+      );
+      assert.strictEqual(
+        m1.parse('> @def m1 /same\n> > - [m1]: /same\n    "should-not-overwrite"\n\n[m1]'),
+        '<blockquote>\n<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n</blockquote>\n<p><a href="/same">m1</a></p>\n',
+      );
+
+      const m2 = new Marked();
+      m2.use({
+        extensions: [{
+          name: 'swapUndef',
+          level: 'block',
+          start(src) { return src.indexOf('@swap'); },
+          tokenizer(src) {
+            const m = /^@swap(?:\n|$)/.exec(src);
+            if (m) {
+              this.lexer.tokens.links = { a: { href: '/u', title: undefined } };
+              return { type: 'swapUndef', raw: m[0] };
+            }
+          },
+          renderer() { return ''; },
+        }],
+      });
+      assert.strictEqual(
+        m2.parse('> @swap\n> - [a]: /u\n    "should-not-overwrite"\n\n[a]'),
+        '<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n<p><a href="/u">a</a></p>\n',
+      );
+
+      const m3 = new Marked();
+      m3.use({
+        extensions: [{
+          name: 'childrenBox',
+          level: 'block',
+          start(src) { return src.indexOf(':::'); },
+          tokenizer(src) {
+            const m = /^:::\n([\s\S]*?)\n:::(?:\n|$)/.exec(src);
+            if (m) {
+              const children = [];
+              this.lexer.blockTokens(m[1], children);
+              return { type: 'childrenBox', raw: m[0], children };
+            }
+          },
+          renderer() { return ''; },
+        }],
+      });
+      assert.strictEqual(
+        m3.parse('> :::\n> [a]: /u\n> :::\n> - [a]: /u\n    "stolen"\n\n[a]'),
+        '<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n<p><a href="/u">a</a></p>\n',
+      );
+      assert.strictEqual(
+        m3.parse('> :::\n> [a]: /u\n> :::\n> > - [a]: /u\n    "stolen"\n\n[a]'),
+        '<blockquote>\n<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n</blockquote>\n<p><a href="/u">a</a></p>\n',
+      );
+    });
+
+    it('handles getter-only, non-configurable, and non-extensible tokenizer def descriptors', () => {
+      class GetterTok extends Tokenizer {
+        get def() { return Tokenizer.prototype.def; }
+      }
+      const protoTok = new GetterTok();
+      assert.strictEqual(marked.parse('> a\nb', { tokenizer: protoTok }), '<blockquote>\n<p>a\nb</p>\n</blockquote>\n');
+      assert.strictEqual(
+        marked.parse('> > - [a]: /u\n    "t"\n\n[a]', { tokenizer: protoTok }),
+        '<blockquote>\n<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n</blockquote>\n<p><a href="/u" title="t">a</a></p>\n',
+      );
+      assert.strictEqual(Object.hasOwn(protoTok, 'def'), false);
+
+      const ownGetterTok = new Tokenizer();
+      const getter = () => Tokenizer.prototype.def;
+      Object.defineProperty(ownGetterTok, 'def', { get: getter, configurable: true, enumerable: false });
+      assert.strictEqual(marked.parse('> a\nb', { tokenizer: ownGetterTok }), '<blockquote>\n<p>a\nb</p>\n</blockquote>\n');
+      assert.strictEqual(
+        marked.parse('> > - [a]: /u\n    "t"\n\n[a]', { tokenizer: ownGetterTok }),
+        '<blockquote>\n<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n</blockquote>\n<p><a href="/u" title="t">a</a></p>\n',
+      );
+      assert.deepStrictEqual(Object.getOwnPropertyDescriptor(ownGetterTok, 'def'), {
+        get: getter,
+        set: undefined,
+        configurable: true,
+        enumerable: false,
+      });
+
+      const nonConfigTok = new Tokenizer();
+      Object.defineProperty(nonConfigTok, 'def', { value: Tokenizer.prototype.def, writable: false, configurable: false });
+      assert.strictEqual(marked.parse('> a\nb', { tokenizer: nonConfigTok }), '<blockquote>\n<p>a\nb</p>\n</blockquote>\n');
+
+      const sealedTok = Object.preventExtensions(new Tokenizer());
+      assert.strictEqual(marked.parse('> a\nb', { tokenizer: sealedTok }), '<blockquote>\n<p>a\nb</p>\n</blockquote>\n');
     });
   });
 
