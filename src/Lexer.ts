@@ -190,9 +190,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           const text = indent && this.tokenizer.text(src.slice(indent.length));
           if (text) {
             text.raw = indent + text.raw;
-            src = src.substring(text.raw.length);
-            tokens.push(text);
-            continue;
+            token = text;
           }
         }
         src = src.substring(token.raw.length);
