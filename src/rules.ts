@@ -152,16 +152,17 @@ const _htmlInterrupt = edit(' {0,3}(?:</?(?:tag)(?:[ \\t]+|\\n|/?>)|<(?:(?:scrip
 // spaces or tabs still fail to match, and more than three spaces of indent
 // still do not.
 const lheadingCore = /^(?!bull |blockCode|fences|blockquote|heading|html|table)((?:.|\n(?![ \t]*\n|bull |fences|blockquote|heading|hr|html|table))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
-const lheading = edit(lheadingCore)
+const createLheading = (headingInterruptRegex: RegExp) => edit(lheadingCore)
   .replace(/bull/g, bullet) // lists can interrupt
   .replace(/blockCode/g, /(?: {4}| {0,3}\t)/) // indented code can start a block but cannot interrupt a paragraph
   .replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/) // fenced code blocks can interrupt
   .replace(/blockquote/g, / {0,3}>/) // blockquote can interrupt
-  .replace(/heading/g, headingInterrupt) // ATX heading can interrupt
+  .replace(/heading/g, headingInterruptRegex) // ATX heading can interrupt
   .replace(/hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/) // thematic break can interrupt
   .replace(/\|table/g, '') // table not in commonmark
   .replace(/html/g, _htmlInterrupt) // block html of types (1) to (6) can interrupt
   .getRegex();
+const lheading = createLheading(headingInterrupt);
 const lheadingGfm = edit(lheadingCore)
   .replace(/bull/g, bullet) // lists can interrupt
   .replace(/blockCode/g, /(?: {4}| {0,3}\t)/) // indented code can start a block but cannot interrupt a paragraph
@@ -204,9 +205,9 @@ const html = edit(
   .replace('attribute', /[ \t]+[a-zA-Z:_][\w.:-]*(?:[ \t]*=[ \t]*"[^"\n]*"|[ \t]*=[ \t]*'[^'\n]*'|[ \t]*=[ \t]*[^\s"'=<>`]+)?/)
   .getRegex();
 
-const createParagraph = (listInterrupt: RegExp) => edit(_paragraph)
+const createParagraph = (listInterrupt: RegExp, headingInterruptRegex: RegExp = headingInterrupt) => edit(_paragraph)
   .replace('hr', hr)
-  .replace('heading', headingInterrupt)
+  .replace('heading', headingInterruptRegex)
   .replace('|lheading', '') // setext headings don't interrupt commonmark paragraphs
   .replace('|table', '')
   .replace('blockquote', ' {0,3}>')
@@ -220,7 +221,8 @@ const paragraph = createParagraph(other.listInterruptsParagraph);
 // inside a blockquote a bare list marker (any number) starts a sibling list,
 // so it must not be lazily continued as paragraph text (unlike a top level
 // paragraph, where an empty list cannot interrupt)
-const blockquoteParagraph = createParagraph(/ {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|\n|$)/);
+const blockquoteListInterrupt = / {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|\n|$)/;
+const blockquoteParagraph = createParagraph(blockquoteListInterrupt);
 
 // a line with only whitespace after the marker is blank, so it must not start a
 // paragraph that lazily continues onto the next line
@@ -228,11 +230,12 @@ const blockquoteParagraph = createParagraph(/ {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]
 // must not scan the remaining document looking for paragraph continuation.
 // Later quoted lines may continue an earlier paragraph and keep the old rule.
 const blockquoteLine = / {0,3}> ?(?:(?!blank)(paragraph)|[^\n]*)(?:\n|$)/;
-const blockquote = edit(/^(first)(?:next)*/)
+const createBlockquote = (paragraph: RegExp) => edit(/^(first)(?:next)*/)
   .replace('first', edit(blockquoteLine).replace('blank', /[ \t]*(?:\n|$)| {4}/).getRegex())
   .replace('next', edit(blockquoteLine).replace('blank', /[ \t]*(?:\n|$)/).getRegex())
-  .replace(/paragraph/g, blockquoteParagraph)
+  .replace(/paragraph/g, paragraph)
   .getRegex();
+const blockquote = createBlockquote(blockquoteParagraph);
 
 /**
  * Normal Block Grammar
@@ -292,11 +295,11 @@ const blockGfm: Record<BlockKeys, RegExp> = {
  */
 
 const legacyHeadingInterrupt = / {0,3}#{1,6}(?:\s|$)/;
-const legacyLheading = new RegExp(lheading.source.replaceAll(headingInterrupt.source, legacyHeadingInterrupt.source));
+const legacyLheading = createLheading(legacyHeadingInterrupt);
 
 const blockPedantic: Record<BlockKeys, RegExp> = {
   ...blockNormal,
-  blockquote: new RegExp(blockquote.source.replaceAll(headingInterrupt.source, legacyHeadingInterrupt.source)),
+  blockquote: createBlockquote(createParagraph(blockquoteListInterrupt, legacyHeadingInterrupt)),
   html: edit(
     '^ *(?:comment(?: *\\n|\\s*$)'
     + '|<(tag)[\\s\\S]+?</\\1>(?: *\\n{2,}|\\s*$)' // closed tag
