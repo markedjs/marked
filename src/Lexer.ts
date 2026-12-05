@@ -140,6 +140,10 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     let lastParagraph: Token | undefined;
     const mergeAdjacentParagraphs = this.options.gfm && !this.options.pedantic
       && this.tokenizer.paragraph === _Tokenizer.prototype.paragraph;
+    // List text is tokenized a line at a time. Without an underline, repeatedly
+    // searching the rest of a long item for a setext heading is quadratic.
+    const checkLheading = this.state.top || this.options.pedantic
+      || this.tokenizer.lheading !== _Tokenizer.prototype.lheading || other.setextUnderlineStart.test(src);
     while (src) {
       if (src.length < srcLength) {
         srcLength = src.length;
@@ -178,12 +182,24 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
       // code
       if (token = this.tokenizer.code(src)) {
-        src = src.substring(token.raw.length);
         const lastToken = tokens.at(-1);
+        // Link definitions are stripped from the start of a paragraph. Indented
+        // text immediately after one still belongs to that list-item paragraph.
+        if (lastToken?.type === 'def' && !this.state.top && !this.options.pedantic && token.codeBlockStyle === 'indented') {
+          const indent = other.leadingSpaceTab.exec(src)?.[0];
+          const text = indent && this.tokenizer.text(src.slice(indent.length));
+          if (text) {
+            text.raw = indent + text.raw;
+            src = src.substring(text.raw.length);
+            tokens.push(text);
+            continue;
+          }
+        }
+        src = src.substring(token.raw.length);
         // An indented code block cannot interrupt a paragraph.
         if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
           lastToken.raw += (lastToken.raw.endsWith('\n') ? '' : '\n') + token.raw;
-          lastToken.text += '\n' + token.text;
+          lastToken.text += '\n' + token.text.replace(other.endingNewline, '');
           this.inlineQueue.at(-1)!.src = lastToken.text;
         } else {
           tokens.push(token);
@@ -262,7 +278,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // lheading
-      if (token = this.tokenizer.lheading(src)) {
+      if (checkLheading && (token = this.tokenizer.lheading(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         continue;

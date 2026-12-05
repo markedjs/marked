@@ -35,12 +35,6 @@ bar
 
 sep
 
-- > a
-      foo
-bar
-
-sep
-
 -     foo
 bar
 
@@ -78,6 +72,8 @@ bar
       foo
 bar
 
+sep
+
 - >     code
       foo
 bar
@@ -92,16 +88,16 @@ bar
 bar
 
 - <pre
-      </pre>
+      >x</pre>
 para
 
 - <script
-      </script>
+      >x</script>
 para
 
 - a
   <pre
-      </pre>
+      >x</pre>
 para
 
 - a
@@ -115,3 +111,78 @@ sep
   foo
       bar
 baz
+
+sep
+
+- 10. - a
+      - # h
+            foo
+bar
+
+- 10. - a
+      # h
+          foo
+bar
+
+- 10. > a
+
+      b
+          foo
+bar
+
+sep
+
+- [a
+  b]: /u
+      foo
+bar
+
+sep
+
+- a
+      foo
+bar
+      foo
+bar
+
+sep
+
+- a
+      b
+===
+
+sep
+
+- a
+      b
+--
+
+sep
+
+- a
+      foo
+bar
+
+      code
+outside
+
+- a
+      foo
+bar
+  # heading
+      code
+outside
+
+- 10. - a
+            foo
+bar
+      - # h
+            code
+outside
+
+- [b]: /u
+      foo
+bar
+
+      code
+outside

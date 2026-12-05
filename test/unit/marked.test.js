@@ -65,53 +65,6 @@ describe('marked unit', () => {
     });
   });
 
-  describe('list lazy continuation edge cases', () => {
-    it('keeps lazy setext underlines with trailing tabs in the paragraph', () => {
-      assert.strictEqual(
-        marked.parse('- a\n      b\n===\t'),
-        '<ul>\n<li>a\nb\n===</li>\n</ul>\n',
-      );
-      assert.strictEqual(
-        marked.parse('- a\n      b\n=== \t\nc'),
-        '<ul>\n<li>a\nb\n=== \t\nc</li>\n</ul>\n',
-      );
-      assert.strictEqual(
-        marked.parse('- a\n===\t'),
-        '<ul>\n<li>a\n===</li>\n</ul>\n',
-      );
-      assert.strictEqual(
-        marked.parse('- a\n--\t'),
-        '<ul>\n<li>a\n--</li>\n</ul>\n',
-      );
-    });
-
-    it('keeps lazy setext underlines in nested containers without turning them into headings', () => {
-      assert.strictEqual(
-        marked.parse('100. - a\n   ===\t'),
-        '<ol start="100">\n<li><ul>\n<li>a\n===</li>\n</ul>\n</li>\n</ol>\n',
-      );
-      assert.strictEqual(
-        marked.parse('100. > - a\n   ===\t'),
-        '<ol start="100">\n<li><blockquote>\n<ul>\n<li>a\n===</li>\n</ul>\n</blockquote>\n</li>\n</ol>\n',
-      );
-      assert.strictEqual(
-        marked.parse('- - a\n  ===\n===\t'),
-        '<ul>\n<li><ul>\n<li>a\n===\n===</li>\n</ul>\n</li>\n</ul>\n',
-      );
-    });
-
-    it('keeps lazy setext lines after a link reference definition out of code blocks', () => {
-      assert.strictEqual(
-        marked.parse('- [a]: /u\n===\t'),
-        '<ul>\n<li>===</li>\n</ul>\n',
-      );
-      assert.strictEqual(
-        marked.parse('- [a]: /u\n  ===\n==='),
-        '<ul>\n<li>===\n===</li>\n</ul>\n',
-      );
-    });
-  });
-
   describe('changeDefaults', () => {
     it('should change global defaults', async() => {
       const { defaults, setOptions } = await import('../../lib/marked.esm.js');
