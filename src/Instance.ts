@@ -254,7 +254,11 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
             // @ts-expect-error cannot type hook function dynamically
             hooks[hooksProp] = function(this: _Hooks<ParserOutput, RendererOutput> | { lexer: _Lexer<ParserOutput, RendererOutput> }, arg: unknown) {
               // emStrongMask is called with a lexer receiver.
-              const context = this && !('options' in this) ? this.lexer.options.hooks ?? hooks : this ?? hooks;
+              const context = (this && typeof this === 'object'
+                ? 'options' in this && this.options
+                  ? this
+                  : 'lexer' in this ? this.lexer?.options?.hooks : undefined
+                : undefined) ?? hooks;
               if (respectAsync && context.options.async) {
                 return (async() => {
                   const ret = await hooksFunc.call(context, arg);
@@ -268,19 +272,20 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
           } else {
             // @ts-expect-error cannot type hook function dynamically
             hooks[hooksProp] = function(this: _Hooks<ParserOutput, RendererOutput>, ...args: unknown[]) {
-              if (this.options.async) {
+              const context = this && typeof this === 'object' && this.options ? this : hooks;
+              if (context.options.async) {
                 return (async() => {
-                  let ret = await hooksFunc.apply(this, args);
+                  let ret = await hooksFunc.apply(context, args);
                   if (ret === false) {
-                    ret = await prevHook.apply(this, args);
+                    ret = await prevHook.apply(context, args);
                   }
                   return ret;
                 })();
               }
 
-              let ret = hooksFunc.apply(this, args);
+              let ret = hooksFunc.apply(context, args);
               if (ret === false) {
-                ret = prevHook.apply(this, args);
+                ret = prevHook.apply(context, args);
               }
               return ret;
             };
@@ -353,8 +358,8 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
       if (opt.hooks) {
         // Keep the per-call state of standard hooks across awaits. Custom
         // subclasses may use private fields on their original instance.
-        if (opt.async && Object.getPrototypeOf(opt.hooks) === _Hooks.prototype) {
-          opt.hooks = Object.create(opt.hooks) as _Hooks<ParserOutput, RendererOutput>;
+        if ((opt.async || opt.hooks !== this.defaults.hooks) && Object.getPrototypeOf(opt.hooks) === _Hooks.prototype) {
+          opt.hooks = Object.assign(Object.create(_Hooks.prototype), opt.hooks) as _Hooks<ParserOutput, RendererOutput>;
         }
         opt.hooks.options = opt;
         opt.hooks.block = blockType;
