@@ -336,6 +336,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           lastTokenIndex--;
         }
         const lastToken = tokens[lastTokenIndex];
+        // Space tokens after the block being continued are replayed with it, so the
+        // whitespace (and any hard break it carries) is kept and no space token is
+        // left behind after the replaced block.
+        const trailingRaw = tokens.slice(lastTokenIndex + 1).map(t => t.raw).join('');
 
         if (lastToken?.type === 'code' || lastToken?.type === 'heading' || lastToken?.type === 'hr' || lastToken?.type === 'html' || lastToken?.type === 'table') {
           // blockquote continuation cannot be preceded by a code block, heading, hr, html block or table
@@ -348,13 +352,13 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           // strip one marker from them too. Otherwise a restated marker after a
           // lazy line is re-parsed as a spurious deeper blockquote.
           const continuation = lines.join('\n');
-          const newText = oldToken.raw + '\n' + continuation.replace(this.rules.other.blockquoteSetextReplace2, '');
+          const newText = oldToken.raw + trailingRaw + '\n' + continuation.replace(this.rules.other.blockquoteSetextReplace2, '');
           this.lexer.state.inBlockquote = true;
-          this.lexer.state.lastToken = tokens.at(-2);
+          this.lexer.state.lastToken = tokens[lastTokenIndex - 1];
           const newToken = this.blockquote(newText)!;
           this.lexer.state.inBlockquote = outerInBlockquote;
           this.lexer.state.lastToken = outerLastToken;
-          tokens[lastTokenIndex] = newToken;
+          tokens.splice(lastTokenIndex, tokens.length - lastTokenIndex, newToken);
 
           // Only include continuation lines the nested blockquote actually
           // consumed. Unconsumed trailing lines must stay out of `raw` so the
@@ -365,7 +369,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           if (consumed.length > 0) {
             raw = `${raw}\n${consumed.join('\n')}`;
           }
-          text = text.substring(0, text.length - oldToken.text.length) + newToken.text;
+          text = text.substring(0, text.length - trailingRaw.length - oldToken.text.length) + newToken.text;
 
           // A leftover line that starts with '>' still belongs to this
           // blockquote; any other leftover line ends it.
@@ -377,20 +381,21 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         } else if (lastToken?.type === 'list') {
           // include continuation in nested list
           const oldToken = lastToken as Tokens.List;
-          const newText = oldToken.raw + '\n' + lines.join('\n');
+          const newText = oldToken.raw + trailingRaw + '\n' + lines.join('\n');
           // Re-lex within this blockquote, not after the outer block run's lastToken
           this.lexer.state.inBlockquote = true;
-          this.lexer.state.lastToken = tokens.at(-2);
+          this.lexer.state.lastToken = tokens[lastTokenIndex - 1];
           const newToken = this.list(newText)!;
           this.lexer.state.top = top;
           this.lexer.state.inBlockquote = outerInBlockquote;
           this.lexer.state.lastToken = outerLastToken;
-          tokens[lastTokenIndex] = newToken;
+          tokens.splice(lastTokenIndex, tokens.length - lastTokenIndex, newToken);
 
           // The list raw has no '>' markers, so it cannot be cut out of `raw`.
           // Count the continuation lines the list took and add those lines instead.
-          const consumedCount = newToken.raw.length > oldToken.raw.length
-            ? newText.slice(oldToken.raw.length + 1, newToken.raw.length).split('\n').length
+          const replayedLength = oldToken.raw.length + trailingRaw.length;
+          const consumedCount = newToken.raw.length > replayedLength
+            ? newText.slice(replayedLength + 1, newToken.raw.length).split('\n').length
             : 0;
           if (consumedCount > 0) {
             const consumed = lines.slice(0, consumedCount).join('\n');
@@ -1359,4 +1364,4 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       };
     }
   }
-}
+        }
