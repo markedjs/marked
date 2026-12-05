@@ -120,6 +120,53 @@ function indentCodeCompensation(raw: string, text: string, rules: Rules, canExpa
     .join('\n');
 }
 
+function listItemPadding(line: string, rules: Rules) {
+  // More than four columns after the marker leave indented code in the item.
+  const padding = line.search(rules.other.nonSpaceChar);
+  return padding > 0 && padding <= 4 ? padding : 1;
+}
+
+function listItemParagraph<ParserOutput, RendererOutput>(src: string, lexer: _Lexer<ParserOutput, RendererOutput>, rules: Rules) {
+  const { state, inlineQueue, tokens } = lexer;
+  const { links } = tokens;
+  lexer.state = { ...state, top: false };
+  lexer.inlineQueue = [];
+  tokens.links = Object.create(links);
+  let last: Token | undefined;
+  try {
+    last = lexer.blockTokens(src, []).at(-1);
+  } finally {
+    // The final pass owns the inline queue and link definitions.
+    lexer.state = state;
+    lexer.inlineQueue = inlineQueue;
+    tokens.links = links;
+  }
+
+  let token = last;
+  let indent = 4;
+  while (token?.type === 'list' || token?.type === 'blockquote') {
+    if (token.type === 'blockquote') {
+      token = (token as Tokens.Blockquote).tokens.at(-1);
+    } else {
+      const item = (token as Tokens.List).items.at(-1);
+      const marker = item && rules.block.list.exec(item.raw);
+      // Four columns must remain after each nested list takes its indentation.
+      if (marker) {
+        const width = marker[1].length;
+        // Only the first five characters can affect list item padding.
+        const prefix = marker[2]?.slice(0, 5) || '';
+        indent += width + listItemPadding(expandTabs(prefix, width), rules);
+      } else {
+        indent = Infinity;
+      }
+      token = item?.tokens.at(-1);
+    }
+  }
+  if (token?.type === 'text' || token?.type === 'paragraph') {
+    return { indent, nested: token !== last };
+  }
+}
+
 function isLabelEndInsideToken(src: string, label: string, labelStart: number, rules: Rules) {
   if (!label.includes('<')) {
     return false;
@@ -477,8 +524,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         } else if (blankLine) {
           indent = bulletIndent + 1;
         } else {
-          indent = line.search(this.rules.other.nonSpaceChar); // Find first non-space char
-          indent = indent > 4 ? 1 : indent; // Treat indented code blocks (> 4 spaces) as having only 1 indent
+          indent = listItemPadding(line, this.rules);
           itemContents = line.slice(indent);
           // later lines are checked relative to the item content, so drop the spaces after the marker
           line = itemContents;
@@ -502,6 +548,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
           // A lazy line continues a paragraph, so it is not checked for the start of a block
           let lineIsLazy = false;
+          let paragraph: { indent: number, nested: boolean } | undefined;
 
           // Check if following lines should be included in List Item
           while (src) {
@@ -547,9 +594,14 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               break;
             }
 
-            if (nextLineWithoutTabs.search(this.rules.other.nonSpaceChar) >= indent || !nextLine.trim()) { // Dedent if possible
+            const nextIndent = nextLineWithoutTabs.search(this.rules.other.nonSpaceChar);
+            const nextBlank = !nextLine.trim();
+            if (nextIndent >= indent || nextBlank) { // Dedent if possible
               itemContents += '\n' + nextLineWithoutTabs.slice(indent);
               lineIsLazy = false;
+              if (paragraph && (nextBlank || nextIndent < indent + paragraph.indent)) {
+                paragraph = undefined;
+              }
             } else {
               // not enough indentation
               if (blankLine) {
@@ -561,7 +613,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               // block a lazy line would continue. Tabs are left alone because
               // their width depends on the column they start at.
               let lastBlock = line;
-              if (!this.options.pedantic && !itemContents.includes('\n') && !line.includes('\t')) {
+              if (!this.options.pedantic && line === itemContents && !line.includes('\t')) {
                 let marker;
                 while (!hrRegex.test(lastBlock) && (marker = this.rules.other.nestedBlockMarker.exec(lastBlock))) {
                   lastBlock = lastBlock.slice(marker[0].length);
@@ -572,8 +624,15 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               }
 
               // paragraph continuation unless last line was a different block level element
-              if (lastBlock.replace(this.rules.other.tabCharGlobal, '    ').search(this.rules.other.nonSpaceChar) >= 4) { // indented code block
-                break;
+              const indented = lastBlock.replace(this.rules.other.tabCharGlobal, '    ').search(this.rules.other.nonSpaceChar) >= 4;
+              if (indented) {
+                if (this.options.pedantic) {
+                  break;
+                }
+                paragraph ??= listItemParagraph(itemContents, this.lexer, this.rules);
+                if (!paragraph) {
+                  break;
+                }
               }
               if (fencesBeginRegex.test(lastBlock)) {
                 break;
@@ -600,10 +659,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               // A lazy continuation can look like a setext underline after
               // list indentation is removed. Keep it in the paragraph.
               const setextContinuation = !this.options.pedantic
-                && /^ {0,3}(?:=+|-+) *$/.test(nextLine)
-                && this.rules.block.lheading.test(`${line}\n${nextLine}`);
+                && this.rules.other.listSetextUnderline.test(nextLine)
+                && (indented
+                  ? !paragraph?.nested
+                  : !nextLine.includes('\t') && this.rules.block.lheading.test(`${line}\n${nextLine}`));
               let continuation = setextContinuation
-                ? `    ${nextLineWithoutTabs.replace(/^ {0,3}/, '')}`
+                ? `    ${nextLine.trimStart()}`
                 : nextLine;
               const nestedItem = !this.options.pedantic && !lineIsLazy && nextLineWithoutTabs.startsWith('    ')
                 ? this.rules.block.list.exec(line)
@@ -614,7 +675,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 const padding = content.search(this.rules.other.nonSpaceChar);
                 if (padding > 0 && padding <= 4
                   && !this.rules.other.nestedBlockMarker.test(content.slice(padding))
-                  && nextLineWithoutTabs.search(this.rules.other.nonSpaceChar) >= markerWidth + padding
+                  && nextIndent >= markerWidth + padding
                   && this.rules.other.listInterruptsParagraph.test(nextLineWithoutTabs.slice(markerWidth + padding))) {
                   // Removing the nested item's indent must not turn lazy text into another list.
                   continuation = `    ${nextLineWithoutTabs}`;
@@ -624,7 +685,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               lineIsLazy = true;
             }
 
-            blankLine = !nextLine.trim();
+            blankLine = nextBlank;
 
             src = src.substring(rawLine.length + 1);
             line = nextLineWithoutTabs.slice(indent);
@@ -756,7 +817,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     if (cap) {
       // an html block of type 7 cannot interrupt a paragraph, so a lazy
       // continuation line that starts one continues the paragraph instead
-      if (this.lexer.state.lastToken?.type === 'paragraph' && !this.rules.other.htmlBeginRegex(4).test(src)) {
+      const lastType = this.lexer.state.lastToken?.type;
+      if ((lastType === 'paragraph' || (!this.options.pedantic && lastType === 'text')) && !this.rules.other.htmlBeginRegex(4).test(src)) {
         return;
       }
 
