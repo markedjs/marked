@@ -2,7 +2,8 @@
 name: review-pr
 description: >-
   Review pull requests in the marked repository for code bugs, regex placement
-  in src/rules.ts and recheck ReDoS safety, test quality and passing status,
+  in src/rules.ts and recheck ReDoS safety, breaking changes (rule capture
+  group changes and extension compatibility), test quality and passing status,
   proper test format (paired .md/.html in test/specs/new and unit tests only
   when spec tests won't work), benchmark and npm bundle size parity against
   master, duplicate CommonMark/GFM tests, failure of new tests on master, and
@@ -54,6 +55,14 @@ Read the PR description, linked issue(s), and full diff (`git diff <base>...HEAD
   - **All regexes in `src/rules.ts`**: inspect the full `src/` diff for any regex literals (`/.../`) or `new RegExp(...)` added outside `src/rules.ts` (e.g., `src/Tokenizer.ts`, `src/Lexer.ts`, `src/Renderer.ts`, `src/helpers.ts`). Flag any regex outside `src/rules.ts` and request moving it into `src/rules.ts` (under exported `block`, `inline`, or `other`) so it is centralized, compiled once, and covered by `recheck`.
   - **Pass `recheck` test**: for every added or modified rule in `src/rules.ts`, inspect the compiled pattern with `npm run rules -- <rule.path>` and verify it passes `recheck` with `node test/recheck.ts --safe <rule.path>` (or `npm run test:recheck -- --safe <rule.path>`, which writes results to `vuln.js`), confirming `// safe` with no `vulnerable` backtracking or `error` entries. Note that `test/recheck.ts` currently skips function-valued rules in `src/rules.ts`, so if a PR adds/edits a regex factory function, check its generated `RegExp` directly with `recheck`. Flag any regex that fails `recheck`.
 - **Architecture (`Tokenizer.ts` / `Renderer.ts` over `Lexer.ts` / `Parser.ts`)**: prefer putting tokenizing and rendering changes in `src/Tokenizer.ts` and `src/Renderer.ts` rather than `src/Lexer.ts` and `src/Parser.ts`. If the PR modifies `src/Lexer.ts` or `src/Parser.ts`, check whether the logic can instead be implemented in `src/Tokenizer.ts` or `src/Renderer.ts` to keep `Lexer`/`Parser` lean and preserve `marked.use({ tokenizer, renderer })` extensibility; flag unnecessary changes in `src/Lexer.ts` or `src/Parser.ts`.
+- **Breaking Changes & Extension Compatibility**:
+  - **Rules capture groups & `rules` shape (`src/rules.ts`)**: `Lexer.rules` / `this.rules` (`block`, `inline`, `other`) are used directly by custom tokenizers and extensions. For every modified rule in `src/rules.ts`, compare its compiled pattern and capture groups against `<base>` (using `npm run rules -- <rule.path>` on `<base-wt>` vs `<pr-dir>` or inspecting the diff). Flag adding, removing, reordering, or changing the meaning of numbered capture groups (`cap[1]`, `cap[2]`, …), as well as renaming, removing, or changing the type (`RegExp` vs function) of existing `rules.block`, `rules.inline`, or `rules.other` keys. Recommend non-capturing groups `(?:...)` or adding a new helper rule when possible to avoid breaking capture indices.
+  - **Extensions, token shapes, & public API**: check whether changes to `Tokenizer`, `Renderer`, `TextRenderer`, `Lexer`, `Parser`, `Hooks`, `Tokens`, `MarkedOptions`, or `Marked` could break `marked.use({ extensions, tokenizer, renderer, hooks, walkTokens })` extensions or subclasses — specifically:
+    - Changed method signatures, parameter/return types, or `this` context (`this.lexer`, `this.parser`, `this.rules`, `this.options`, `lexer.state` properties like `inLink` / `inRawBlock` / `top`).
+    - Changed token shapes in `src/Tokens.ts` (removed/renamed fields, altered types/semantics, changed `type` names, or altered `raw`/`text`/`tokens` population).
+    - Changed extension dispatch order, `childTokens` / `walkTokens` traversal, or `start()` / `tokenizer()` / `renderer()` invocation contracts.
+    - Changed default option values/semantics or public exports (`src/marked.ts`, `lib/marked.d.ts`).
+  - **Call out explicitly**: whenever any of the above is found, prominently label it as a **Breaking Change** in the review report, explain which rules/extensions could break, suggest a non-breaking alternative if feasible (e.g., `(?:...)` non-capturing groups or an additive helper rule), or note that it requires a major release (`fix!:` / `feat!:`).
 - **Scope & Core Hygiene**:
   - No non-spec features or new core configuration options (direct non-spec requests to extensions via `marked.use(...)`).
   - No HTML sanitization logic in core.
@@ -187,6 +196,7 @@ Present a concise Markdown report in chat with these sections (do **not** post t
    - Code review (bugs, security, Marked standards)
    - All new/modified regexes are defined in `src/rules.ts` and pass `recheck`
    - Changes prefer `src/Tokenizer.ts` & `src/Renderer.ts` over `src/Lexer.ts` & `src/Parser.ts`
+   - Breaking changes & extension compatibility (rule capture groups, token shapes, public APIs, `marked.use(...)` extensions)
    - No runtime dependencies added; any new `devDependencies` are necessary for the fix
    - Tests cover code change & full suite passes
    - Test placement & format (`test/specs/new/` `.md` & `.html` pairs, `test/specs/redos/` for ReDoS fixes, `test/unit/` only when necessary)
@@ -197,7 +207,7 @@ Present a concise Markdown report in chat with these sections (do **not** post t
    - `npm run bench` parity vs `master`
    - Bundled npm code size vs `master` (`lib/marked.esm.js`, `lib/marked.umd.js`, `npm pack`)
    - New/updated tests fail on `master`
-3. **Code & Bug Findings**: file paths, line numbers, severity, and concrete fix suggestions (or "None").
+3. **Code & Bug Findings**: file paths, line numbers, severity, and concrete fix suggestions (or "None"). Explicitly highlight any **Breaking Changes** (changed rule capture groups, potential extension breakage, non-breaking alternatives, and major-version impact).
 4. **Test & Spec Output Findings**: details on any duplicate tests, reference parser diffs, or `master` failure checks.
 5. **Benchmark Comparison**: table comparing `master` vs PR (`marked ms`, `commonmark ms`, `% slower than commonmark`).
 6. **Bundle Size Comparison**: table comparing `master` vs PR (`lib/marked.esm.js` minified & gzipped, `lib/marked.umd.js` minified & gzipped, and `npm pack` tarball & unpacked sizes with deltas).
