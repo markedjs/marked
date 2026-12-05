@@ -352,6 +352,33 @@ marked.use({
   }
 });
 marked.use({
+  hooks: {
+    provideLexer() {
+      return false;
+    },
+    provideParser() {
+      return false;
+    },
+  }
+});
+marked.use({
+  async: true,
+  hooks: {
+    async provideLexer() {
+      if (this.block) {
+        return Lexer.lex;
+      }
+      return false as const;
+    },
+    async provideParser() {
+      if (this.block) {
+        return Parser.parse;
+      }
+      return false as const;
+    },
+  }
+});
+marked.use({
   async: true,
   hooks: {
     async preprocess(markdown) {

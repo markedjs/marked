@@ -36,7 +36,12 @@ export type TokenizerAndRendererExtension<ParserOutput = string, RendererOutput 
 
 export type HooksApi<ParserOutput = string, RendererOutput = string> = Omit<_Hooks<ParserOutput, RendererOutput>, 'constructor' | 'options' | 'block'>;
 export type HooksObject<ParserOutput = string, RendererOutput = string> = {
-  [K in keyof HooksApi<ParserOutput, RendererOutput>]?: (this: _Hooks<ParserOutput, RendererOutput>, ...args: Parameters<HooksApi<ParserOutput, RendererOutput>[K]>) => ReturnType<HooksApi<ParserOutput, RendererOutput>[K]> | Promise<ReturnType<HooksApi<ParserOutput, RendererOutput>[K]>>
+  [K in keyof HooksApi<ParserOutput, RendererOutput>]?: (
+    this: _Hooks<ParserOutput, RendererOutput>,
+    ...args: Parameters<HooksApi<ParserOutput, RendererOutput>[K]>
+  ) => K extends 'provideLexer' | 'provideParser'
+    ? ReturnType<HooksApi<ParserOutput, RendererOutput>[K]> | false | Promise<ReturnType<HooksApi<ParserOutput, RendererOutput>[K]> | false>
+    : ReturnType<HooksApi<ParserOutput, RendererOutput>[K]> | Promise<ReturnType<HooksApi<ParserOutput, RendererOutput>[K]>>
 };
 
 export type RendererApi<ParserOutput = string, RendererOutput = string> = Omit<_Renderer<ParserOutput, RendererOutput>, 'constructor' | 'options' | 'parser'>;
