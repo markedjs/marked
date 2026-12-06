@@ -1,3 +1,6 @@
+---
+renderExact: true
+---
 Run <script>a_b = "1" > 2</script>
 
 Run <code>a_b '1' > x</code>
