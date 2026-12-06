@@ -758,7 +758,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       // continuation line that starts one continues the paragraph instead.
       // Inside list items paragraph text is lexed line by line as text tokens.
       const lastTokenType = this.lexer.state.lastToken?.type;
-      if ((lastTokenType === 'paragraph' || lastTokenType === 'text') && !this.rules.other.htmlBeginRegex(4).test(src)) {
+      if (!this.options.pedantic && (lastTokenType === 'paragraph' || lastTokenType === 'text') && !this.rules.other.htmlBeginRegex(4).test(src)) {
         return;
       }
 

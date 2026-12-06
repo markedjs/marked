@@ -17,6 +17,14 @@
   <div>
   *bar*
 
+* foo
+  <div
+  *bar*
+
++ foo
+  </div
+  *bar*
+
 > - a
 >   <br>
 >   **c**
