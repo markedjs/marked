@@ -2323,4 +2323,13 @@ paragraph
       assert.deepEqual(tokensA, tokensB);
     });
   });
+
+  describe('raw inline HTML with unmatched emphasis delimiters (issue #4304)', () => {
+    it('should keep text tokens escaped inside raw inline tags when unmatched delimiters appear', () => {
+      const tokens = Lexer.lexInline('Run <script>a_b = "1" > 2</script>');
+      const textTokens = tokens.filter((token) => token.type === 'text');
+      assert.ok(textTokens.length > 0);
+      assert.ok(textTokens.every((token) => token.escaped === true));
+    });
+  });
 });
