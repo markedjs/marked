@@ -755,8 +755,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const cap = this.rules.block.html.exec(src);
     if (cap) {
       // an html block of type 7 cannot interrupt a paragraph, so a lazy
-      // continuation line that starts one continues the paragraph instead
-      if (this.lexer.state.lastToken?.type === 'paragraph' && !this.rules.other.htmlBeginRegex(4).test(src)) {
+      // continuation line that starts one continues the paragraph instead.
+      // Inside list items paragraph text is lexed line by line as text tokens.
+      const lastTokenType = this.lexer.state.lastToken?.type;
+      if (!this.options.pedantic && (lastTokenType === 'paragraph' || lastTokenType === 'text') && !this.rules.other.htmlBeginRegex(4).test(src)) {
         return;
       }
 
