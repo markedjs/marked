@@ -290,38 +290,12 @@ Hooks are methods that hook into some part of marked. The following hooks are av
 | `postprocess(html: string): string` | Process html after marked has finished parsing. |
 | `processAllTokens(tokens: Token[]): Token[]` | Process all tokens before walk tokens. |
 | `emStrongMask(src: string): string` | Mask part of the content that should not be interpreted as Markdown em/strong delimiters. |
-| `provideLexer(): (src: string, options?: MarkedOptions) => Token[]` | Provide function to tokenize markdown. |
-| `provideParser(block?: boolean)` | Provide the function that parses tokens. Marked passes `true` for `parse()` and `false` for `parseInline()`. |
+| `provideLexer(block?: boolean): ((src: string, options?: MarkedOptions) => Token[]) \| false` | Provide the function that tokenizes Markdown. |
+| `provideParser(block?: boolean): ((tokens: Token[], options?: MarkedOptions) => ParserOutput) \| false` | Provide the function that parses tokens. |
 
 `marked.use()` can be called multiple times with different `hooks` functions. Each function will be called in order, starting with the function that was assigned *last*.
 
-`provideParser` hooks are an exception: the most recently registered hook can return `false` to let the previous hook handle the parse. Once a hook supplies a parser, Marked calls only that parser; the parsers' results are not chained.
-
-**Example:** Return HTML paired with each top-level token
-
-```js
-import { Marked, Parser } from 'marked';
-
-const marked = new Marked({
-  hooks: {
-    provideParser(block) {
-      if (!block) return false;
-
-      return (tokens, options) => tokens.map((token) => ({
-        type: token.type,
-        html: Parser.parse([token], options),
-      }));
-    },
-  },
-});
-
-console.log(marked.parse('# Title'));
-// [ { type: 'heading', html: '<h1>Title</h1>\n' } ]
-console.log(marked.parseInline('**bold**'));
-// '<strong>bold</strong>'
-```
-
-This renders each top-level token independently. To preserve interactions between adjacent tokens, pass the entire token list to `Parser.parse` instead.
+For `provideLexer` and `provideParser`, Marked passes `true` for `parse()` and `false` for `parseInline()`. It starts with the most recently registered hook and tries the previous one when a hook returns `false`. Marked calls the first lexer or parser supplied. It uses the built-in lexer or parser if all registered hooks return `false`.
 
 **Example:** Set options based on [front-matter](https://www.npmjs.com/package/front-matter)
 
@@ -442,6 +416,38 @@ console.log(marked.parse(`_The formula is $a_ b=c_ d$._`));
 
 ```html
 <p><em>The formula is $a_ b=c_ d$.</em></p>
+```
+
+**Example:** Return HTML paired with each top-level token
+
+```js
+import { Marked, Parser } from 'marked';
+
+const marked = new Marked({
+  hooks: {
+    provideParser(block) {
+      if (!block) return false;
+
+      return (tokens, options) => {
+        const parser = new Parser(options);
+        return tokens.map((token) => ({
+          type: token.type,
+          html: parser.parse([token]),
+        }));
+      };
+    },
+  },
+});
+
+console.log(marked.parse('# Title'));
+console.log(marked.parseInline('**bold**'));
+```
+
+**Output:**
+
+```text
+[ { type: 'heading', html: '<h1>Title</h1>\n' } ]
+<strong>bold</strong>
 ```
 
 ***
