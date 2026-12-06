@@ -115,6 +115,22 @@ describe('bin/marked', () => {
         code: 1,
       }));
     }
+
+    for (const option of ['-o', '--output', '-i', '--input', '-c', '--config']) {
+      const spellings = [[option, '']];
+      if (option.startsWith('--')) {
+        spellings.push([`${option}=`]);
+      }
+
+      for (const args of spellings) {
+        it(`rejects an empty file path in ${JSON.stringify(args)}`, testInput({
+          args,
+          stdin: '# ignored',
+          stderr: `marked: option '${option}' requires a non-empty file path`,
+          code: 1,
+        }));
+      }
+    }
   });
 
   describe('output', () => {
