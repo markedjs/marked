@@ -500,7 +500,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             lastToken.raw += raw;
             lastToken.text += raw;
           } else {
-            tokens.push({ type: 'text', raw, text: raw, escaped: false } as Tokens.Text);
+            tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock } as Tokens.Text);
           }
           src = src.substring(runEnd);
           prevChar = firstChar;
@@ -519,7 +519,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             lastToken.raw += raw;
             lastToken.text += raw;
           } else {
-            tokens.push({ type: 'text', raw, text: raw, escaped: false } as Tokens.Text);
+            tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock } as Tokens.Text);
           }
           src = src.substring(runEnd);
           prevChar = firstChar;
