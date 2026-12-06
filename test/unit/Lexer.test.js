@@ -2325,11 +2325,16 @@ paragraph
   });
 
   describe('raw inline HTML with unmatched emphasis delimiters (issue #4304)', () => {
-    it('should keep text tokens escaped inside raw inline tags when unmatched delimiters appear', () => {
-      const tokens = Lexer.lexInline('Run <script>a_b = "1" > 2</script>');
+    it('should keep text tokens merged and escaped inside raw inline tags when unmatched delimiters appear', () => {
+      const tokens = Lexer.lexInline('Run <script>a_b = "1" * c ~ d > 2</script>');
       const textTokens = tokens.filter((token) => token.type === 'text');
-      assert.ok(textTokens.length > 0);
-      assert.ok(textTokens.every((token) => token.escaped === true));
+      assert.deepEqual(
+        textTokens.map(({ raw, text, escaped }) => ({ raw, text, escaped })),
+        [
+          { raw: 'Run ', text: 'Run ', escaped: false },
+          { raw: 'a_b = "1" * c ~ d > 2', text: 'a_b = "1" * c ~ d > 2', escaped: true },
+        ],
+      );
     });
   });
 });
