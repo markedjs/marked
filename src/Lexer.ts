@@ -679,7 +679,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
     // Mask out escaped characters.
     // Every mask must keep the length it replaces: emStrong and del line
-    // maskedSrc up with src by slicing from the end. `anyPunctuation` matches
+    // maskedSrc up with src by slicing from the end. `anyPunctuationOutsideCode` matches
     // unicode punctuation, so an escaped astral character is 3 code units.
     // A backslash inside a code span is literal, not an escape. Mask the
     // backticks inside the span instead, so blockSkip still skips all of it.
