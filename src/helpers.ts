@@ -206,19 +206,25 @@ function isAsciiAlphanumeric(code: number) {
 export function findAutolinkEnd(link: string) {
   let end = link.length;
 
-  // closing parentheses that no opening parenthesis in the link accounts for
-  let unmatchedClosing = 0;
-  for (let i = 0; i < end; i++) {
-    if (link[i] === '(') {
-      unmatchedClosing--;
-    } else if (link[i] === ')') {
-      unmatchedClosing++;
-    }
-  }
+  // Closing parentheses that no opening parenthesis in the link accounts for.
+  // Only counted once a trailing `)` is found: what is removed before that
+  // (punctuation and entity references) has no parentheses, so counting up
+  // to `end` then is the same as counting the whole link.
+  let unmatchedClosing: number | undefined;
 
   while (end > 0) {
     const char = link[end - 1];
     if (char === ')') {
+      if (unmatchedClosing === undefined) {
+        unmatchedClosing = 0;
+        for (let i = 0; i < end; i++) {
+          if (link[i] === '(') {
+            unmatchedClosing--;
+          } else if (link[i] === ')') {
+            unmatchedClosing++;
+          }
+        }
+      }
       if (unmatchedClosing <= 0) {
         break;
       }
