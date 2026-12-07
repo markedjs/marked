@@ -576,7 +576,7 @@ const _extendedEmailProtocol = edit(/(?:mailto:email|xmpp:email(?:\/[A-Za-z0-9@.
  */
 
 const inlineNormal = {
-  _backpedal: noopTest, // only used for GFM url
+  _backpedal: noopTest, // no longer used by marked; kept so the rules keep their shape
   anyPunctuation,
   anyPunctuationOutsideCode,
   autolink,
