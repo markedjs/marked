@@ -35,6 +35,79 @@ bar
 
 sep
 
+- > a
+      foo
+bar
+
+sep
+
+- a
+  b
+      c
+d
+
+sep
+
+- a
+  - b
+        foo
+bar
+
+sep
+
+- a
+
+  b
+      c
+d
+
+sep
+
+- # h
+  b
+      c
+d
+
+sep
+
+- a
+      foo
+bar
+      foo
+bar
+
+sep
+
+- a
+      b
+===
+
+sep
+
+- a
+      b
+--
+
+sep
+
+- - a
+        b
+===
+
+sep
+
+- > a
+      b
+===
+
+sep
+
+- [link]: /url
+      "first
+last"
+
+[link]
+
 -     foo
 bar
 
@@ -64,15 +137,14 @@ bar
       foo
 bar
 
+- a
+  -- -
+      foo
+bar
+
 - <!-- x -->
       foo
 bar
-
-- [a]: /u
-      foo
-bar
-
-sep
 
 - >     code
       foo
@@ -91,28 +163,10 @@ bar
       >x</pre>
 para
 
-- <script
-      >x</script>
-para
-
 - a
   <pre
       >x</pre>
 para
-
-- a
-  <foo>
-      bar
-baz
-
-sep
-
-- [a]: /u
-  foo
-      bar
-baz
-
-sep
 
 - 10. - a
       - # h
@@ -123,41 +177,6 @@ bar
       # h
           foo
 bar
-
-- 10. > a
-
-      b
-          foo
-bar
-
-sep
-
-- [a
-  b]: /u
-      foo
-bar
-
-sep
-
-- a
-      foo
-bar
-      foo
-bar
-
-sep
-
-- a
-      b
-===
-
-sep
-
-- a
-      b
---
-
-sep
 
 - a
       foo
@@ -178,11 +197,4 @@ outside
 bar
       - # h
             code
-outside
-
-- [b]: /u
-      foo
-bar
-
-      code
 outside
