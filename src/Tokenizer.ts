@@ -120,6 +120,16 @@ function indentCodeCompensation(raw: string, text: string, rules: Rules, canExpa
     .join('\n');
 }
 
+// Drop the list item and blockquote markers that open nested blocks at the start of a line
+function skipNestedMarkers(line: string, hr: RegExp, rules: Rules) {
+  let block = line;
+  let marker;
+  while (!hr.test(block) && (marker = rules.other.nestedBlockMarker.exec(block))) {
+    block = block.slice(marker[0].length);
+  }
+  return block;
+}
+
 function isLabelEndInsideToken(src: string, label: string, labelStart: number, rules: Rules) {
   if (!label.includes('<')) {
     return false;
@@ -516,6 +526,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
           // A lazy line continues a paragraph, so it is not checked for the start of a block
           let lineIsLazy = false;
+          // Column of the paragraph text the item's last line surely continues; -1 if unsure, -2 after a fence or html block
+          let textCol = this.options.pedantic ? -2 : -1;
+          // Indent that keeps a lazy setext underline after indented text in that paragraph
+          let textPad = 0;
+          // Where the lines of itemContents not yet checked for textCol start
+          let textChecked = 0;
 
           // Check if following lines should be included in List Item
           while (src) {
@@ -570,23 +586,50 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 break;
               }
 
+              // Check each line added since the last lazy line once
+              if (textCol > -2 && textChecked <= itemContents.length) {
+                for (const added of itemContents.slice(textChecked).split('\n')) {
+                  const addedIndent = added.search(this.rules.other.nonSpaceChar);
+                  // Indented code and plain text cannot interrupt a paragraph
+                  if (textCol >= 0 && addedIndent >= 0
+                    && (addedIndent >= textCol + 4 || !this.rules.other.listTextInterrupt.test(added.slice(addedIndent)))) {
+                    continue;
+                  }
+                  textCol = -1;
+                  // Text after list item or blockquote markers starts in a nested block
+                  const block = added.includes('\t') ? added : skipNestedMarkers(added, hrRegex, this.rules);
+                  const blockIndent = block.search(this.rules.other.nonSpaceChar);
+                  if (blockIndent < 0 || blockIndent > 3) {
+                    continue;
+                  }
+                  const text = block.slice(blockIndent);
+                  if (!this.rules.other.listTextInterrupt.test(text)) {
+                    textCol = added.length - text.length;
+                    // A nested block's tokenizer handles the underline as its own lazy line
+                    textPad = block === added ? textCol + 4 : 0;
+                  } else if ('`~<'.includes(text[0])) { // a fence or html block may hold every later line
+                    textCol = -2;
+                    break;
+                  }
+                }
+                textChecked = itemContents.length + 1;
+              }
+
               // The first line of an item always starts a block, which can be a
               // nested list item or block quote. Look past their markers to the
               // block a lazy line would continue. Tabs are left alone because
               // their width depends on the column they start at.
               let lastBlock = line;
               if (!this.options.pedantic && !itemContents.includes('\n') && !line.includes('\t')) {
-                let marker;
-                while (!hrRegex.test(lastBlock) && (marker = this.rules.other.nestedBlockMarker.exec(lastBlock))) {
-                  lastBlock = lastBlock.slice(marker[0].length);
-                }
+                lastBlock = skipNestedMarkers(line, hrRegex, this.rules);
                 if (!lastBlock.trim()) { // empty list item or block quote
                   break;
                 }
               }
 
               // paragraph continuation unless last line was a different block level element
-              if (lastBlock.replace(this.rules.other.tabCharGlobal, '    ').search(this.rules.other.nonSpaceChar) >= 4) { // indented code block
+              const indented = lastBlock.replace(this.rules.other.tabCharGlobal, '    ').search(this.rules.other.nonSpaceChar) >= 4;
+              if (indented && textCol < 0) { // indented code block
                 break;
               }
               if (fencesBeginRegex.test(lastBlock)) {
@@ -614,10 +657,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               // A lazy continuation can look like a setext underline after
               // list indentation is removed. Keep it in the paragraph.
               const setextContinuation = !this.options.pedantic
-                && /^ {0,3}(?:=+|-+) *$/.test(nextLine)
-                && this.rules.block.lheading.test(`${line}\n${nextLine}`);
+                && this.rules.other.listSetextUnderline.test(nextLine)
+                && (indented || (!nextLine.includes('\t') && this.rules.block.lheading.test(`${line}\n${nextLine}`)));
+              // After indented paragraph text, indent it past where a block could start
               let continuation = setextContinuation
-                ? `    ${nextLineWithoutTabs.replace(/^ {0,3}/, '')}`
+                ? ' '.repeat(indented ? textPad : 4) + nextLine.trimStart()
                 : nextLine;
               const nestedItem = !this.options.pedantic && !lineIsLazy && nextLineWithoutTabs.startsWith('    ')
                 ? this.rules.block.list.exec(line)
@@ -635,6 +679,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 }
               }
               itemContents += '\n' + continuation;
+              textChecked = itemContents.length + 1;
               lineIsLazy = true;
             }
 
