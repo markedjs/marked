@@ -128,6 +128,8 @@ export const other = {
   nestedContainerMarkers: /^(?: {0,3}(?:(?:[*+-]|\d{1,9}[.)])[ \t]+|>[ \t]?))+/,
   // text that might start a block other than a paragraph (or a table) once its indentation is removed
   listTextInterrupt: /^(?:[><]|#{1,6}(?:[ \t]|$)|```|~~~|(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)|(?:=+|-+)[ \t]*$|(?:[-*_][ \t]*){3,}$)|\|/,
+  lheadingUnderline: /\n {0,3}(?:=+|-+)[ \t]*(?:\n|$)/g,
+  blankLineGlobal: /\n[ \t]*\n/g,
 };
 
 /**

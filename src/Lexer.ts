@@ -136,6 +136,10 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       src = src.replace(other.tabCharGlobal, '    ').replace(other.spaceLine, '');
     }
 
+    const origSrc = src;
+    const useLheadingPrecheck = this.tokenizer.lheading === _Tokenizer.prototype.lheading;
+    let nextLheadingUnderline = -1;
+    let nextBlankLine = -1;
     let srcLength = Infinity;
     let lastParagraph: Token | undefined;
     const mergeAdjacentParagraphs = this.options.gfm && !this.options.pedantic
@@ -262,7 +266,28 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // lheading
-      if (token = this.tokenizer.lheading(src)) {
+      let tryLheading = true;
+      if (useLheadingPrecheck) {
+        const pos = origSrc.length - src.length;
+        if (nextLheadingUnderline < pos) {
+          other.lheadingUnderline.lastIndex = pos;
+          const match = other.lheadingUnderline.exec(origSrc);
+          nextLheadingUnderline = match ? match.index : Infinity;
+        }
+        if (nextLheadingUnderline === Infinity) {
+          tryLheading = false;
+        } else {
+          if (nextBlankLine < pos) {
+            other.blankLineGlobal.lastIndex = pos;
+            const match = other.blankLineGlobal.exec(origSrc);
+            nextBlankLine = match ? match.index : Infinity;
+          }
+          if (nextLheadingUnderline >= nextBlankLine) {
+            tryLheading = false;
+          }
+        }
+      }
+      if (tryLheading && (token = this.tokenizer.lheading(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         continue;
