@@ -365,7 +365,10 @@ const blockSkip = edit(/link|precode-code|html/, 'g')
   .replace('link', /\[(?:[^\[\]`]|(?<a>`+)[^`]+\k<a>(?!`))*?\]\((?:\\[\s\S]|[^\\\(\)]|\((?:\\[\s\S]|[^\\\(\)])*\))*\)/)
   .replace('precode-', supportsLookbehind ? '(?<!`)()' : '(^^|[^`])')
   .replace('code', /(?<b>`+)[^`]+\k<b>(?!`)/)
-  .replace('html', /<(?! )[^<>]*?>/)
+  // A `<` whose next angle bracket is another `<` is matched alone, so
+  // raw html that holds a `<` (`<!-- <br> -->`, `<a title="<">`) is still
+  // found. The caller checks that it really is html.
+  .replace('html', /<(?! )(?:[^<>]*?>|(?=[^<>]*<))/)
   .getRegex();
 
 const emStrongLDelimCore = /^(?:\*+(?:((?!\*)punct)|([^\s*]))?)|^_+(?:((?!_)punct)|([^\s_]))?/;

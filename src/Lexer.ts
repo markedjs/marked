@@ -624,11 +624,28 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     let masked = '';
     let last = 0;
     let match: RegExpExecArray | null;
+    // Raw html and autolinks end with `>`, so none starts after the last one.
+    const lastGt = originalSrc.lastIndexOf('>');
+    let closers: number[] | undefined;
     blockSkip.lastIndex = 0;
     while ((match = blockSkip.exec(src))) {
       const start = match.index + (match[2] ? match[2].length : 0);
       let end = match.index + match[0].length;
       if (src.charAt(start) === '<') {
+        // blockSkip matches a lone `<` when another `<` comes before the next
+        // `>`, so html that holds a `<` is found too. A comment, processing
+        // instruction or CDATA section there needs its own closer further on;
+        // skip the check without one, so unclosed `<!--` runs stay linear.
+        if (match[0] === '<') {
+          closers ??= [originalSrc.lastIndexOf('-->'), originalSrc.lastIndexOf('?>'), originalSrc.lastIndexOf(']]>')];
+        }
+        if (start > lastGt || (closers && match[0] === '<' && (
+          (originalSrc.startsWith('<!--', start) && closers[0] < start)
+          || (originalSrc.startsWith('<?', start) && closers[1] < start)
+          || (originalSrc.startsWith('<![CDATA[', start) && closers[2] < start)))) {
+          blockSkip.lastIndex = start + 1;
+          continue;
+        }
         // Escape placeholders must not extend an autolink past its real end.
         const rest = originalSrc.slice(start);
         const html = tag.exec(rest) || autolink.exec(rest);
