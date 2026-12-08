@@ -630,7 +630,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               // paragraph continuation unless last line was a different block level element.
               // A lazy last line was paragraph text, and cutting the item indent off it
               // could make it look like the start of a block, so it is not checked
-              const indented = lastBlock.replace(this.rules.other.tabCharGlobal, '    ').search(this.rules.other.nonSpaceChar) >= 4;
+              const indented = !lineIsLazy && lastBlock.replace(this.rules.other.tabCharGlobal, '    ').search(this.rules.other.nonSpaceChar) >= 4;
               if (!lineIsLazy) {
                 if (indented && textCol < 0) { // indented code block
                   break;
@@ -647,14 +647,14 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 if (hrRegex.test(lastBlock)) {
                   break;
                 }
-              }
-              if (!this.options.pedantic && !lineIsLazy) {
-                // `line` is relative to the item content, so a block on it can be indented up to 3 spaces whatever
-                // the item indent is. A nested list item or blockquote on it, as in `- # heading` or `> ---`, holds
-                // a block that a lazy line cannot continue either, so check what follows those markers too.
-                const lastBlockLine = line.replace(this.rules.other.nestedContainerMarkers, '');
-                if (this.rules.block.fences.test(lastBlockLine) || this.rules.block.heading.test(lastBlockLine) || this.rules.block.hr.test(lastBlockLine)) {
-                  break;
+                if (!this.options.pedantic) {
+                  // `line` is relative to the item content, so a block on it can be indented up to 3 spaces whatever
+                  // the item indent is. A nested list item or blockquote on it, as in `- # heading` or `> ---`, holds
+                  // a block that a lazy line cannot continue either, so check what follows those markers too.
+                  const lastBlockLine = line.replace(this.rules.other.nestedContainerMarkers, '');
+                  if (this.rules.block.fences.test(lastBlockLine) || this.rules.block.heading.test(lastBlockLine) || this.rules.block.hr.test(lastBlockLine)) {
+                    break;
+                  }
                 }
               }
 
@@ -663,9 +663,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               const setextContinuation = !this.options.pedantic
                 && this.rules.other.listSetextUnderline.test(nextLine)
                 && (indented || lineIsLazy || (!nextLine.includes('\t') && this.rules.block.lheading.test(`${line}\n${nextLine}`)));
-              // After indented paragraph text, indent it past where a block could start
+              // After indented paragraph text, indent it past where a block could start.
+              // A nested block (textPad 0) handles the underline as its own lazy line, so it is not padded
               let continuation = setextContinuation
-                ? ' '.repeat(indented ? textPad : 4) + nextLine.trimStart()
+                ? ' '.repeat(indented ? textPad : (textCol >= 0 && !textPad ? 0 : 4)) + nextLine.trimStart()
                 : nextLine;
               const nestedItem = !this.options.pedantic && !lineIsLazy && nextLineWithoutTabs.startsWith('    ')
                 ? this.rules.block.list.exec(line)
