@@ -478,7 +478,19 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         let itemContents = '';
         // Fenced code block currently open within this item's content, if any. Its content
         // lines keep tabs that are code content literal instead of expanding them.
-        let fence: { char: string, length: number } | undefined;
+        let fence: { char: string, length: number, indent: number } | undefined;
+        let inHtmlBlock = false;
+        const htmlBlockStart = (s: string) => {
+          if (!this.rules.other.htmlBeginRegex(3).test(s)) {
+            return false;
+          }
+          const trimmed = s.trimStart();
+          if (trimmed.startsWith('<!--')) return !trimmed.includes('-->');
+          if (trimmed.startsWith('<?')) return !trimmed.includes('?>');
+          if (trimmed.startsWith('<![CDATA[')) return !trimmed.includes(']]>');
+          if (trimmed.startsWith('<!')) return !trimmed.includes('>');
+          return true;
+        };
         if (!(cap = itemRegex.exec(src))) {
           break;
         }
@@ -513,11 +525,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           indent += bulletIndent;
           // a fenced code block opened by the item's first line keeps the tabs of its
           // content lines literal
-          if (/^`{3}|^~{3}/.test(itemContents)) {
-            const open = this.rules.block.fences.exec(itemContents);
-            if (open) {
-              fence = { char: open[1][0], length: open[1].length };
-            }
+          const open = this.rules.other.blockquoteFenceOpen.exec(itemContents);
+          if (open) {
+            fence = { char: open[1][0], length: open[1].length, indent: open[0].length - open[1].length };
+          } else if (htmlBlockStart(itemContents)) {
+            inHtmlBlock = true;
           }
         }
 
@@ -591,30 +603,28 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
             if (nextLineWithoutTabs.search(this.rules.other.nonSpaceChar) >= indent || !nextLine.trim()) { // Dedent if possible
               let contentLine = nextLineWithoutTabs;
-              const stripped = contentLine.slice(indent);
-              if (fence) {
-                // A closing fence keeps the expanded line; other lines of the fence's content
-                // keep a tab that starts at or after the item's content column literal,
-                // because there it is code content and not indentation.
-                let i = 0;
-                while (i < 3 && stripped[i] === ' ') {
-                  i++;
-                }
-                let closeEnd = i;
-                while (closeEnd < stripped.length && stripped[closeEnd] === fence.char) {
-                  closeEnd++;
-                }
-                if (closeEnd - i >= fence.length && !stripped.slice(closeEnd).trim()) {
-                  fence = undefined;
+              if (!this.options.pedantic) {
+                const stripped = contentLine.slice(indent);
+                if (fence) {
+                  // A closing fence keeps the expanded line; other lines of the fence's content
+                  // keep a tab that starts at or after the fence's content column literal,
+                  // because there it is code content and not indentation.
+                  const close = this.rules.other.blockquoteFenceClose.exec(stripped)?.[1];
+                  if (close && close[0] === fence.char && close.length >= fence.length) {
+                    fence = undefined;
+                  } else {
+                    contentLine = expandTabsBefore(nextLine, indent + fence.indent);
+                  }
+                } else if (inHtmlBlock) {
+                  if (!stripped.trim()) {
+                    inHtmlBlock = false;
+                  }
                 } else {
-                  contentLine = expandTabsBefore(nextLine, indent);
-                }
-              } else {
-                const open = /^ {0,3}[`~]{3}/.exec(stripped);
-                if (open) {
-                  const marker = this.rules.block.fences.exec(stripped);
-                  if (marker) {
-                    fence = { char: marker[1][0], length: marker[1].length };
+                  const open = this.rules.other.blockquoteFenceOpen.exec(stripped);
+                  if (open) {
+                    fence = { char: open[1][0], length: open[1].length, indent: open[0].length - open[1].length };
+                  } else if (htmlBlockStart(stripped)) {
+                    inHtmlBlock = true;
                   }
                 }
               }
