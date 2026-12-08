@@ -136,10 +136,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       src = src.replace(other.tabCharGlobal, '    ').replace(other.spaceLine, '');
     }
 
-    const origSrc = src;
-    const useLheadingPrecheck = this.tokenizer.lheading === _Tokenizer.prototype.lheading;
-    let nextLheadingUnderline = -1;
-    let nextBlankLine = -1;
+    // When the default lheading tokenizer fails on a plain text line, no
+    // setext underline is reachable before the next interrupting block, so
+    // later plain text lines in the same run cannot start a setext heading
+    // either. Remember that instead of re-scanning for an underline on
+    // every line, which is quadratic on long multi-line list items.
+    const useLheadingSkip = !this.options.pedantic
+      && this.tokenizer.lheading === _Tokenizer.prototype.lheading;
+    let lheadingBlocked = false;
     let srcLength = Infinity;
     let lastParagraph: Token | undefined;
     const mergeAdjacentParagraphs = this.options.gfm && !this.options.pedantic
@@ -266,32 +270,23 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // lheading
-      let tryLheading = true;
-      if (useLheadingPrecheck) {
-        const pos = origSrc.length - src.length;
-        if (nextLheadingUnderline < pos) {
-          other.lheadingUnderline.lastIndex = pos;
-          const match = other.lheadingUnderline.exec(origSrc);
-          nextLheadingUnderline = match ? match.index : Infinity;
-        }
-        if (nextLheadingUnderline === Infinity) {
-          tryLheading = false;
-        } else {
-          if (nextBlankLine < pos) {
-            other.blankLineGlobal.lastIndex = pos;
-            const match = other.blankLineGlobal.exec(origSrc);
-            nextBlankLine = match ? match.index : Infinity;
-          }
-          if (nextLheadingUnderline >= nextBlankLine) {
-            tryLheading = false;
-          }
+      if (useLheadingSkip) {
+        // Any intervening non-text token (a blank line, heading, list,
+        // table, ...) ends the run the failed scan covered, so the next
+        // line may start a setext heading again. A single-\n space token
+        // merges into the previous token, so text runs keep the flag.
+        const lastToken = tokens.at(-1);
+        if (lastToken !== undefined && lastToken.type !== 'text') {
+          lheadingBlocked = false;
         }
       }
-      if (tryLheading && (token = this.tokenizer.lheading(src))) {
+      let lheadingFailed = false;
+      if (!lheadingBlocked && (token = this.tokenizer.lheading(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         continue;
       }
+      lheadingFailed = useLheadingSkip && !lheadingBlocked;
 
       // top-level paragraph
       // prevent paragraph consuming extensions by clipping 'src' to extension start
@@ -333,6 +328,21 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       // text
       if (token = this.tokenizer.text(src)) {
         src = src.substring(token.raw.length);
+        if (useLheadingSkip) {
+          // A line the lheading rule accepts as heading content (tested
+          // against a synthetic underline) does not trip its leading
+          // lookahead, so the failed scan above also covers the lines
+          // after it. Any other line may itself interrupt a heading, so
+          // the next line gets a fresh lheading attempt.
+          const line = token.raw.split('\n')[0];
+          if (this.tokenizer.rules.block.lheading.test(`${line}\n===\n`)) {
+            if (lheadingFailed) {
+              lheadingBlocked = true;
+            }
+          } else {
+            lheadingBlocked = false;
+          }
+        }
         const lastToken = tokens.at(-1);
         if (lastToken?.type === 'text') {
           lastToken.raw += (lastToken.raw.endsWith('\n') ? '' : '\n') + token.raw;
