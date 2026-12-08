@@ -26,3 +26,45 @@ c
 * a
 xx<div></div>
 foo
+
+- ```
+  code
+  ```
+
+  a
+xx    b
+=
+c
+
++ ~~~
+  code
+  ~~~
+
+  a
+xx    b
+=
+c
+
+* <div>x</div>
+
+  a
+xx    b
+=
+c
+
+- a
+
+     b
+xx    c
+=
+d
+
++ - a
+b
+=
+c
+
+* - a
+xx    b
+=
+c
