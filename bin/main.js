@@ -109,6 +109,14 @@ export async function main(nodeProcess) {
       return argv.shift();
     }
 
+    function getFileOptionValue(option) {
+      const value = getOptionValue(option);
+      if (value === '') {
+        throw new Error(`marked: option '${option}' requires a non-empty file path`);
+      }
+      return value;
+    }
+
     while (argv.length) {
       if (argv[0] === '--') {
         files.push(...argv.slice(1));
@@ -118,11 +126,11 @@ export async function main(nodeProcess) {
       switch (arg) {
         case '-o':
         case '--output':
-          output = getOptionValue(arg);
+          output = getFileOptionValue(arg);
           break;
         case '-i':
         case '--input':
-          input = getOptionValue(arg);
+          input = getFileOptionValue(arg);
           break;
         case '-s':
         case '--string':
@@ -134,7 +142,7 @@ export async function main(nodeProcess) {
           break;
         case '-c':
         case '--config':
-          config = getOptionValue(arg);
+          config = getFileOptionValue(arg);
           break;
         case '-n':
         case '--no-clobber':

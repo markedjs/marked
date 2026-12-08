@@ -1,10 +1,12 @@
 # Releasing Marked
 
-Marked uses [semantic-release](https://github.com/semantic-release/semantic-release) to release new versions. All PRs should use the "Squash and merge" strategy and the commit message should follow the [conventional commit guidelines](https://www.conventionalcommits.org/).
+Marked uses [semantic-release](https://github.com/semantic-release/semantic-release) to release new versions. All PRs targeting `master` should use the "Squash and merge" strategy and the commit message should follow the [conventional commit guidelines](https://www.conventionalcommits.org/).
 
 ## Overall strategy
 
-**Master is always shippable:** We try to merge PRs in such a way that `master` is the only branch to really be concerned about *and* `master` can always be released. This allows smoother flow between new features, bug fixes, and so on.
+**Master is always shippable:** We try to merge PRs into `master` in such a way that `master` can always be released. This allows smoother flow between new features, bug fixes, and so on.
+
+**Releasing via the `release` branch:** `semantic-release` only publishes a new version from the `release` branch. To trigger a release, merge `master` into `release` using a regular merge (or fast-forward) rather than "Squash and merge", so `semantic-release` can analyze every conventional commit since the last release. After `semantic-release` publishes the release, the GitHub Actions workflow automatically merges `release` back into `master` so `package.json` and `package-lock.json` stay in sync.
 
 ## Versioning
 
