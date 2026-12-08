@@ -644,6 +644,22 @@ describe('marked unit', () => {
         marked.use({ extensions: [{ name: '__proto__', renderer: () => false }] });
         assert.strictEqual(marked.parse('example'), 'previous');
       });
+
+      for (const prop of ['constructor', 'toString', 'valueOf', 'hasOwnProperty']) {
+        it(`should reject Object.prototype property '${prop}' in renderer, tokenizer, and hooks`, () => {
+          assert.throws(() => {
+            marked.use({ renderer: { [prop]: () => 'x' } });
+          }, new Error(`renderer '${prop}' does not exist`));
+
+          assert.throws(() => {
+            marked.use({ tokenizer: { [prop]: () => undefined } });
+          }, new Error(`tokenizer '${prop}' does not exist`));
+
+          assert.throws(() => {
+            marked.use({ hooks: { [prop]: (val) => val } });
+          }, new Error(`hook '${prop}' does not exist`));
+        });
+      }
     });
 
     it('should walk only specified child tokens', () => {
