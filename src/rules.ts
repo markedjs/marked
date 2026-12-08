@@ -81,6 +81,7 @@ export const other = {
   hrefBrackets: /^<(.*)>$/,
   tableHeader: new RegExp(gfmTableHeader + '(?:\\n|$)'),
   tableDelimiter: /[:|]/,
+  tableContent: /[^ \t\r\n]/,
   tableAlignChars: /^\||\| *$/g,
   tableRowBlankLine: /\n[ \t]*$/,
   tableAlignRight: /^ *-+: *$/,
