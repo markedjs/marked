@@ -241,8 +241,13 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
   }
 
   text(token: Tokens.Text | Tokens.Escape): RendererOutput {
-    return 'tokens' in token && token.tokens
-      ? this.parser.parseInline(token.tokens) as unknown as RendererOutput
-      : ('escaped' in token && token.escaped ? token.text as RendererOutput : escapeHtmlEntities(token.text) as RendererOutput);
+    if ('tokens' in token && token.tokens) {
+      return this.parser.parseInline(token.tokens) as unknown as RendererOutput;
+    }
+    // text inside an inline <pre>, <code>, <kbd> or <script> is raw html
+    if ('escaped' in token && token.escaped) {
+      return this.html({ type: 'html', raw: token.raw, text: token.text, block: false, inLink: false, inRawBlock: true });
+    }
+    return escapeHtmlEntities(token.text) as RendererOutput;
   }
 }

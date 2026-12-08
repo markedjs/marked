@@ -83,6 +83,12 @@ describe('marked unit', () => {
 
       assert.strictEqual(renderer.html.mock.calls[0].arguments[0].raw, '<img alt="MY IMAGE" src="example.png" />');
     });
+
+    it('should send text inside inline raw html to renderer.html', () => {
+      marked.use({ renderer: { html: ({ text }) => `[${text}]` } });
+
+      assert.strictEqual(marked.parse('<kbd>a < b</kbd>'), '<p>[<kbd>][a < b][</kbd>]</p>\n');
+    });
   });
 
   describe('parseInline', () => {
