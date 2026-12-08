@@ -384,6 +384,128 @@ describe('Hooks', () => {
     assert.strictEqual(html3.trim(), '<p><em>italic</em></p>');
   });
 
+  it('keeps async hook options and block mode scoped to each parse', async() => {
+    let resume;
+    const paused = new Promise(resolve => { resume = resolve; });
+    marked.use({
+      async: true,
+      hooks: {
+        async preprocess(markdown) {
+          if (markdown.startsWith('first')) {
+            await paused;
+            this.options.breaks = true;
+          }
+          return markdown;
+        },
+        postprocess(html) {
+          return html.trim() + (this.block ? ' [block]' : ' [inline]');
+        },
+      },
+    });
+
+    const block = marked.parse('first\nline');
+    const inline = marked.parseInline('second');
+    resume();
+
+    const [blockHtml, inlineHtml] = await Promise.all([block, inline]);
+    assert.strictEqual(blockHtml, '<p>first<br>line</p> [block]');
+    assert.strictEqual(inlineHtml, 'second [inline]');
+  });
+
+  it('uses the registered hook context for detached and non-hook calls', () => {
+    marked.use({
+      hooks: {
+        preprocess(src) {
+          assert.strictEqual(this, marked.defaults.hooks);
+          return src;
+        },
+        provideLexer() {
+          assert.strictEqual(this, marked.defaults.hooks);
+          return () => [];
+        },
+        provideParser() {
+          assert.strictEqual(this, marked.defaults.hooks);
+          return () => 'parsed';
+        },
+      },
+    });
+
+    const { preprocess, provideLexer, provideParser } = marked.defaults.hooks;
+    for (const receiver of [undefined, null, 'text', 0, '', {}, { lexer: {} }, { options: null }]) {
+      assert.deepStrictEqual(provideLexer.call(receiver, true)(), []);
+      assert.strictEqual(provideParser.call(receiver, true)(), 'parsed');
+      assert.strictEqual(preprocess.call(receiver, 'text'), 'text');
+    }
+  });
+
+  it('keeps forwarded async and sync parses from changing the parent hook context', async() => {
+    marked.use({
+      hooks: {
+        preprocess(src) {
+          if (src !== 'outer') {
+            return src;
+          }
+          return (async() => {
+            const options = this.options;
+            assert.strictEqual(await marked.parseInline('async child', options), 'async child [inline, async]');
+            assert.strictEqual(this.block, true);
+            assert.strictEqual(this.options, options);
+            assert.strictEqual(marked.parseInline('sync child', { ...options, async: false }), 'sync child [inline, sync]');
+            assert.strictEqual(this.block, true);
+            assert.strictEqual(this.options, options);
+            assert.ok(Object.hasOwn(this, 'preprocess'));
+            return src;
+          })();
+        },
+        postprocess(html) {
+          return `${html.trim()} [${this.block ? 'block' : 'inline'}, ${this.options.async ? 'async' : 'sync'}]`;
+        },
+      },
+    });
+
+    assert.strictEqual(await marked.parse('outer', { async: true }), '<p>outer</p> [block, async]');
+  });
+
+  it('should provide the current parse context to a synchronous mask in async mode', async() => {
+    const blocks = new Set();
+    marked.use({
+      hooks: {
+        emStrongMask(src) {
+          blocks.add(this.block);
+          return this.options.breaks
+            ? src.replace(/\$[^$]+\$/g, match => `[${'a'.repeat(match.length - 2)}]`)
+            : src;
+        },
+      },
+    });
+
+    const markdown = '_The formula is $a_ b=c_ d$._';
+    const options = { async: true, breaks: true };
+    assert.strictEqual(await marked.parseInline(markdown, options), '<em>The formula is $a_ b=c_ d$.</em>');
+    assert.deepStrictEqual(blocks, new Set([false]));
+    blocks.clear();
+    assert.strictEqual(await marked.parse(markdown, options), '<p><em>The formula is $a_ b=c_ d$.</em></p>\n');
+    assert.deepStrictEqual(blocks, new Set([true]));
+  });
+
+  it('should keep mask options scoped during concurrent block and inline parsing', async() => {
+    const seen = new Set();
+    marked.use({
+      hooks: {
+        emStrongMask(src) {
+          seen.add(`${this.block}:${this.options.breaks}`);
+          return src;
+        },
+      },
+    });
+
+    await Promise.all([
+      marked.parse('*block*', { async: true, breaks: true }),
+      marked.parseInline('*inline*', { async: true, breaks: false }),
+    ]);
+    assert.deepStrictEqual(seen, new Set(['true:true', 'false:false']));
+  });
+
   it('should pass block=true to provideLexer when called from parse', () => {
     let receivedBlock;
     marked.use({
