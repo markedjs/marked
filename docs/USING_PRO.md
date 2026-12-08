@@ -290,10 +290,12 @@ Hooks are methods that hook into some part of marked. The following hooks are av
 | `postprocess(html: string): string` | Process html after marked has finished parsing. |
 | `processAllTokens(tokens: Token[]): Token[]` | Process all tokens before walk tokens. |
 | `emStrongMask(src: string): string` | Mask part of the content that should not be interpreted as Markdown em/strong delimiters. |
-| `provideLexer(): (src: string, options?: MarkedOptions) => Token[]` | Provide function to tokenize markdown. |
-| `provideParser(): (tokens: Token[], options?: MarkedOptions) => string` | Provide function to parse tokens. |
+| `provideLexer(block?: boolean): (src: string, options?: MarkedOptions) => Token[]` | Provide the function that tokenizes Markdown. |
+| `provideParser(block?: boolean): (tokens: Token[], options?: MarkedOptions) => ParserOutput` | Provide the function that parses tokens. |
 
 `marked.use()` can be called multiple times with different `hooks` functions. Each function will be called in order, starting with the function that was assigned *last*.
+
+For `provideLexer` and `provideParser`, Marked passes `true` for `parse()` and `false` for `parseInline()`. Unlike the other hooks, each provider must return a function, and Marked uses only the function returned by the most recently registered provider. To use Marked's built-in behavior, return `Lexer.lex` or `Parser.parse` for block mode and `Lexer.lexInline` or `Parser.parseInline` for inline mode.
 
 **Example:** Set options based on [front-matter](https://www.npmjs.com/package/front-matter)
 
@@ -369,11 +371,11 @@ function processAllTokens(tokens) {
   return tokens;
 }
 
-function provideLexer(src, options) {
+function provideLexer(block) {
   return (src, options) => {
     const lexer = new Lexer(options);
     lexer.tokens.links = refLinks;
-    return this.block ? lexer.lex(src) : lexer.inlineTokens(src);
+    return block ? lexer.lex(src) : lexer.inlineTokens(src);
   };
 }
 
@@ -414,6 +416,38 @@ console.log(marked.parse(`_The formula is $a_ b=c_ d$._`));
 
 ```html
 <p><em>The formula is $a_ b=c_ d$.</em></p>
+```
+
+**Example:** Return HTML paired with each top-level token
+
+```js
+import { Marked, Parser } from 'marked';
+
+const marked = new Marked({
+  hooks: {
+    provideParser(block) {
+      if (!block) return Parser.parseInline;
+
+      return (tokens, options) => {
+        const parser = new Parser(options);
+        return tokens.map((token) => ({
+          type: token.type,
+          html: parser.parse([token]),
+        }));
+      };
+    },
+  },
+});
+
+console.log(marked.parse('# Title'));
+console.log(marked.parseInline('**bold**'));
+```
+
+**Output:**
+
+```text
+[ { type: 'heading', html: '<h1>Title</h1>\n' } ]
+<strong>bold</strong>
 ```
 
 ***
