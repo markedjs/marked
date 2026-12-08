@@ -590,7 +590,13 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (token = this.tokenizer.inlineText(cutSrc)) {
         src = src.substring(token.raw.length);
         if (token.raw.slice(-1) !== '_') { // Track prevChar before string of ____ started
-          prevChar = token.raw.slice(-1);
+          const raw = token.raw;
+          const lastCode = raw.charCodeAt(raw.length - 1);
+          prevChar =
+            lastCode >= 0xDC00 && lastCode <= 0xDFFF && raw.length >= 2
+              && raw.charCodeAt(raw.length - 2) >= 0xD800 && raw.charCodeAt(raw.length - 2) <= 0xDBFF
+              ? raw.slice(-2)
+              : raw.slice(-1);
         }
         keepPrevChar = true;
         const lastToken = tokens.at(-1);
