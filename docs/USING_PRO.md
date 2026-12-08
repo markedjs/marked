@@ -251,6 +251,8 @@ The Tokens.* properties can be found [here](https://github.com/markedjs/marked/b
 
 The walkTokens function gets called with every token. Child tokens are called before moving on to sibling tokens. Each token is passed by reference so updates are persisted when passed to the parser. When [`async`](#async) mode is enabled, the return value is awaited. Otherwise the return value is ignored.
 
+Returning a token or an array from `walkTokens` does not replace the current token. To insert, remove, or replace tokens before the walk, use the [`processAllTokens` hook](#hooks).
+
 `marked.use()` can be called multiple times with different `walkTokens` functions. Each function will be called in order, starting with the function that was assigned *last*.
 
 **Example:** Overriding heading tokens to start at h2.
@@ -395,6 +397,43 @@ console.log(marked.parse(`
 
 ```html
 <p><a href="http://example.com">test link</a></p>
+```
+
+**Example:** Replace one top-level token with multiple tokens
+
+In `processAllTokens`, splice the replacement tokens into the existing list and return it. This keeps properties such as the block token list's reference definitions. The subsequent `walkTokens` callback visits the replacement headings.
+
+```js
+import { Marked } from 'marked';
+
+/** @type {string[]} */
+const headings = [];
+const marked = new Marked({
+  hooks: {
+    processAllTokens(tokens) {
+      const index = tokens.findIndex((token) =>
+        token.type === 'heading' && token.raw.trim() === '## Setup and usage');
+      if (index !== -1) {
+        tokens.splice(index, 1, ...marked.lexer('## Setup\n\n## Usage'));
+      }
+      return tokens;
+    },
+  },
+  walkTokens(token) {
+    if (token.type === 'heading') headings.push(token.text);
+  },
+});
+
+console.log(marked.parse('## Setup and usage', { async: false }).trim());
+console.log(headings.join(', '));
+```
+
+**Output:**
+
+```text
+<h2>Setup</h2>
+<h2>Usage</h2>
+Setup, Usage
 ```
 
 **Example:** Mask underline characters inside Mathjax content delimited by `$`
