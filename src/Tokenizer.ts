@@ -472,6 +472,61 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       // Get next list item
       const itemRegex = this.rules.other.listItemRegex(bull);
       let endsWithBlankLine = false;
+      // Returns the end condition of the HTML block the line opens: a regular
+      // expression matching the line that ends a type 1 to 5 block, null for a
+      // blank-line-terminated type 6 or 7 block, undefined when the line opens
+      // no HTML block. Type 7 cannot interrupt a paragraph, so it only opens
+      // after a blank line or on the item's first line.
+      const htmlBlockStart = (s: string, blankLine: boolean): RegExp | null | undefined => {
+        const trimmed = s.trimStart();
+        if (!trimmed.startsWith('<')) {
+          return undefined;
+        }
+        let htmlEnd: RegExp | null;
+        if (this.rules.other.htmlBeginRegex(4).test(s)) {
+          if (trimmed.startsWith('<!--')) {
+            htmlEnd = this.rules.other.htmlCommentEnd;
+          } else if (trimmed.startsWith('<?')) {
+            htmlEnd = this.rules.other.htmlInstructionEnd;
+          } else if (trimmed.startsWith('<![CDATA[')) {
+            htmlEnd = this.rules.other.htmlCDataEnd;
+          } else if (trimmed.startsWith('<!')) {
+            htmlEnd = this.rules.other.htmlDeclarationEnd;
+          } else {
+            const type1 = this.rules.other.htmlType1Begin.exec(trimmed);
+            if (type1) {
+              switch (type1[1].toLowerCase()) {
+                case 'script':
+                  htmlEnd = this.rules.other.htmlScriptEnd;
+                  break;
+                case 'pre':
+                  htmlEnd = this.rules.other.htmlPreEnd;
+                  break;
+                case 'style':
+                  htmlEnd = this.rules.other.htmlStyleEnd;
+                  break;
+                default:
+                  htmlEnd = this.rules.other.htmlTextareaEnd;
+              }
+            } else {
+              htmlEnd = null;
+            }
+          }
+        } else {
+          if (!blankLine) {
+            return undefined;
+          }
+          if (this.rules.other.htmlType7OpenTag.test(s) || this.rules.other.htmlType7CloseTag.test(s)) {
+            htmlEnd = null;
+          } else {
+            return undefined;
+          }
+        }
+        if (htmlEnd !== null && htmlEnd.test(s)) {
+          return undefined;
+        }
+        return htmlEnd;
+      };
       // Check if current bullet point can start a new List Item
       while (src) {
         let endEarly = false;
@@ -479,18 +534,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         // Fenced code block currently open within this item's content, if any. Its content
         // lines keep tabs that are code content literal instead of expanding them.
         let fence: { char: string, length: number, indent: number } | undefined;
-        let inHtmlBlock = false;
-        const htmlBlockStart = (s: string) => {
-          if (!this.rules.other.htmlBeginRegex(3).test(s)) {
-            return false;
-          }
-          const trimmed = s.trimStart();
-          if (trimmed.startsWith('<!--')) return !trimmed.includes('-->');
-          if (trimmed.startsWith('<?')) return !trimmed.includes('?>');
-          if (trimmed.startsWith('<![CDATA[')) return !trimmed.includes(']]>');
-          if (trimmed.startsWith('<!')) return !trimmed.includes('>');
-          return true;
-        };
+        let htmlEnd: RegExp | null | undefined;
         if (!(cap = itemRegex.exec(src))) {
           break;
         }
@@ -528,8 +572,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           const open = this.rules.other.blockquoteFenceOpen.exec(itemContents);
           if (open) {
             fence = { char: open[1][0], length: open[1].length, indent: open[0].length - open[1].length };
-          } else if (htmlBlockStart(itemContents)) {
-            inHtmlBlock = true;
+          } else {
+            htmlEnd = htmlBlockStart(itemContents, true);
           }
         }
 
@@ -615,16 +659,20 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   } else {
                     contentLine = expandTabsBefore(nextLine, indent + fence.indent);
                   }
-                } else if (inHtmlBlock) {
-                  if (!stripped.trim()) {
-                    inHtmlBlock = false;
+                } else if (htmlEnd !== undefined) {
+                  if (htmlEnd === null) {
+                    if (this.rules.other.blankLine.test(stripped)) {
+                      htmlEnd = undefined;
+                    }
+                  } else if (htmlEnd.test(stripped)) {
+                    htmlEnd = undefined;
                   }
                 } else {
                   const open = this.rules.other.blockquoteFenceOpen.exec(stripped);
                   if (open) {
                     fence = { char: open[1][0], length: open[1].length, indent: open[0].length - open[1].length };
-                  } else if (htmlBlockStart(stripped)) {
-                    inHtmlBlock = true;
+                  } else {
+                    htmlEnd = htmlBlockStart(stripped, blankLine);
                   }
                 }
               }

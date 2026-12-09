@@ -43,6 +43,8 @@ try {
 const gfmTableHeader = '^ *([^\\n ].*)\\n' // Header
   + ' {0,3}((?:\\| *)?:?-+:? *(?:\\| *:?-+:? *)*(?:\\| *)?)'; // Align
 
+const _attribute = /[ \t]+[a-zA-Z:_][\w.:-]*(?:[ \t]*=[ \t]*"[^"\n]*"|[ \t]*=[ \t]*'[^'\n]*'|[ \t]*=[ \t]*[^\s"'=<>`]+)?/;
+
 export const other = {
   codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm,
   listInterruptsParagraph: /^ {0,3}(?:[*+-]|0{0,8}1[.)])[ \t]+[^ \t\n]/,
@@ -71,6 +73,17 @@ export const other = {
   blockquoteMarkerWhitespace: /^( {0,3}>)(\t[ \t]*)/gm,
   blockquoteFenceOpen: /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/,
   blockquoteFenceClose: /^ {0,3}(`{3,}|~{3,})[ \t]*$/,
+  htmlType1Begin: /^<(script|pre|style|textarea)(?=[\s>]|$)/i,
+  htmlScriptEnd: /<\/script>/i,
+  htmlPreEnd: /<\/pre>/i,
+  htmlStyleEnd: /<\/style>/i,
+  htmlTextareaEnd: /<\/textarea>/i,
+  htmlCommentEnd: /-->/,
+  htmlInstructionEnd: /\?>/,
+  htmlDeclarationEnd: />/,
+  htmlCDataEnd: /\]\]>/,
+  htmlType7OpenTag: new RegExp('^ {0,3}<(?!(?:script|pre|style|textarea)(?![a-z0-9-]))[a-z][a-z0-9-]*(?:' + _attribute.source + ')*?[ \\t]*/?>(?=[ \\t]*(?:\\n|$))', 'i'),
+  htmlType7CloseTag: /^ {0,3}<\/[a-z][a-z0-9-]*\s*>(?=[ \t]*(?:\n|$))/i,
   blockquoteListItemStart: /^ {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)/,
   nestedBlockMarker: /^ {0,3}(?:(?:[*+-]|\d{1,9}[.)])(?: |$)|> ?)/,
   listSetextUnderline: /^ {0,3}(?:=+|-+)[ \t]*$/,
@@ -206,7 +219,7 @@ const html = edit(
 + ')', 'i')
   .replace('comment', _comment)
   .replace('tag', _tag)
-  .replace('attribute', /[ \t]+[a-zA-Z:_][\w.:-]*(?:[ \t]*=[ \t]*"[^"\n]*"|[ \t]*=[ \t]*'[^'\n]*'|[ \t]*=[ \t]*[^\s"'=<>`]+)?/)
+  .replace('attribute', _attribute)
   .getRegex();
 
 const createParagraph = (listInterrupt: RegExp, headingInterruptRegex: RegExp = headingInterrupt) => edit(_paragraph)

@@ -47,3 +47,89 @@ renderExact: true
    </div>
 
    	x
+
+sep
+
+1. a
+   <pre>
+
+   ```
+   </pre>
+
+   	x
+
+sep
+
+1. a
+   <pre>hi</pre>
+   ```
+   	x
+   ```
+
+sep
+
+1. a
+   <pre>
+   hi
+   </pre>
+   ```
+   	x
+   ```
+
+sep
+
+1. a
+   <!--
+
+   ```
+   -->
+
+   	x
+
+sep
+
+1. a
+   <!--
+   hi
+   -->
+   ```
+   	x
+   ```
+
+sep
+
+1. a
+   <!DOCTYPE
+   html>
+   ```
+   	x
+   ```
+
+sep
+
+1. a
+      <div>
+   ```
+   </div>
+
+    	x
+
+sep
+
+1. a
+   <div>
+    
+   ```
+   </div>
+
+   	x
+
+sep
+
+1. a
+
+   <span>
+   ```
+   </span>
+
+   	x
