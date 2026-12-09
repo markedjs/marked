@@ -120,6 +120,27 @@ function indentCodeCompensation(raw: string, text: string, rules: Rules, canExpa
     .join('\n');
 }
 
+// The code fence left open after a line of a list item, or '' if none
+function openFence(fence: string, line: string, rules: Rules) {
+  let i = 0;
+  while (i < 3 && line[i] === ' ') {
+    i++;
+  }
+  if (line[i] !== '`' && line[i] !== '~') {
+    return fence;
+  }
+  const cap = rules.other.fenceLine.exec(line);
+  if (!cap) {
+    return fence;
+  }
+  if (!fence) {
+    // a backtick fence's info string cannot contain a backtick
+    return cap[1][0] === '`' && cap[2].includes('`') ? '' : cap[1];
+  }
+  // a closing fence uses the same character, is at least as long, and has nothing after it
+  return cap[1][0] === fence[0] && cap[1].length >= fence.length && !cap[2].trim() ? '' : fence;
+}
+
 // Drop the list item and blockquote markers that open nested blocks at the start of a line
 function skipNestedMarkers(line: string, hr: RegExp, rules: Rules) {
   let block = line;
@@ -532,6 +553,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           let textPad = 0;
           // Where the lines of itemContents not yet checked for textCol start
           let textChecked = 0;
+          // Code fence the item's lines leave open; only a paragraph has lazy continuation lines
+          let fence = this.options.pedantic ? '' : openFence('', line, this.rules);
 
           // Check if following lines should be included in List Item
           while (src) {
@@ -578,11 +601,15 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
             }
 
             if (nextLineWithoutTabs.search(this.rules.other.nonSpaceChar) >= indent || !nextLine.trim()) { // Dedent if possible
-              itemContents += '\n' + nextLineWithoutTabs.slice(indent);
+              const contentLine = nextLineWithoutTabs.slice(indent);
+              itemContents += '\n' + contentLine;
               lineIsLazy = false;
+              if (!this.options.pedantic) {
+                fence = openFence(fence, contentLine, this.rules);
+              }
             } else {
               // not enough indentation
-              if (blankLine) {
+              if (blankLine || fence) {
                 break;
               }
 
