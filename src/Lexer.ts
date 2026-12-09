@@ -1,6 +1,6 @@
 import { _Tokenizer } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
-import { other, block, inline, lheadingLineInterrupt, lheadingLineInterruptGfm, lheadingContInterrupt, lheadingContInterruptGfm } from './rules.ts';
+import { other, block, inline } from './rules.ts';
 import { beginEmStrongDelCloserScan, cachedLastPossibleDelCloserIndex, cachedLastPossibleEmStrongCloserIndex, endEmStrongDelCloserScan, normalizeLabel } from './helpers.ts';
 import type { Token, TokensList, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
@@ -138,9 +138,11 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
     const useLheadingSkip = !this.options.pedantic
       && this.tokenizer.lheading === _Tokenizer.prototype.lheading
-      && this.tokenizer.hr === _Tokenizer.prototype.hr;
-    const lineInterrupt = this.options.gfm ? lheadingLineInterruptGfm : lheadingLineInterrupt;
-    const contInterrupt = this.options.gfm ? lheadingContInterruptGfm : lheadingContInterrupt;
+      && this.tokenizer.hr === _Tokenizer.prototype.hr
+      && this.tokenizer.html === _Tokenizer.prototype.html
+      && this.tokenizer.text === _Tokenizer.prototype.text;
+    const lineInterrupt = this.options.gfm ? other.lheadingLineInterruptGfm : other.lheadingLineInterrupt;
+    const contInterrupt = this.options.gfm ? other.lheadingContInterruptGfm : other.lheadingContInterrupt;
     let lheadingBlocked = false;
     let srcLength = Infinity;
     let lastParagraph: Token | undefined;

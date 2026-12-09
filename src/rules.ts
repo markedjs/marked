@@ -18,7 +18,7 @@ function edit(regex: string | RegExp, opt = '') {
   const obj = {
     replace: (name: string | RegExp, val: string | RegExp) => {
       let valSource = typeof val === 'string' ? val : val.source;
-      valSource = valSource.replace(other.caret, '$1');
+      valSource = valSource.replace(_other.caret, '$1');
       source = source.replace(name, valSource);
       return obj;
     },
@@ -43,7 +43,7 @@ try {
 const gfmTableHeader = '^ *([^\\n ].*)\\n' // Header
   + ' {0,3}((?:\\| *)?:?-+:? *(?:\\| *:?-+:? *)*(?:\\| *)?)'; // Align
 
-export const other = {
+const _other = {
   codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm,
   listInterruptsParagraph: /^ {0,3}(?:[*+-]|0{0,8}1[.)])[ \t]+[^ \t\n]/,
   outputLinkReplace: /\\([\[\]])/g,
@@ -156,46 +156,32 @@ const _htmlInterrupt = edit(' {0,3}(?:</?(?:tag)(?:[ \\t]+|\\n|/?>)|<(?:(?:scrip
 // spaces or tabs still fail to match, and more than three spaces of indent
 // still do not.
 const lheadingCore = /^(?!bull |blockCode|fences|blockquote|heading|html|table)((?:.|\n(?![ \t]*\n|bull |fences|blockquote|heading|hr|html|table))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
-const createLheading = (headingInterruptRegex: RegExp) => edit(lheadingCore)
-  .replace(/bull/g, bullet) // lists can interrupt
-  .replace(/blockCode/g, /(?: {4}| {0,3}\t)/) // indented code can start a block but cannot interrupt a paragraph
-  .replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/) // fenced code blocks can interrupt
-  .replace(/blockquote/g, / {0,3}>/) // blockquote can interrupt
-  .replace(/heading/g, headingInterruptRegex) // ATX heading can interrupt
-  .replace(/hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/) // thematic break can interrupt
-  .replace(/\|table/g, '') // table not in commonmark
-  .replace(/html/g, _htmlInterrupt) // block html of types (1) to (6) can interrupt
-  .getRegex();
-const lheading = createLheading(headingInterrupt);
-const lheadingGfm = edit(lheadingCore)
-  .replace(/bull/g, bullet) // lists can interrupt
-  .replace(/blockCode/g, /(?: {4}| {0,3}\t)/) // indented code can start a block but cannot interrupt a paragraph
-  .replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/) // fenced code blocks can interrupt
-  .replace(/blockquote/g, / {0,3}>/) // blockquote can interrupt
-  .replace(/heading/g, headingInterrupt) // ATX heading can interrupt
-  .replace(/hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/) // thematic break can interrupt
-  .replace(/table/g, / {0,3}\|?(?:[:\- ]*\|)+[\:\- ]*\n/) // table can interrupt
-  .replace(/html/g, _htmlInterrupt) // block html of types (1) to (6) can interrupt
-  .getRegex();
+const createLheading = (core: RegExp, headingInterruptRegex: RegExp, tableRegex?: RegExp) => {
+  const r = edit(core)
+    .replace(/bull/g, bullet) // lists can interrupt
+    .replace(/blockCode/g, /(?: {4}| {0,3}\t)/) // indented code can start a block but cannot interrupt a paragraph
+    .replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/) // fenced code blocks can interrupt
+    .replace(/blockquote/g, / {0,3}>/) // blockquote can interrupt
+    .replace(/heading/g, headingInterruptRegex) // ATX heading can interrupt
+    .replace(/hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/); // thematic break can interrupt
+  return (tableRegex
+    ? r.replace(/table/g, tableRegex) // table can interrupt
+    : r.replace(/\|table/g, '')) // table not in commonmark
+    .replace(/html/g, _htmlInterrupt) // block html of types (1) to (6) can interrupt
+    .getRegex();
+};
+const lheading = createLheading(lheadingCore, headingInterrupt);
+const lheadingGfm = createLheading(lheadingCore, headingInterrupt, / {0,3}\|?(?:[:\- ]*\|)+[\:\- ]*\n/);
 const lheadingInterruptCore = /^(?:[ \t]*(?:\n|$)|bull |blockCode|fences|blockquote|heading|hr|html|table)/;
 const lheadingContInterruptCore = /\n(?:[ \t]*\n|bull |fences|blockquote|heading|hr|html|table)/;
-const buildLheadingInterrupt = (core: RegExp, gfm: boolean) => {
-  const r = edit(core)
-    .replace(/bull/g, bullet)
-    .replace(/blockCode/g, /(?: {4}| {0,3}\t)/)
-    .replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/)
-    .replace(/blockquote/g, / {0,3}>/)
-    .replace(/heading/g, headingInterrupt)
-    .replace(/hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/)
-    .replace(/html/g, _htmlInterrupt);
-  return (gfm
-    ? r.replace(/table/g, / {0,3}\|?(?:[:\- ]*\|)+[\:\- ]*(?:\n|$)/)
-    : r.replace(/\|table/g, '')).getRegex();
+const lheadingInterruptTable = / {0,3}\|?(?:[:\- ]*\|)+[\:\- ]*(?:\n|$)/;
+export const other = {
+  ..._other,
+  lheadingLineInterrupt: createLheading(lheadingInterruptCore, headingInterrupt),
+  lheadingLineInterruptGfm: createLheading(lheadingInterruptCore, headingInterrupt, lheadingInterruptTable),
+  lheadingContInterrupt: createLheading(lheadingContInterruptCore, headingInterrupt),
+  lheadingContInterruptGfm: createLheading(lheadingContInterruptCore, headingInterrupt, lheadingInterruptTable),
 };
-export const lheadingLineInterrupt = buildLheadingInterrupt(lheadingInterruptCore, false);
-export const lheadingLineInterruptGfm = buildLheadingInterrupt(lheadingInterruptCore, true);
-export const lheadingContInterrupt = buildLheadingInterrupt(lheadingContInterruptCore, false);
-export const lheadingContInterruptGfm = buildLheadingInterrupt(lheadingContInterruptCore, true);
 const _paragraph = /^([^\n]+(?:\n(?!hr|heading|lheading|blockquote|fences|list|html|table|[ \t]+\n)[^\n]+)*)/;
 const blockText = /^[^\n]+/;
 const _blockLabel = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\\n]|\n(?![ \t]*\n))+/;
@@ -320,7 +306,7 @@ const blockGfm: Record<BlockKeys, RegExp> = {
  */
 
 const legacyHeadingInterrupt = / {0,3}#{1,6}(?:\s|$)/;
-const legacyLheading = createLheading(legacyHeadingInterrupt);
+const legacyLheading = createLheading(lheadingCore, legacyHeadingInterrupt);
 
 const blockPedantic: Record<BlockKeys, RegExp> = {
   ...blockNormal,
