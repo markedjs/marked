@@ -177,6 +177,25 @@ const lheadingGfm = edit(lheadingCore)
   .replace(/table/g, / {0,3}\|?(?:[:\- ]*\|)+[\:\- ]*\n/) // table can interrupt
   .replace(/html/g, _htmlInterrupt) // block html of types (1) to (6) can interrupt
   .getRegex();
+const lheadingInterruptCore = /^(?:[ \t]*(?:\n|$)|bull |blockCode|fences|blockquote|heading|hr|html|table)/;
+const lheadingContInterruptCore = /\n(?:[ \t]*\n|bull |fences|blockquote|heading|hr|html|table)/;
+const buildLheadingInterrupt = (core: RegExp, gfm: boolean) => {
+  const r = edit(core)
+    .replace(/bull/g, bullet)
+    .replace(/blockCode/g, /(?: {4}| {0,3}\t)/)
+    .replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/)
+    .replace(/blockquote/g, / {0,3}>/)
+    .replace(/heading/g, headingInterrupt)
+    .replace(/hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/)
+    .replace(/html/g, _htmlInterrupt);
+  return (gfm
+    ? r.replace(/table/g, / {0,3}\|?(?:[:\- ]*\|)+[\:\- ]*(?:\n|$)/)
+    : r.replace(/\|table/g, '')).getRegex();
+};
+export const lheadingLineInterrupt = buildLheadingInterrupt(lheadingInterruptCore, false);
+export const lheadingLineInterruptGfm = buildLheadingInterrupt(lheadingInterruptCore, true);
+export const lheadingContInterrupt = buildLheadingInterrupt(lheadingContInterruptCore, false);
+export const lheadingContInterruptGfm = buildLheadingInterrupt(lheadingContInterruptCore, true);
 const _paragraph = /^([^\n]+(?:\n(?!hr|heading|lheading|blockquote|fences|list|html|table|[ \t]+\n)[^\n]+)*)/;
 const blockText = /^[^\n]+/;
 const _blockLabel = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\\n]|\n(?![ \t]*\n))+/;
