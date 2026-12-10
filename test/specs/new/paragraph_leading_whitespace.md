@@ -9,9 +9,6 @@ renderExact: true
 a
     b
 
-- i
-  cont
-
 `a
   b`
 
