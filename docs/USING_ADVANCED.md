@@ -6,12 +6,11 @@ If you don't want to mutate global scope, you can create a new instance of Marke
 
 ```js
 import { Marked } from 'marked';
-const marked = new Marked([options, extension, ...]);
+const marked = new Marked({ breaks: true });
+marked.parse('line one\nline two'); // <p>line one<br>line two</p>
 ```
 
-|Argument |Type    |Notes                                                                  |
-|:--------|:-------|:----------------------------------------------------------------------|
-| options |`object`|The same arguments that can be passed to [`marked.use`](/using_pro#use)|
+Pass each options or extension object as a separate constructor argument, just as with [`marked.use`](/using_pro#use). To pass an array of extensions, use `new Marked(...extensions)`.
 
 Be careful: marked.use(...) should not be used in a loop or function. It should only be used directly after new Marked is created or marked is imported.
 
