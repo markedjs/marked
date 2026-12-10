@@ -40,15 +40,9 @@ $inputTypeElem.addEventListener('change', handleInputChange, false);
 
 $markedVerElem.addEventListener('change', handleVersionChange, false);
 
-$markdownElem.addEventListener('change', handleInput, false);
-$markdownElem.addEventListener('keyup', handleInput, false);
-$markdownElem.addEventListener('keypress', handleInput, false);
-$markdownElem.addEventListener('keydown', handleInput, false);
+$markdownElem.addEventListener('input', handleInput, false);
 
-$optionsElem.addEventListener('change', handleInput, false);
-$optionsElem.addEventListener('keyup', handleInput, false);
-$optionsElem.addEventListener('keypress', handleInput, false);
-$optionsElem.addEventListener('keydown', handleInput, false);
+$optionsElem.addEventListener('input', handleInput, false);
 
 $clearElem.addEventListener('click', handleClearClick, false);
 
