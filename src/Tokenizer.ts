@@ -532,6 +532,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           let textPad = 0;
           // Where the lines of itemContents not yet checked for textCol start
           let textChecked = 0;
+          // Whether the item's last line is the underline of a setext heading
+          let endsWithSetextHeading = false;
+          // Whether the paragraph text at textCol may start with a link reference definition
+          let textMaybeDef = false;
 
           // Check if following lines should be included in List Item
           while (src) {
@@ -590,6 +594,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               if (textCol > -2 && textChecked <= itemContents.length) {
                 for (const added of itemContents.slice(textChecked).split('\n')) {
                   const addedIndent = added.search(this.rules.other.nonSpaceChar);
+                  // An underline right after the item's own paragraph text (not one in a nested block) makes it a setext heading
+                  endsWithSetextHeading = textCol >= 0 && textPad > 0 && !textMaybeDef && this.rules.other.listSetextUnderline.test(added);
                   // Indented code and plain text cannot interrupt a paragraph
                   if (textCol >= 0 && addedIndent >= 0
                     && (addedIndent >= textCol + 4 || !this.rules.other.listTextInterrupt.test(added.slice(addedIndent)))) {
@@ -605,10 +611,13 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   const text = block.slice(blockIndent);
                   if (!this.rules.other.listTextInterrupt.test(text)) {
                     textCol = added.length - text.length;
+                    // A link reference definition is not paragraph text, so an underline after it is text too
+                    textMaybeDef = text[0] === '[';
                     // A nested block's tokenizer handles the underline as its own lazy line
                     textPad = block === added ? textCol + 4 : 0;
                   } else if ('`~<'.includes(text[0])) { // a fence or html block may hold every later line
                     textCol = -2;
+                    endsWithSetextHeading = false;
                     break;
                   }
                 }
@@ -645,6 +654,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   break;
                 }
                 if (hrRegex.test(lastBlock)) {
+                  break;
+                }
+                if (endsWithSetextHeading) {
                   break;
                 }
                 if (!this.options.pedantic) {
