@@ -206,7 +206,8 @@ export async function main(nodeProcess) {
         // try require for json
         markedConfig = require(configFile);
       } catch(err) {
-        if (err.code !== 'ERR_REQUIRE_ESM' && err.code !== 'ERR_REQUIRE_ASYNC_MODULE') {
+        const code = err?.code;
+        if (code !== 'ERR_REQUIRE_ESM' && code !== 'ERR_REQUIRE_ASYNC_MODULE') {
           throw err;
         }
         // must import esm
@@ -313,9 +314,9 @@ export async function main(nodeProcess) {
     await start(nodeProcess.argv.slice(2));
     nodeProcess.exit(0);
   } catch(err) {
-    const message = err.code === 'ENOENT'
+    const message = err?.code === 'ENOENT'
       ? 'marked: ' + err.path + ': No such file or directory'
-      : err.message;
+      : String(err?.message ?? err ?? 'marked: command failed without an error message');
     await new Promise(resolve => {
       nodeProcess.stderr.write(message, resolve);
     });
