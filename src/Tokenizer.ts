@@ -8,6 +8,7 @@ import {
   normalizeLabel,
   decodeNumericCharacterReferences,
   trimTrailingBlankLines,
+  trimTrailingSpaceTabNewline,
   cachedLastPossibleEmStrongCloserIndex,
   cachedLastPossibleDelCloserIndex,
 } from './helpers.ts';
@@ -492,7 +493,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           ? expandTabs(firstLine, bulletIndent)
           : firstLine.replace(this.rules.other.leadingSpaceTab, whitespace => expandTabs(whitespace, bulletIndent));
         let nextLine = src.split('\n', 1)[0];
-        let blankLine = !line.trim();
+        let blankLine = this.rules.other.blankLine.test(line);
 
         let indent = 0;
         if (this.options.pedantic) {
@@ -577,7 +578,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               break;
             }
 
-            if (nextLineWithoutTabs.search(this.rules.other.nonSpaceChar) >= indent || !nextLine.trim()) { // Dedent if possible
+            if (nextLineWithoutTabs.search(this.rules.other.nonSpaceChar) >= indent || this.rules.other.blankLine.test(nextLine)) { // Dedent if possible
               itemContents += '\n' + nextLineWithoutTabs.slice(indent);
               lineIsLazy = false;
             } else {
@@ -622,7 +623,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               let lastBlock = line;
               if (!this.options.pedantic && !itemContents.includes('\n') && !line.includes('\t')) {
                 lastBlock = skipNestedMarkers(line, hrRegex, this.rules);
-                if (!lastBlock.trim()) { // empty list item or block quote
+                if (this.rules.other.blankLine.test(lastBlock)) { // empty list item or block quote
                   break;
                 }
               }
@@ -688,7 +689,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               lineIsLazy = true;
             }
 
-            blankLine = !nextLine.trim();
+            blankLine = this.rules.other.blankLine.test(nextLine);
 
             src = src.substring(rawLine.length + 1);
             line = nextLineWithoutTabs.slice(indent);
@@ -722,13 +723,13 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       // Do not consume newlines at end of final item. Alternatively, make itemRegex *start* with any newlines to simplify/speed up endsWithBlankLine logic
       const lastItem = list.items.at(-1);
       if (lastItem) {
-        lastItem.raw = lastItem.raw.trimEnd();
-        lastItem.text = lastItem.text.trimEnd();
+        lastItem.raw = trimTrailingSpaceTabNewline(lastItem.raw);
+        lastItem.text = trimTrailingSpaceTabNewline(lastItem.text);
       } else {
         // not a list since there were no items
         return;
       }
-      list.raw = listSrc.slice(0, taken()).trimEnd();
+      list.raw = trimTrailingSpaceTabNewline(listSrc.slice(0, taken()));
 
       // Item child tokens handled here at end because we needed to have the final item to trim it first
       // First pass: tokenize items and finalize list.loose from spacers before placing checkboxes
