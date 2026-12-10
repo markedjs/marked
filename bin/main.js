@@ -192,7 +192,7 @@ export async function main(nodeProcess) {
     }
 
     function resolveFile(file) {
-      return resolve(file.replace(/^~/, homedir));
+      return resolve(file.replace(/^~(?=$|[/\\])/, homedir));
     }
 
     function fileExists(file) {

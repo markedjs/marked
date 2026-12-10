@@ -5,7 +5,7 @@ import { describe, it, mock } from 'node:test';
 import assert from 'node:assert';
 import { exec, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, readFile, rm, symlink, writeFile, access } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
 const execAsync = promisify(exec);
@@ -257,6 +257,28 @@ describe('bin/marked', () => {
   });
 
   describe('config', () => {
+    for (const config of ['~config.cjs', '~project/config.cjs', '~/config.cjs']) {
+      it(`resolves the config path ${config}`, async() => {
+        const dir = await mkdtemp(resolve(tmpdir(), 'marked-tilde-config-'));
+        try {
+          const filename = config.startsWith('~/') ? config.slice(2) : config;
+          await mkdir(resolve(dir, '~project'));
+          await writeFile(resolve(dir, filename), 'module.exports = { breaks: true };\n');
+          const { stdout, stderr } = await execFileAsync(process.execPath, [
+            resolve(import.meta.dirname, '../../bin/marked.js'),
+            '--config', config, '--string', 'line1\nline2',
+          ], {
+            cwd: dir,
+            env: { ...process.env, HOME: dir, USERPROFILE: dir },
+          });
+          assert.strictEqual(stdout, '<p>line1<br>line2</p>\n\n');
+          assert.strictEqual(stderr, '');
+        } finally {
+          await rm(dir, { recursive: true, force: true });
+        }
+      });
+    }
+
     it('uses GFM by default', async() => {
       const result = await execMarkedString([], '~~test~~');
       assert.strictEqual(result, '<p><del>test</del></p>\n\n');
