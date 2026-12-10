@@ -957,9 +957,14 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   paragraph(src: string): Tokens.Paragraph | undefined {
     const cap = this.rules.block.paragraph.exec(src);
     if (cap) {
-      const text = cap[1].charAt(cap[1].length - 1) === '\n'
+      const line = cap[1].charAt(cap[1].length - 1) === '\n'
         ? cap[1].slice(0, -1)
         : cap[1];
+      // CommonMark strips leading whitespace from every line of a paragraph.
+      // Only scan when a line can actually start with whitespace.
+      const text = line.indexOf('\n') === -1 && line.charCodeAt(0) > 32
+        ? line
+        : line.replace(/^[ \t]+/gm, '');
       return {
         type: 'paragraph',
         raw: cap[0],
