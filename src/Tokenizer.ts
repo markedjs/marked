@@ -964,7 +964,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       // Only scan when a line can actually start with whitespace.
       const text = line.indexOf('\n') === -1 && line.charCodeAt(0) > 32
         ? line
-        : line.replace(/^[ \t]+/gm, '');
+        : line.replace(this.rules.other.leadingSpaceTabGlobal, '');
       return {
         type: 'paragraph',
         raw: cap[0],
