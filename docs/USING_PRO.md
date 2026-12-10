@@ -47,7 +47,7 @@ You can also supply multiple `extension` objects at once.
 ```js
 marked.use(myExtension, extension2, extension3);
 
-\\ EQUIVALENT TO:
+// EQUIVALENT TO:
 
 marked.use(myExtension);
 marked.use(extension2);
