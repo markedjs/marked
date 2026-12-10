@@ -1,7 +1,16 @@
-import { _Tokenizer } from './Tokenizer.ts';
+import { _Tokenizer, isDefaultInlineTag } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import { other, block, inline } from './rules.ts';
-import { beginEmStrongDelCloserScan, cachedLastPossibleDelCloserIndex, cachedLastPossibleEmStrongCloserIndex, endEmStrongDelCloserScan, normalizeLabel } from './helpers.ts';
+import {
+  beginInlineCloserScan,
+  cachedLastPossibleDelCloserIndex,
+  cachedLastPossibleEmStrongCloserIndex,
+  createTagCloserHintFrame,
+  endInlineCloserScan,
+  hasPossibleTagCloser,
+  normalizeLabel,
+} from './helpers.ts';
+import type { TagCloserHintFrame } from './helpers.ts';
 import type { Token, TokensList, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
@@ -395,34 +404,37 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // ~ to start. Skip building it for a run without one, unless a custom
     // tokenizer or an emStrongMask hook may read it.
     const hasDelimiter = src.includes('*') || src.includes('_') || src.includes('~');
+    const tagCloserFrame = src.includes('<') ? createTagCloserHintFrame(src) : undefined;
     const maskedSrc = hasDelimiter
       || this.options.hooks?.emStrongMask
       || this.tokenizer.emStrong !== _Tokenizer.prototype.emStrong
       || this.tokenizer.del !== _Tokenizer.prototype.del
-      ? this.#maskSrc(src)
+      ? this.#maskSrc(src, tagCloserFrame)
       : src;
 
-    // Without a delimiter no opener can match, so nothing reads the closer scan.
-    if (!hasDelimiter) {
+    if (!hasDelimiter && !tagCloserFrame) {
       return this.#tokenizeInlines(src, maskedSrc, tokens);
     }
 
-    // One scan of this maskedSrc for the last emphasis, strong, and
-    // strikethrough closers, shared by every opener in the pass. Popped
-    // when the pass ends so the source is not retained (#4099).
-    beginEmStrongDelCloserScan(this.tokenizer, maskedSrc);
+    // Share closer scans across openers in this pass and pop the frame on exit
+    // so source strings are not retained (#4099).
+    const tokenizer = this.tokenizer;
+    beginInlineCloserScan(tokenizer, hasDelimiter ? maskedSrc : undefined, tagCloserFrame);
     try {
-      return this.#tokenizeInlines(src, maskedSrc, tokens);
+      return this.#tokenizeInlines(src, maskedSrc, tokens, tagCloserFrame);
     } finally {
-      endEmStrongDelCloserScan(this.tokenizer);
+      endInlineCloserScan(tokenizer);
     }
   }
 
-  #tokenizeInlines(src: string, maskedSrc: string, tokens: Token[]): Token[] {
+  #tokenizeInlines(src: string, maskedSrc: string, tokens: Token[], tagCloserFrame?: TagCloserHintFrame): Token[] {
     let keepPrevChar = false;
     let prevChar = '';
     let srcLength = Infinity;
     while (src) {
+      if (tagCloserFrame) {
+        tagCloserFrame.currentSrc = src;
+      }
       if (src.length < srcLength) {
         srcLength = src.length;
       } else {
@@ -619,8 +631,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * emphasis can open and close in it. A tag may also run past the first `>`,
    * as in `<a title=">">`, so mask the whole tag.
    */
-  #maskBlocks(src: string, originalSrc: string): string {
+  #maskBlocks(src: string, originalSrc: string, tagCloserFrame?: TagCloserHintFrame): string {
     const { blockSkip, tag, autolink } = this.tokenizer.rules.inline;
+    const defaultTag = isDefaultInlineTag(tag);
     let masked = '';
     let last = 0;
     let match: RegExpExecArray | null;
@@ -631,7 +644,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (src.charAt(start) === '<') {
         // Escape placeholders must not extend an autolink past its real end.
         const rest = originalSrc.slice(start);
-        const html = tag.exec(rest) || autolink.exec(rest);
+        const canBeTag = !(defaultTag && tagCloserFrame) || hasPossibleTagCloser(tagCloserFrame, start);
+        const html = (canBeTag ? tag.exec(rest) : null) || autolink.exec(rest);
         if (!html) {
           blockSkip.lastIndex = start + 1;
           continue;
@@ -649,7 +663,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * Mask links, code, html and escapes so emStrong and del do not see their
    * delimiters inside them.
    */
-  #maskSrc(src: string): string {
+  #maskSrc(src: string, tagCloserFrame?: TagCloserHintFrame): string {
     // String with links masked to avoid interference with em and strong
     let maskedSrc = src;
 
@@ -695,7 +709,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     });
 
     // Mask out other blocks
-    maskedSrc = this.#maskBlocks(maskedSrc, src);
+    maskedSrc = this.#maskBlocks(maskedSrc, src, tagCloserFrame);
 
     // Mask out blocks from extensions
     maskedSrc = this.options.hooks?.emStrongMask?.call({ lexer: this }, maskedSrc) ?? maskedSrc;

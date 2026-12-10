@@ -10,11 +10,25 @@ import {
   trimTrailingBlankLines,
   cachedLastPossibleEmStrongCloserIndex,
   cachedLastPossibleDelCloserIndex,
+  activeTagCloserHintFrame,
+  createTagCloserHintFrame,
+  hasPossibleTagCloser,
+  lastTagGtIndex,
 } from './helpers.ts';
+import { inline } from './rules.ts';
 import type { Rules } from './rules.ts';
 import type { _Lexer } from './Lexer.ts';
 import type { Links, Tokens, Token } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
+
+// Snapshot the built-in regex instances so in-place mutations of `rules.inline`
+// in CommonMark mode (which aliases `inline.normal`) bypass the closer guards.
+const defaultInlineTag = inline.normal.tag;
+const defaultInlineAutolink = inline.normal.autolink;
+
+export function isDefaultInlineTag(rule: RegExp): boolean {
+  return rule === defaultInlineTag;
+}
 
 /**
  * Remove the bracket escapes that the label match consumed, but leave code
@@ -130,8 +144,18 @@ function skipNestedMarkers(line: string, hr: RegExp, rules: Rules) {
   return block;
 }
 
-function isLabelEndInsideToken(src: string, label: string, labelStart: number, rules: Rules) {
+function isLabelEndInsideToken(src: string, label: string, labelStart: number, rules: Rules, tokenizer: object) {
   if (!label.includes('<')) {
+    return false;
+  }
+
+  const defaultTag = rules.inline.tag === defaultInlineTag;
+  const defaultAutolink = rules.inline.autolink === defaultInlineAutolink;
+  const sharedFrame = defaultTag || defaultAutolink ? activeTagCloserHintFrame(tokenizer, src) : undefined;
+  const frame = sharedFrame ?? (defaultTag || defaultAutolink ? createTagCloserHintFrame(src) : undefined);
+  const baseOffset = sharedFrame ? sharedFrame.src.length - src.length : 0;
+
+  if (frame && defaultTag && defaultAutolink && lastTagGtIndex(frame) <= baseOffset + labelStart) {
     return false;
   }
 
@@ -153,8 +177,17 @@ function isLabelEndInsideToken(src: string, label: string, labelStart: number, r
       continue;
     }
 
+    const pos = baseOffset + labelStart + i;
+    if (frame && defaultTag && defaultAutolink && lastTagGtIndex(frame) <= pos) {
+      return false;
+    }
+
+    const canBeTag = !(defaultTag && frame) || hasPossibleTagCloser(frame, pos);
+    const canBeAutolink = !(defaultAutolink && frame) || lastTagGtIndex(frame) > pos;
+
     const tokenSrc = src.slice(labelStart + i);
-    const token = rules.inline.tag.exec(tokenSrc) || rules.inline.autolink.exec(tokenSrc);
+    const token = (canBeTag ? rules.inline.tag.exec(tokenSrc) : null)
+      || (canBeAutolink ? rules.inline.autolink.exec(tokenSrc) : null);
     if (!token) {
       continue;
     }
@@ -1004,6 +1037,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
   tag(src: string): Tokens.Tag | undefined {
     if (src.charCodeAt(0) !== 60) return; // <
+    if (this.rules.inline.tag === defaultInlineTag) {
+      const frame = activeTagCloserHintFrame(this, src);
+      if (frame && !hasPossibleTagCloser(frame, frame.src.length - src.length)) {
+        return;
+      }
+    }
     const cap = this.rules.inline.tag.exec(src);
     if (cap) {
       if (!this.lexer.state.inLink && this.rules.other.startATag.test(cap[0])) {
@@ -1043,7 +1082,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const cap = this.rules.inline.link.exec(src);
     if (cap) {
       const labelStart = cap[0].charAt(0) === '!' ? 2 : 1;
-      if (!this.options.pedantic && isLabelEndInsideToken(src, cap[1], labelStart, this.rules)) {
+      if (!this.options.pedantic && isLabelEndInsideToken(src, cap[1], labelStart, this.rules, this)) {
         return;
       }
 
@@ -1122,7 +1161,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     if ((cap = this.rules.inline.reflink.exec(src))
       || (cap = this.rules.inline.nolink.exec(src))) {
       const labelStart = cap[0].charAt(0) === '!' ? 2 : 1;
-      if (!this.options.pedantic && isLabelEndInsideToken(src, cap[1], labelStart, this.rules)) {
+      if (!this.options.pedantic && isLabelEndInsideToken(src, cap[1], labelStart, this.rules, this)) {
         return;
       }
 
