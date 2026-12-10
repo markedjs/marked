@@ -57,6 +57,7 @@ export const other = {
   newLineCharGlobal: /\n/g,
   tabCharGlobal: /\t/g,
   leadingSpaceTab: /^[ \t]+/,
+  leadingSpaceTabGlobal: /^[ \t]+/gm,
   multipleSpaceGlobal: /\s+/g,
   multipleSpaceTabGlobal: /[ \t\r\n]+/g,
   blankLine: /^[ \t]*$/,
