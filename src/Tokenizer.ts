@@ -704,9 +704,15 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                       ? htmlBlockStart(this.rules, stripped, !paragraphOpen)
                       : undefined;
                     if (htmlStart === undefined) {
-                      paragraphOpen = !(stripped.startsWith('    ')
-                        || this.rules.block.heading.test(stripped)
-                        || this.rules.block.hr.test(stripped));
+                      if (this.rules.other.listSetextUnderline.test(stripped)) {
+                        paragraphOpen = paragraphOpen
+                          ? false
+                          : !this.rules.block.hr.test(stripped) && !this.rules.other.nestedBlockMarker.test(stripped);
+                      } else {
+                        paragraphOpen = !(stripped.startsWith('    ')
+                          || this.rules.block.heading.test(stripped)
+                          || this.rules.block.hr.test(stripped));
+                      }
                     } else if (htmlStart === false) {
                       paragraphOpen = false;
                     } else {

@@ -197,3 +197,23 @@ sep
    b
 
       	x
+
+sep
+
+1. a
+   ===
+   <span>
+   ```
+   </span>
+
+   	x
+
+sep
+
+1. a
+   -
+   <span>
+   ```
+   </span>
+
+   	x
