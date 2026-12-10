@@ -365,9 +365,11 @@ import { marked, Lexer } from 'marked';
 
 let refLinks = {};
 
-// Override function
 function processAllTokens(tokens) {
-  refLinks = tokens.links;
+  // Inline tokens have no links map. Keep the definitions from block parsing.
+  if ('links' in tokens) {
+    refLinks = tokens.links;
+  }
   return tokens;
 }
 
@@ -386,6 +388,7 @@ marked.parse(`
 [test]: http://example.com
 `);
 
+console.log(marked.parseInline('[test link][test]'));
 console.log(marked.parse(`
 [test link][test]
 `));
@@ -394,6 +397,7 @@ console.log(marked.parse(`
 **Output:**
 
 ```html
+<a href="http://example.com">test link</a>
 <p><a href="http://example.com">test link</a></p>
 ```
 
