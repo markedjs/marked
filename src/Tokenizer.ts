@@ -43,6 +43,47 @@ function unescapeLinkLabel(label: string, rules: Rules): string {
   return result;
 }
 
+/**
+ * Returns the end condition of the HTML block the line opens: a regular expression matching the
+ * line that ends a type 1 to 5 block, `null` for a blank-line-terminated type 6 or 7 block,
+ * `undefined` when the line opens no HTML block, and `false` when the line opens an HTML block
+ * that ends on the line itself (a complete block, so no paragraph is left open). Type 7 cannot
+ * interrupt a paragraph, so it only opens when `canInterrupt` is true. The start conditions come
+ * from the block html rule, whose capture groups identify the block type: 1 (`script|pre|style|
+ * textarea`), 2 (a comment), 3 (a block level tag, type 6) and 4 (any other tag, type 7); the
+ * remaining types are told apart by their opening delimiter.
+ */
+function htmlBlockStart(rules: Rules, s: string, canInterrupt: boolean): RegExp | null | undefined | false {
+  const cap = rules.block.html.exec(s);
+  if (!cap) {
+    return undefined;
+  }
+  const trimmed = s.trimStart();
+  let htmlEnd: RegExp | null;
+  if (cap[1] !== undefined) {
+    htmlEnd = rules.other.htmlType1End;
+  } else if (cap[3] !== undefined) {
+    htmlEnd = null;
+  } else if (cap[4] !== undefined || trimmed.startsWith('</')) {
+    if (!canInterrupt) {
+      return undefined;
+    }
+    htmlEnd = null;
+  } else if (cap[2] !== undefined) {
+    htmlEnd = rules.other.htmlCommentEnd;
+  } else if (trimmed.startsWith('<?')) {
+    htmlEnd = rules.other.htmlInstructionEnd;
+  } else if (trimmed.startsWith('<![CDATA[')) {
+    htmlEnd = rules.other.htmlCDataEnd;
+  } else {
+    htmlEnd = rules.other.htmlDeclarationEnd;
+  }
+  if (htmlEnd !== null && htmlEnd.test(s)) {
+    return false;
+  }
+  return htmlEnd;
+}
+
 function outputLink<ParserOutput = string, RendererOutput = string>(cap: string[], link: Pick<Tokens.Link, 'href' | 'title'>, raw: string, lexer: _Lexer<ParserOutput, RendererOutput>, rules: Rules): Tokens.Link | Tokens.Image | undefined {
   const href = link.href;
   const title = link.title || null;
@@ -472,61 +513,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       // Get next list item
       const itemRegex = this.rules.other.listItemRegex(bull);
       let endsWithBlankLine = false;
-      // Returns the end condition of the HTML block the line opens: a regular
-      // expression matching the line that ends a type 1 to 5 block, null for a
-      // blank-line-terminated type 6 or 7 block, undefined when the line opens
-      // no HTML block. Type 7 cannot interrupt a paragraph, so it only opens
-      // after a blank line or on the item's first line.
-      const htmlBlockStart = (s: string, blankLine: boolean): RegExp | null | undefined => {
-        const trimmed = s.trimStart();
-        if (!trimmed.startsWith('<')) {
-          return undefined;
-        }
-        let htmlEnd: RegExp | null;
-        if (this.rules.other.htmlBeginRegex(4).test(s)) {
-          if (trimmed.startsWith('<!--')) {
-            htmlEnd = this.rules.other.htmlCommentEnd;
-          } else if (trimmed.startsWith('<?')) {
-            htmlEnd = this.rules.other.htmlInstructionEnd;
-          } else if (trimmed.startsWith('<![CDATA[')) {
-            htmlEnd = this.rules.other.htmlCDataEnd;
-          } else if (trimmed.startsWith('<!')) {
-            htmlEnd = this.rules.other.htmlDeclarationEnd;
-          } else {
-            const type1 = this.rules.other.htmlType1Begin.exec(trimmed);
-            if (type1) {
-              switch (type1[1].toLowerCase()) {
-                case 'script':
-                  htmlEnd = this.rules.other.htmlScriptEnd;
-                  break;
-                case 'pre':
-                  htmlEnd = this.rules.other.htmlPreEnd;
-                  break;
-                case 'style':
-                  htmlEnd = this.rules.other.htmlStyleEnd;
-                  break;
-                default:
-                  htmlEnd = this.rules.other.htmlTextareaEnd;
-              }
-            } else {
-              htmlEnd = null;
-            }
-          }
-        } else {
-          if (!blankLine) {
-            return undefined;
-          }
-          if (this.rules.other.htmlType7OpenTag.test(s) || this.rules.other.htmlType7CloseTag.test(s)) {
-            htmlEnd = null;
-          } else {
-            return undefined;
-          }
-        }
-        if (htmlEnd !== null && htmlEnd.test(s)) {
-          return undefined;
-        }
-        return htmlEnd;
-      };
+      // The fence and HTML block tracking below only changes how tabs are expanded, so a
+      // list without any tab renders the same without it. Skip everything, including the
+      // per line regexes, unless the source holds a tab.
+      const trackTabs = !this.options.pedantic && src.includes('\t');
       // Check if current bullet point can start a new List Item
       while (src) {
         let endEarly = false;
@@ -535,6 +525,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         // lines keep tabs that are code content literal instead of expanding them.
         let fence: { char: string, length: number, indent: number } | undefined;
         let htmlEnd: RegExp | null | undefined;
+        // Whether the currently open block is a paragraph. A type 7 HTML block cannot
+        // interrupt a paragraph, while it can follow a heading, a thematic break, a closed
+        // fence, a closed HTML block or an indented code block without a blank line.
+        let paragraphOpen = false;
         if (!(cap = itemRegex.exec(src))) {
           break;
         }
@@ -562,18 +556,35 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           indent = bulletIndent + 1;
         } else {
           indent = line.search(this.rules.other.nonSpaceChar); // Find first non-space char
+          const firstOffset = indent;
           indent = indent > 4 ? 1 : indent; // Treat indented code blocks (> 4 spaces) as having only 1 indent
           itemContents = line.slice(indent);
           // later lines are checked relative to the item content, so drop the spaces after the marker
           line = itemContents;
           indent += bulletIndent;
-          // a fenced code block opened by the item's first line keeps the tabs of its
-          // content lines literal
-          const open = this.rules.other.blockquoteFenceOpen.exec(itemContents);
-          if (open) {
-            fence = { char: open[1][0], length: open[1].length, indent: open[0].length - open[1].length };
-          } else {
-            htmlEnd = htmlBlockStart(itemContents, true);
+          if (trackTabs) {
+            const start = this.rules.other.fenceOrHtmlStart.exec(itemContents)?.[1];
+            const open = start === '`' || start === '~'
+              ? this.rules.other.blockquoteFenceOpen.exec(itemContents)
+              : undefined;
+            if (open) {
+              // a fenced code block opened by the item's first line keeps the tabs of its
+              // content lines literal
+              fence = { char: open[1][0], length: open[1].length, indent: open[0].length - open[1].length };
+              paragraphOpen = false;
+            } else {
+              const htmlStart = start === '<' ? htmlBlockStart(this.rules, itemContents, true) : undefined;
+              if (htmlStart === false) {
+                paragraphOpen = false;
+              } else if (htmlStart === undefined) {
+                paragraphOpen = firstOffset < 4
+                  && !this.rules.block.heading.test(itemContents)
+                  && !this.rules.block.hr.test(itemContents);
+              } else {
+                htmlEnd = htmlStart;
+                paragraphOpen = false;
+              }
+            }
           }
         }
 
@@ -647,15 +658,26 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
             if (nextLineWithoutTabs.search(this.rules.other.nonSpaceChar) >= indent || !nextLine.trim()) { // Dedent if possible
               let contentLine = nextLineWithoutTabs;
-              if (!this.options.pedantic) {
+              if (trackTabs) {
                 const stripped = contentLine.slice(indent);
-                if (fence) {
+                if (this.rules.other.blankLine.test(stripped)) {
+                  paragraphOpen = false;
+                  if (htmlEnd === null) {
+                    htmlEnd = undefined;
+                  }
+                } else if (fence) {
                   // A closing fence keeps the expanded line; other lines of the fence's content
                   // keep a tab that starts at or after the fence's content column literal,
-                  // because there it is code content and not indentation.
-                  const close = this.rules.other.blockquoteFenceClose.exec(stripped)?.[1];
+                  // because there it is code content and not indentation. A fence inside a
+                  // nested list item or block quote can also close beyond the three spaces the
+                  // item itself allows, so try the fence's own indentation as well.
+                  let close = this.rules.other.blockquoteFenceClose.exec(stripped)?.[1];
+                  if (!close || close[0] !== fence.char || close.length < fence.length) {
+                    close = this.rules.other.blockquoteFenceClose.exec(stripped.slice(fence.indent))?.[1];
+                  }
                   if (close && close[0] === fence.char && close.length >= fence.length) {
                     fence = undefined;
+                    paragraphOpen = false;
                   } else {
                     contentLine = expandTabsBefore(nextLine, indent + fence.indent);
                   }
@@ -663,16 +685,34 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   if (htmlEnd === null) {
                     if (this.rules.other.blankLine.test(stripped)) {
                       htmlEnd = undefined;
+                      paragraphOpen = false;
                     }
                   } else if (htmlEnd.test(stripped)) {
                     htmlEnd = undefined;
+                    paragraphOpen = false;
                   }
                 } else {
-                  const open = this.rules.other.blockquoteFenceOpen.exec(stripped);
+                  const start = this.rules.other.fenceOrHtmlStart.exec(stripped)?.[1];
+                  const open = start === '`' || start === '~'
+                    ? this.rules.other.blockquoteFenceOpen.exec(stripped)
+                    : undefined;
                   if (open) {
                     fence = { char: open[1][0], length: open[1].length, indent: open[0].length - open[1].length };
+                    paragraphOpen = false;
                   } else {
-                    htmlEnd = htmlBlockStart(stripped, blankLine);
+                    const htmlStart = start === '<'
+                      ? htmlBlockStart(this.rules, stripped, !paragraphOpen)
+                      : undefined;
+                    if (htmlStart === undefined) {
+                      paragraphOpen = !(stripped.startsWith('    ')
+                        || this.rules.block.heading.test(stripped)
+                        || this.rules.block.hr.test(stripped));
+                    } else if (htmlStart === false) {
+                      paragraphOpen = false;
+                    } else {
+                      htmlEnd = htmlStart;
+                      paragraphOpen = false;
+                    }
                   }
                 }
               }

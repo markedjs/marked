@@ -133,3 +133,67 @@ sep
    </span>
 
    	x
+
+sep
+
+1. # heading
+   <span>
+   ```
+   </span>
+
+   	x
+
+sep
+
+1. ---
+   <span>
+   ```
+   </span>
+
+   	x
+
+sep
+
+1. ```
+   x
+   ```
+   <span>
+   ```
+   </span>
+
+   	x
+
+sep
+
+1. <pre>hi</pre>
+   <span>
+   ```
+   </span>
+
+   	x
+
+sep
+
+1. <pre>hi</pre>
+   ```
+   	x
+   ```
+
+sep
+
+1.     code
+   <span>
+   ```
+   </span>
+
+   	x
+
+sep
+
+1. - a
+     ```
+     code
+       ```
+   b
+
+      	x
