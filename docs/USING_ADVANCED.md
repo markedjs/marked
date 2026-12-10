@@ -28,19 +28,14 @@ marked.parse(markdownString [,options])
 
 ### Alternative using reference
 
+When `async` is enabled, await the result of `marked.parse()` to get the HTML.
+
 ```js
-// Create reference instance
 import { marked } from 'marked';
 
-// Set options
-marked.use({
-  async: true,
-  pedantic: false,
-  gfm: true,
-});
-
-// Compile
-console.log(marked.parse(markdownString));
+marked.use({ async: true });
+const html = await marked.parse('# Hello');
+console.log(html); // <h1>Hello</h1>
 ```
 
 <h2 id="options">Options</h2>
