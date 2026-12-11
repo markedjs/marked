@@ -11,9 +11,7 @@ import {
   cachedLastPossibleEmStrongCloserIndex,
   cachedLastPossibleDelCloserIndex,
   activeTagCloserHintFrame,
-  createTagCloserHintFrame,
   hasPossibleTagCloser,
-  lastTagGtIndex,
 } from './helpers.ts';
 import { inline } from './rules.ts';
 import type { Rules } from './rules.ts';
@@ -23,12 +21,8 @@ import type { MarkedOptions } from './MarkedOptions.ts';
 
 // Snapshot the built-in regex instances so in-place mutations of `rules.inline`
 // in CommonMark mode (which aliases `inline.normal`) bypass the closer guards.
-const defaultInlineTag = inline.normal.tag;
+export const defaultInlineTag = inline.normal.tag;
 const defaultInlineAutolink = inline.normal.autolink;
-
-export function isDefaultInlineTag(rule: RegExp): boolean {
-  return rule === defaultInlineTag;
-}
 
 /**
  * Remove the bracket escapes that the label match consumed, but leave code
@@ -151,11 +145,13 @@ function isLabelEndInsideToken(src: string, label: string, labelStart: number, r
 
   const defaultTag = rules.inline.tag === defaultInlineTag;
   const defaultAutolink = rules.inline.autolink === defaultInlineAutolink;
-  const sharedFrame = defaultTag || defaultAutolink ? activeTagCloserHintFrame(tokenizer, src) : undefined;
-  const frame = sharedFrame ?? (defaultTag || defaultAutolink ? createTagCloserHintFrame(src) : undefined);
-  const baseOffset = sharedFrame ? sharedFrame.src.length - src.length : 0;
+  const frame = defaultTag || defaultAutolink
+    ? activeTagCloserHintFrame(tokenizer, src) ?? { src, currentSrc: src }
+    : undefined;
+  const baseOffset = frame ? frame.src.length - src.length : 0;
+  const lastGt = frame ? (frame.lastGt ??= frame.src.lastIndexOf('>')) : 0;
 
-  if (frame && defaultTag && defaultAutolink && lastTagGtIndex(frame) <= baseOffset + labelStart) {
+  if (defaultTag && defaultAutolink && lastGt <= baseOffset + labelStart) {
     return false;
   }
 
@@ -178,16 +174,13 @@ function isLabelEndInsideToken(src: string, label: string, labelStart: number, r
     }
 
     const pos = baseOffset + labelStart + i;
-    if (frame && defaultTag && defaultAutolink && lastTagGtIndex(frame) <= pos) {
+    if (defaultTag && defaultAutolink && lastGt <= pos) {
       return false;
     }
 
-    const canBeTag = !(defaultTag && frame) || hasPossibleTagCloser(frame, pos);
-    const canBeAutolink = !(defaultAutolink && frame) || lastTagGtIndex(frame) > pos;
-
     const tokenSrc = src.slice(labelStart + i);
-    const token = (canBeTag ? rules.inline.tag.exec(tokenSrc) : null)
-      || (canBeAutolink ? rules.inline.autolink.exec(tokenSrc) : null);
+    const token = ((!defaultTag || hasPossibleTagCloser(frame!, pos)) ? rules.inline.tag.exec(tokenSrc) : null)
+      || ((!defaultAutolink || lastGt > pos) ? rules.inline.autolink.exec(tokenSrc) : null);
     if (!token) {
       continue;
     }

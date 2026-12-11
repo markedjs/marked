@@ -1,7 +1,7 @@
 // Unterminated inline declarations, comments, processing instructions, and
 // CDATA sections inside link labels and inline text must not rescan to the end
 // of the string at every opener.
-const n = 35000;
+const n = 50000;
 const decl = '<!a '.repeat(n);
 const declEsc = '&lt;!a '.repeat(n);
 const comment = '<!-- '.repeat(n);

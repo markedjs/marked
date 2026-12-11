@@ -230,9 +230,7 @@ interface EmStrongDelCloserHintFrame {
   lastPossibleDelCloserIndex: number;
 }
 
-interface InlineCloserHintFrame extends Partial<EmStrongDelCloserHintFrame> {
-  tag?: TagCloserHintFrame;
-}
+type InlineCloserHintFrame = (EmStrongDelCloserHintFrame | { maskedSrc?: undefined }) & { tag?: TagCloserHintFrame };
 
 /**
  * Hint stacks for inline passes currently running. Keyed by the tokenizer
@@ -284,18 +282,12 @@ function scanLastPossibleEmStrongDelClosers(src: string): EmStrongDelCloserHintF
   };
 }
 
-export function createTagCloserHintFrame(src: string): TagCloserHintFrame {
-  return { src, currentSrc: src };
-}
-
 /**
  * Push closer hints for one inline pass onto `tokenizer`'s stack.
  * `endInlineCloserScan` drops this frame when the inline pass ends.
  */
 export function beginInlineCloserScan(tokenizer: object, maskedSrc?: string, tag?: TagCloserHintFrame): void {
-  const frame: InlineCloserHintFrame = maskedSrc !== undefined
-    ? scanLastPossibleEmStrongDelClosers(maskedSrc)
-    : {};
+  const frame: InlineCloserHintFrame = maskedSrc === undefined ? {} : scanLastPossibleEmStrongDelClosers(maskedSrc);
   frame.tag = tag;
   const stack = inlineCloserHintStacks.get(tokenizer);
   if (stack) {
@@ -327,7 +319,7 @@ export function endInlineCloserScan(tokenizer: object): void {
  */
 export function cachedLastPossibleEmStrongCloserIndex(tokenizer: object, maskedSrc: string, delim: '*' | '_'): number {
   const frame = inlineCloserHintStacks.get(tokenizer)?.at(-1);
-  if (frame?.lastPossibleEmStrongCloserIndex && frame.maskedSrc === maskedSrc) {
+  if (frame?.maskedSrc === maskedSrc) {
     return frame.lastPossibleEmStrongCloserIndex[delim];
   }
   return scanLastPossibleEmStrongDelClosers(maskedSrc).lastPossibleEmStrongCloserIndex[delim];
@@ -340,7 +332,7 @@ export function cachedLastPossibleEmStrongCloserIndex(tokenizer: object, maskedS
  */
 export function cachedLastPossibleDelCloserIndex(tokenizer: object, maskedSrc: string): number {
   const frame = inlineCloserHintStacks.get(tokenizer)?.at(-1);
-  if (frame?.lastPossibleDelCloserIndex !== undefined && frame.maskedSrc === maskedSrc) {
+  if (frame?.maskedSrc === maskedSrc) {
     return frame.lastPossibleDelCloserIndex;
   }
   return scanLastPossibleEmStrongDelClosers(maskedSrc).lastPossibleDelCloserIndex;
@@ -351,19 +343,12 @@ export function activeTagCloserHintFrame(tokenizer: object, src: string): TagClo
   return tag && tag.currentSrc === src ? tag : undefined;
 }
 
-export function lastTagGtIndex(frame: TagCloserHintFrame): number {
-  if (frame.lastGt === undefined) {
-    frame.lastGt = frame.src.lastIndexOf('>');
-  }
-  return frame.lastGt;
-}
-
 /**
  * Return false when the built-in `inline.tag` rule cannot match at `pos` in
  * `frame.src` because its required closing delimiter does not occur ahead.
  */
 export function hasPossibleTagCloser(frame: TagCloserHintFrame, pos: number): boolean {
-  const lastGt = lastTagGtIndex(frame);
+  const lastGt = frame.lastGt ??= frame.src.lastIndexOf('>');
   if (lastGt <= pos) {
     return false;
   }

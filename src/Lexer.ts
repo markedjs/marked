@@ -1,11 +1,10 @@
-import { _Tokenizer, isDefaultInlineTag } from './Tokenizer.ts';
+import { _Tokenizer, defaultInlineTag } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import { other, block, inline } from './rules.ts';
 import {
   beginInlineCloserScan,
   cachedLastPossibleDelCloserIndex,
   cachedLastPossibleEmStrongCloserIndex,
-  createTagCloserHintFrame,
   endInlineCloserScan,
   hasPossibleTagCloser,
   normalizeLabel,
@@ -404,7 +403,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // ~ to start. Skip building it for a run without one, unless a custom
     // tokenizer or an emStrongMask hook may read it.
     const hasDelimiter = src.includes('*') || src.includes('_') || src.includes('~');
-    const tagCloserFrame = src.includes('<') ? createTagCloserHintFrame(src) : undefined;
+    const tagCloserFrame = src.includes('<') ? { src, currentSrc: src } : undefined;
     const maskedSrc = hasDelimiter
       || this.options.hooks?.emStrongMask
       || this.tokenizer.emStrong !== _Tokenizer.prototype.emStrong
@@ -633,7 +632,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    */
   #maskBlocks(src: string, originalSrc: string, tagCloserFrame?: TagCloserHintFrame): string {
     const { blockSkip, tag, autolink } = this.tokenizer.rules.inline;
-    const defaultTag = isDefaultInlineTag(tag);
+    const defaultTag = tag === defaultInlineTag;
     let masked = '';
     let last = 0;
     let match: RegExpExecArray | null;

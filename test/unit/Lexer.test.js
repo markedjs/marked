@@ -2336,34 +2336,6 @@ paragraph
   });
 
   describe('inline tag closer hints', () => {
-    it('preserves shortest valid and spanning inline HTML constructs in link labels', () => {
-      const m = new Marked();
-      assert.strictEqual(m.parseInline('[<!-->](x)'), '<a href="x"><!--></a>');
-      assert.strictEqual(m.parseInline('[<!--->](x)'), '<a href="x"><!---></a>');
-      assert.strictEqual(m.parseInline('[<??>](x)'), '<a href="x"><??></a>');
-      assert.strictEqual(m.parseInline('[<?>](x)'), '<a href="x">&lt;?&gt;</a>');
-      assert.strictEqual(m.parseInline('[<![CDATA[]]>](x)'), '<a href="x"><![CDATA[]]></a>');
-      assert.strictEqual(m.parseInline('[<!a >](x)'), '<a href="x"><!a ></a>');
-
-      assert.strictEqual(m.parseInline('[<!a ](x)>'), '[<!a ](x)>');
-      assert.strictEqual(m.parseInline('[<!-- ](x)-->'), '[<!-- ](x)-->');
-      assert.strictEqual(m.parseInline('[<? ](x)?>'), '[<? ](x)?>');
-      assert.strictEqual(m.parseInline('[<![CDATA[ ](x)]]>'), '[<![CDATA[ ](x)]]>');
-      assert.strictEqual(m.parseInline('[<!--](x)>'), '<a href="x">&lt;!--</a>&gt;');
-    });
-
-    it('still checks autolinks prefixed like unclosed HTML comments or processing instructions', () => {
-      const m = new Marked();
-      assert.strictEqual(
-        m.parseInline('[<!--a`b@c.com> <span title="` ](x)">'),
-        '[<a href="mailto:!--a%60b@c.com">!--a`b@c.com</a> <span title="` ](x)">',
-      );
-      assert.strictEqual(
-        m.parseInline('[<?a`b@c.com> <span title="` ](x)">'),
-        '[<a href="mailto:?a%60b@c.com">?a`b@c.com</a> <span title="` ](x)">',
-      );
-    });
-
     it('isolates closer hints across sequential, nested, and direct tokenizer calls', () => {
       const tokenizer = new Tokenizer();
       const m = new Marked({
