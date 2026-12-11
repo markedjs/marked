@@ -327,21 +327,25 @@ markedWorker.postMessage(markdownString);
 
 <h2 id="cli-extensions">CLI Extensions</h2>
 
-You can use extensions in the CLI by creating a new CLI that imports marked and the marked binary.
+To use an extension in the CLI, save this wrapper as `my-marked.mjs`. Register the extension before loading the CLI entry point.
 
 ```js
-// file: myMarked
-#!/usr/bin/node
+#!/usr/bin/env node
 
 import { marked } from 'marked';
-import customHeadingId from 'marked-custom-heading-id';
 
-marked.use(customHeadingId());
+marked.use({
+  renderer: {
+    strong({ tokens }) {
+      return '<strong class="highlight">' + this.parser.parseInline(tokens) + '</strong>';
+    },
+  },
+});
 
-import 'marked/bin/marked';
+await import('marked/bin/marked');
 ```
 
 ```sh
-$ ./myMarked -s "# heading {#custom-id}"
-<h1 id="custom-id">heading</h1>
+$ node my-marked.mjs -s '**hello _world_**'
+<p><strong class="highlight">hello <em>world</em></strong></p>
 ```
