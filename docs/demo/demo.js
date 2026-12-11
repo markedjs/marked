@@ -331,10 +331,13 @@ function handleChange(panes, visiblePane) {
 }
 
 function setDefaultOptions() {
-  return messageWorker({
+  const defaults = messageWorker({
     task: 'defaults',
     version: markedVersions[$markedVerElem.value],
   });
+  // The Clear button leaves this request in the background. Startup awaits it.
+  defaults.catch(() => {});
+  return defaults;
 }
 
 function setOptions(opts) {
@@ -451,7 +454,7 @@ function checkForChanges() {
         version,
         markdown,
         options: options ?? {},
-      });
+      }).catch(() => {});
     }
   }
   checkChangeTimeout = window.setTimeout(checkForChanges, delayTime);
@@ -487,23 +490,52 @@ function setParsed(parsed, lexed) {
   $lexerElem.value = lexed;
 }
 
-const workerPromises = {};
-function messageWorker(message) {
-  if (!markedWorker || markedWorker.working) {
-    if (markedWorker) {
-      clearTimeout(markedWorker.timeout);
-      markedWorker.terminate();
-    }
-    markedWorker = new Worker('worker.js');
-    markedWorker.onmessage = (e) => {
-      clearTimeout(markedWorker.timeout);
-      markedWorker.working = false;
+const workerPromises = new Map();
+let workerMessageId = 0;
+
+function stopWorker(error) {
+  const worker = markedWorker;
+  markedWorker = undefined;
+  clearTimeout(worker.timeout);
+  worker.terminate();
+  for (const { reject } of workerPromises.values()) {
+    reject(error);
+  }
+  workerPromises.clear();
+}
+
+function showWorkerError(error) {
+  $previewElem.classList.add('error');
+  $htmlElem.classList.add('error');
+  $lexerElem.classList.add('error');
+  setParsed(error, error);
+  setScrollPercent(0);
+}
+
+async function messageWorker(message) {
+  if (markedWorker?.working) {
+    stopWorker(new Error('Worker request superseded'));
+  }
+  if (!markedWorker) {
+    const worker = new Worker('worker.js');
+    markedWorker = worker;
+    worker.onmessage = (e) => {
+      if (markedWorker !== worker) {
+        return;
+      }
+      const pending = workerPromises.get(e.data.id);
+      if (!pending) {
+        return;
+      }
+      workerPromises.delete(e.data.id);
       switch (e.data.task) {
         case 'defaults': {
           setOptions(e.data.defaults);
           break;
         }
         case 'parse': {
+          clearTimeout(worker.timeout);
+          worker.working = false;
           if (e.data.error) {
             $previewElem.classList.add('error');
             $htmlElem.classList.add('error');
@@ -522,51 +554,33 @@ function messageWorker(message) {
       }
       clearTimeout(checkChangeTimeout);
       delayTime = 10;
+      pending.resolve(e.data);
       checkForChanges();
-      workerPromises[e.data.id](e.data);
-      delete workerPromises[e.data.id];
     };
-    markedWorker.onerror = markedWorker.onmessageerror = (err) => {
-      clearTimeout(markedWorker.timeout);
-      let error = 'There was an error in the Worker';
-      if (err) {
-        if (err.message) {
-          error = err.message;
-        } else {
-          error = err;
-        }
+    worker.onerror = worker.onmessageerror = (err) => {
+      if (markedWorker !== worker) {
+        return;
       }
-      error = error.replace(/^Uncaught Error: /, '');
-      $previewElem.classList.add('error');
-      $htmlElem.classList.add('error');
-      $lexerElem.classList.add('error');
-      setParsed(error, error);
-      setScrollPercent(0);
+      const error = (err.message || 'There was an error in the Worker').replace(/^Uncaught Error: /, '');
+      stopWorker(new Error(error));
+      showWorkerError(error);
     };
   }
+  const id = ++workerMessageId;
+  markedWorker.postMessage({ ...message, id });
   if (message.task !== 'defaults') {
     markedWorker.working = true;
     workerTimeout(0);
   }
-  return new Promise((resolve) => {
-    message.id = uniqueWorkerMessageId();
-    workerPromises[message.id] = resolve;
-    markedWorker.postMessage(message);
+  return new Promise((resolve, reject) => {
+    workerPromises.set(id, { resolve, reject });
   });
-}
-
-function uniqueWorkerMessageId() {
-  let id;
-  do {
-    id = Math.random().toString(36);
-  } while (id in workerPromises);
-  return id;
 }
 
 function workerTimeout(seconds) {
   markedWorker.timeout = setTimeout(() => {
     seconds++;
-    markedWorker.onerror(
+    showWorkerError(
       'Marked has taken longer than '
         + seconds
         + ' second'
