@@ -219,33 +219,31 @@ function setInitialQuickref() {
     });
 }
 
-function setInitialVersion() {
-  return fetch('https://data.jsdelivr.com/v1/package/npm/marked')
-    .then((res) => res.json())
-    .then((json) => {
-      for (const ver of json.versions) {
-        markedVersions[ver] = 'https://cdn.jsdelivr.net/npm/marked@' + ver;
-        const opt = document.createElement('option');
-        opt.textContent = ver;
-        opt.value = ver;
-        $markedVerElem.appendChild(opt);
-      }
+async function setInitialVersion() {
+  const catalog = await fetch('https://data.jsdelivr.com/v1/package/npm/marked')
+    .then((res) => res.ok ? res.json() : null)
+    .catch(() => null);
 
-      if (location.host === 'marked.js.org') {
-        latestVersion = json.tags.latest;
-      } else {
-        $markedVerElem.querySelector('option[value="master"]').textContent =
-          'This Build';
-      }
+  if (Array.isArray(catalog?.versions) && catalog.versions.length > 0) {
+    for (const ver of catalog.versions) {
+      markedVersions[ver] = 'https://cdn.jsdelivr.net/npm/marked@' + ver;
+      $markedVerElem.add(new Option(ver, ver));
+    }
+    if (location.host === 'marked.js.org' && Object.hasOwn(markedVersions, catalog.tags?.latest)) {
+      latestVersion = catalog.tags.latest;
+    }
+  } else {
+    document.querySelector('#versionStatus').textContent =
+      search.version && !Object.hasOwn(markedVersions, search.version)
+        ? `Release list unavailable. Opened this build because version ${search.version} could not be selected.`
+        : 'Release list unavailable.';
+  }
 
-      if (search.version && markedVersions[search.version]) {
-        $markedVerElem.value = search.version;
-        return;
-      }
-
-      $markedVerElem.value = latestVersion;
-    })
-    .then(updateVersion);
+  if (location.host !== 'marked.js.org') {
+    $markedVerElem.querySelector('option[value="master"]').textContent = 'This Build';
+  }
+  $markedVerElem.value = Object.hasOwn(markedVersions, search.version) ? search.version : latestVersion;
+  updateVersion();
 }
 
 function setInitialOptions() {
