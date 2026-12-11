@@ -263,11 +263,23 @@ export async function main(nodeProcess) {
       }
     }
 
+    const { stdout } = nodeProcess;
     await new Promise((resolve, reject) => {
-      nodeProcess.stdout.write(html + '\n', (err) => {
-        if (err) {
-          reject(err);
+      function onWriteError(err) {
+        if (err.code === 'EPIPE') {
+          resolve();
         } else {
+          reject(err);
+        }
+      }
+
+      // A failed write calls the callback and also emits an 'error' event.
+      stdout.once('error', onWriteError);
+      stdout.write(html + '\n', (err) => {
+        if (err) {
+          onWriteError(err);
+        } else {
+          stdout.off('error', onWriteError);
           resolve();
         }
       });

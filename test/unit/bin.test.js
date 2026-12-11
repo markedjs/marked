@@ -7,6 +7,8 @@ import { exec, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdtemp, readFile, rm, symlink, writeFile, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { once } from 'node:events';
+import { Writable } from 'node:stream';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -25,12 +27,13 @@ function createMocks() {
       cwd: mock.fn(() => '/cwd'),
       env: [],
       argv: [],
-      stdout: {
-        write: mock.fn((str, callback) => {
+      stdout: new Writable({
+        decodeStrings: false,
+        write(str, encoding, callback) {
           mocks.stdout += str;
-          callback?.();
-        }),
-      },
+          callback();
+        },
+      }),
       stderr: {
         write: mock.fn((str, callback) => {
           mocks.stderr += str;
@@ -171,6 +174,35 @@ describe('bin/marked', () => {
       } finally {
         await rm(dir, { recursive: true, force: true });
       }
+    });
+
+    it('exits quietly when the stdout reader closes early', { timeout: 10000 }, async(t) => {
+      const result = execFileAsync(process.execPath, [
+        resolve(import.meta.dirname, '../../bin/marked.js'),
+      ], { signal: t.signal });
+      const { stdin, stdout } = result.child;
+      const readerClosed = once(stdout, 'close');
+      stdout.destroy();
+      await readerClosed;
+      stdin.end('# test');
+
+      const { stderr } = await result;
+      assert.strictEqual(stderr, '');
+    });
+
+    it('reports other stdout write errors', async() => {
+      const mocks = createMocks();
+      mocks.process.argv = ['node', 'marked', '--string', '# test'];
+      mocks.process.stdout = new Writable({
+        write(chunk, encoding, callback) {
+          callback(Object.assign(new Error('no space left on device'), { code: 'ENOSPC' }));
+        },
+      });
+
+      await main(mocks.process);
+
+      assert.strictEqual(mocks.code, 1);
+      assert.strictEqual(mocks.stderr, 'no space left on device');
     });
 
     it('does not follow an existing dangling symlink with --no-clobber', { skip: process.platform === 'win32' }, async() => {
