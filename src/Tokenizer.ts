@@ -498,7 +498,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         let indent = 0;
         if (this.options.pedantic) {
           indent = 2;
-          itemContents = line.trimStart();
+          itemContents = line.replace(this.rules.other.leadingSpaceTab, '');
         } else if (blankLine) {
           indent = bulletIndent + 1;
         } else {
