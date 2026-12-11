@@ -180,6 +180,27 @@ describe('marked unit', () => {
   });
 
   describe('use extension', () => {
+    for (const [method, type] of [['emStrong', 'em'], ['del', 'del']]) {
+      it(`should let a custom ${method} tokenizer match delimiters without a closer`, () => {
+        marked.use({
+          tokenizer: {
+            [method](src) {
+              const match = /^[*_~] ?(\d+)/.exec(src);
+              if (!match) return false;
+              return { type, raw: match[0], text: match[1], tokens: this.lexer.inlineTokens(match[1]) };
+            },
+          },
+        });
+
+        assert.strictEqual(
+          marked.parseInline('Price 5 * 3, room _2, about ~5 km'),
+          `Price 5 <${type}>3</${type}>, room <${type}>2</${type}>, about <${type}>5</${type}> km`,
+        );
+        assert.strictEqual(marked.parseInline('Price 5 ** 3'), `Price 5 *<${type}>3</${type}>`);
+        assert.strictEqual(marked.parseInline('*em* and ~~del~~'), '<em>em</em> and <del>del</del>');
+      });
+    }
+
     it('should use custom block tokenizer + renderer extensions', () => {
       const underline = {
         name: 'underline',

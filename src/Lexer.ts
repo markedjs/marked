@@ -395,16 +395,15 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // ~ to start. Skip building it for a run without one, unless a custom
     // tokenizer or an emStrongMask hook may read it.
     const hasDelimiter = src.includes('*') || src.includes('_') || src.includes('~');
-    const maskedSrc = hasDelimiter
-      || this.options.hooks?.emStrongMask
-      || this.tokenizer.emStrong !== _Tokenizer.prototype.emStrong
-      || this.tokenizer.del !== _Tokenizer.prototype.del
+    const hasDefaultDelimiterTokenizers = this.tokenizer.emStrong === _Tokenizer.prototype.emStrong
+      && this.tokenizer.del === _Tokenizer.prototype.del;
+    const maskedSrc = hasDelimiter || this.options.hooks?.emStrongMask || !hasDefaultDelimiterTokenizers
       ? this.#maskSrc(src)
       : src;
 
     // Without a delimiter no opener can match, so nothing reads the closer scan.
     if (!hasDelimiter) {
-      return this.#tokenizeInlines(src, maskedSrc, tokens);
+      return this.#tokenizeInlines(src, maskedSrc, tokens, false);
     }
 
     // One scan of this maskedSrc for the last emphasis, strong, and
@@ -412,13 +411,13 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // when the pass ends so the source is not retained (#4099).
     beginEmStrongDelCloserScan(this.tokenizer, maskedSrc);
     try {
-      return this.#tokenizeInlines(src, maskedSrc, tokens);
+      return this.#tokenizeInlines(src, maskedSrc, tokens, hasDefaultDelimiterTokenizers);
     } finally {
       endEmStrongDelCloserScan(this.tokenizer);
     }
   }
 
-  #tokenizeInlines(src: string, maskedSrc: string, tokens: Token[]): Token[] {
+  #tokenizeInlines(src: string, maskedSrc: string, tokens: Token[], skipUnmatchedDelimiters: boolean): Token[] {
     let keepPrevChar = false;
     let prevChar = '';
     let srcLength = Infinity;
@@ -486,8 +485,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       // #4099 follow-up: for a run of `*` or `_` with no possible closer
       // anywhere ahead in maskedSrc, every opener position fails identically
       // and the outer loop walks the run char-by-char, giving O(n^2) time.
-      // Consume the whole run as literal text in one step.
-      const firstChar = src[0];
+      // Consume the whole run as literal text unless an override may match it.
+      const firstChar = skipUnmatchedDelimiters ? src[0] : '';
       if (firstChar === '*' || firstChar === '_') {
         const pos = maskedSrc.length - src.length;
         const lastCloser = cachedLastPossibleEmStrongCloserIndex(this.tokenizer, maskedSrc, firstChar);
