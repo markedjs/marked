@@ -430,15 +430,15 @@ function checkForChanges() {
 
     updateLink();
 
-    let options = {};
     const optionsString = $optionsElem.value || '{}';
+    let options;
     try {
-      const newOptions = JSON.parse(optionsString);
-      options = newOptions;
-      $optionsElem.classList.remove('error');
-    } catch {
-      $optionsElem.classList.add('error');
-    }
+      const parsedOptions = JSON.parse(optionsString);
+      if (parsedOptions !== null && typeof parsedOptions === 'object' && !Array.isArray(parsedOptions)) {
+        options = parsedOptions;
+      }
+    } catch {}
+    $optionsElem.classList.toggle('error', options === undefined);
 
     const version = markedVersions[$markedVerElem.value];
     const markdown = $markdownElem.value;
@@ -450,7 +450,7 @@ function checkForChanges() {
         task: 'parse',
         version,
         markdown,
-        options,
+        options: options ?? {},
       });
     }
   }
