@@ -1050,6 +1050,39 @@ used extension2 walked</p>
       assert.strictEqual(html, '<p>extension</p>\n');
     });
 
+    it('should still match setext heading after custom html tokenizer returns undefined', () => {
+      marked.use({
+        tokenizer: {
+          html() {
+            return undefined;
+          },
+        },
+      });
+      const html = marked.parse('- a\n  <div\n  b\n  ===\n');
+      assert.strictEqual(html, '<ul>\n<li>a\n&lt;div<h1>b</h1>\n</li>\n</ul>\n');
+    });
+
+    it('should still match setext heading after custom multi-line text tokenizer', () => {
+      marked.use({
+        tokenizer: {
+          text(src) {
+            const match = /^[^\n]+\n# h\n/.exec(src);
+            if (match) {
+              return {
+                type: 'text',
+                raw: match[0],
+                text: match[0],
+                tokens: this.lexer.inline(match[0]),
+              };
+            }
+            return false;
+          },
+        },
+      });
+      const html = marked.parse('- a\n  x\n  # h\n  b\n  ===\n');
+      assert.strictEqual(html, '<ul>\n<li>a\nx\n# h\n<h1>b</h1>\n</li>\n</ul>\n');
+    });
+
     it('should use walkTokens', () => {
       let walked = 0;
       const extension = {
