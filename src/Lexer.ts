@@ -1,16 +1,7 @@
-import { _Tokenizer } from './Tokenizer.ts';
+import { _Tokenizer, tokenizeText } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
-import { other, block, inline } from './rules.ts';
-import {
-  beginEmStrongDelCloserScan,
-  beginInlineEmailScan,
-  cachedLastPossibleDelCloserIndex,
-  cachedLastPossibleEmStrongCloserIndex,
-  endEmStrongDelCloserScan,
-  endInlineEmailScan,
-  normalizeLabel,
-} from './helpers.ts';
-import type { InlineEmailScanFrame } from './helpers.ts';
+import { other, block, inline, getEmailRules } from './rules.ts';
+import { beginEmStrongDelCloserScan, cachedLastPossibleDelCloserIndex, cachedLastPossibleEmStrongCloserIndex, endEmStrongDelCloserScan, normalizeLabel } from './helpers.ts';
 import type { Token, TokensList, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
@@ -32,6 +23,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
      */
     linkParenPossible: boolean;
     top: boolean;
+    /** lexing the content of a block quote, whose nested markers the outermost one has expanded */
+    inBlockquote: boolean;
     /** the last block token lexed in the current block run, so a tokenizer can check the token before it */
     lastToken?: Token;
   };
@@ -56,6 +49,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       linkEmitted: false,
       linkParenPossible: true,
       top: true,
+      inBlockquote: false,
     };
 
     const rules = {
@@ -101,6 +95,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    */
   static lexInline<ParserOutput = string, RendererOutput = string>(src: string, options?: MarkedOptions<ParserOutput, RendererOutput>) {
     const lexer = new _Lexer<ParserOutput, RendererOutput>(options);
+    if (src.includes('\r')) {
+      src = src.replace(other.carriageReturn, '\n');
+    }
     return lexer.inlineTokens(src);
   }
 
@@ -360,7 +357,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     for (const match of text.matchAll(this.tokenizer.rules.inline.reflinkSearch)) {
       const match0 = match[0];
       const refStart = match0.lastIndexOf('[');
-      if (match0.charAt(0) === '!' || !Object.hasOwn(this.tokens.links, normalizeLabel(match0.slice(refStart + 1, -1)))) {
+      if (match0.charAt(0) === '!' || !Object.hasOwn(this.tokens.links, normalizeLabel(match0.slice(refStart + 1, -1), this.options.pedantic))) {
         continue;
       }
       // a candidate holding a link is not a link either, so it does not count
@@ -405,32 +402,32 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       ? this.#maskSrc(src)
       : src;
 
-    const trackEmails = this.tokenizer.rules.inline.url === inline.gfm.url;
-    const emailScan = trackEmails ? beginInlineEmailScan(this.tokenizer, src) : undefined;
-    try {
-      // Without a delimiter no opener can match, so nothing reads the closer scan.
-      if (!hasDelimiter) {
-        return this.#tokenizeInlines(src, maskedSrc, tokens, emailScan);
-      }
+    // Without a delimiter no opener can match, so nothing reads the closer scan.
+    if (!hasDelimiter) {
+      return this.#tokenizeInlines(src, maskedSrc, tokens);
+    }
 
-      // One scan of this maskedSrc for the last emphasis, strong, and
-      // strikethrough closers, shared by every opener in the pass. Popped
-      // when the pass ends so the source is not retained (#4099).
-      beginEmStrongDelCloserScan(this.tokenizer, maskedSrc);
-      try {
-        return this.#tokenizeInlines(src, maskedSrc, tokens, emailScan);
-      } finally {
-        endEmStrongDelCloserScan(this.tokenizer);
-      }
+    // One scan of this maskedSrc for the last emphasis, strong, and
+    // strikethrough closers, shared by every opener in the pass. Popped
+    // when the pass ends so the source is not retained (#4099).
+    beginEmStrongDelCloserScan(this.tokenizer, maskedSrc);
+    try {
+      return this.#tokenizeInlines(src, maskedSrc, tokens);
     } finally {
-      if (emailScan) {
-        endInlineEmailScan(this.tokenizer);
-      }
+      endEmStrongDelCloserScan(this.tokenizer);
     }
   }
 
-  #tokenizeInlines(src: string, maskedSrc: string, tokens: Token[], emailScan?: InlineEmailScanFrame): Token[] {
-    const fullSrcLength = src.length;
+  #tokenizeInlines(src: string, maskedSrc: string, tokens: Token[]): Token[] {
+    // Rechecking a long email local part at every inline token is quadratic
+    // (#4272). Only built-in GFM rules can use the shared email boundaries.
+    const emailRules = this.tokenizer.url === _Tokenizer.prototype.url
+      && this.tokenizer.inlineText === _Tokenizer.prototype.inlineText
+      && getEmailRules(this.tokenizer.rules.inline);
+    const sourceLength = src.length;
+    const emails = emailRules && src.includes('@') ? src.matchAll(emailRules.bare) : undefined;
+    let email = emails?.next().value;
+
     let keepPrevChar = false;
     let prevChar = '';
     let srcLength = Infinity;
@@ -508,11 +505,11 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           while (runEnd < src.length && src.charCodeAt(runEnd) === firstChar.charCodeAt(0)) runEnd++;
           const raw = src.substring(0, runEnd);
           const lastToken = tokens.at(-1);
-          if (lastToken?.type === 'text' && !lastToken.escaped) {
+          if (lastToken?.type === 'text' && Boolean(lastToken.escaped) === this.state.inRawBlock) {
             lastToken.raw += raw;
             lastToken.text += raw;
           } else {
-            tokens.push({ type: 'text', raw, text: raw, escaped: false } as Tokens.Text);
+            tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock } as Tokens.Text);
           }
           src = src.substring(runEnd);
           prevChar = firstChar;
@@ -527,11 +524,11 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           while (runEnd < src.length && src.charCodeAt(runEnd) === 126 /* ~ */) runEnd++;
           const raw = src.substring(0, runEnd);
           const lastToken = tokens.at(-1);
-          if (lastToken?.type === 'text' && !lastToken.escaped) {
+          if (lastToken?.type === 'text' && Boolean(lastToken.escaped) === this.state.inRawBlock) {
             lastToken.raw += raw;
             lastToken.text += raw;
           } else {
-            tokens.push({ type: 'text', raw, text: raw, escaped: false } as Tokens.Text);
+            tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock } as Tokens.Text);
           }
           src = src.substring(runEnd);
           prevChar = firstChar;
@@ -576,20 +573,23 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // url (gfm)
-      if (!this.state.inLink) {
-        if (emailScan) {
-          emailScan.currentSrc = src;
-          emailScan.pos = fullSrcLength - src.length;
+      let emailStart = Infinity;
+      let emailAt = Infinity;
+      if (emails && !this.state.inLink) {
+        const pos = sourceLength - src.length;
+        while (email && email.index + email[0].length <= pos) {
+          email = emails.next().value;
         }
-        token = this.tokenizer.url(src);
-        if (emailScan) {
-          emailScan.currentSrc = '';
+        if (email) {
+          emailStart = email.index + email[1].length - pos;
+          emailAt = email.index + email[0].length - pos;
         }
-        if (token) {
-          src = src.substring(token.raw.length);
-          tokens.push(token);
-          continue;
-        }
+      }
+      if (!this.state.inLink && (!emailRules || emailStart <= 0 || emailRules.urlStart.test(src))
+        && (token = this.tokenizer.url(src))) {
+        src = src.substring(token.raw.length);
+        tokens.push(token);
+        continue;
       }
 
       // text
@@ -609,14 +609,13 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           cutSrc = src.substring(0, startIndex + 1);
         }
       }
-      if (emailScan) {
-        emailScan.currentSrc = cutSrc;
-        emailScan.pos = fullSrcLength - src.length;
+      // A startInline extension can clip the address before its @.
+      if (emailStart > 0 && emailAt < cutSrc.length) {
+        cutSrc = cutSrc.slice(0, emailStart);
       }
-      token = this.tokenizer.inlineText(cutSrc);
-      if (emailScan) {
-        emailScan.currentSrc = '';
-      }
+      token = emailRules
+        ? tokenizeText(cutSrc, emailRules.text, this.state.inRawBlock)
+        : this.tokenizer.inlineText(cutSrc);
       if (token) {
         src = src.substring(token.raw.length);
         if (token.raw.slice(-1) !== '_') { // Track prevChar before string of ____ started
@@ -649,7 +648,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * emphasis can open and close in it. A tag may also run past the first `>`,
    * as in `<a title=">">`, so mask the whole tag.
    */
-  #maskBlocks(src: string): string {
+  #maskBlocks(src: string, originalSrc: string): string {
     const { blockSkip, tag, autolink } = this.tokenizer.rules.inline;
     let masked = '';
     let last = 0;
@@ -659,7 +658,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       const start = match.index + (match[2] ? match[2].length : 0);
       let end = match.index + match[0].length;
       if (src.charAt(start) === '<') {
-        const rest = src.slice(start);
+        // Escape placeholders must not extend an autolink past its real end.
+        const rest = originalSrc.slice(start);
         const html = tag.exec(rest) || autolink.exec(rest);
         if (!html) {
           blockSkip.lastIndex = start + 1;
@@ -687,7 +687,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       const reflinkSearch = this.tokenizer.rules.inline.reflinkSearch;
       const maskReflink = (match0: string): string => {
         const refStart = match0.lastIndexOf('[');
-        if (!Object.hasOwn(this.tokens.links, normalizeLabel(match0.slice(refStart + 1, -1)))) {
+        if (!Object.hasOwn(this.tokens.links, normalizeLabel(match0.slice(refStart + 1, -1), this.options.pedantic))) {
           return match0;
         }
         // CommonMark: "Links may not contain other links, at any level of
@@ -724,7 +724,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     });
 
     // Mask out other blocks
-    maskedSrc = this.#maskBlocks(maskedSrc);
+    maskedSrc = this.#maskBlocks(maskedSrc, src);
 
     // Mask out blocks from extensions
     maskedSrc = this.options.hooks?.emStrongMask?.call({ lexer: this }, maskedSrc) ?? maskedSrc;

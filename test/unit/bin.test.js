@@ -115,6 +115,22 @@ describe('bin/marked', () => {
         code: 1,
       }));
     }
+
+    for (const option of ['-o', '--output', '-i', '--input', '-c', '--config']) {
+      const spellings = [[option, '']];
+      if (option.startsWith('--')) {
+        spellings.push([`${option}=`]);
+      }
+
+      for (const args of spellings) {
+        it(`rejects an empty file path in ${JSON.stringify(args)}`, testInput({
+          args,
+          stdin: '# ignored',
+          stderr: `marked: option '${option}' requires a non-empty file path`,
+          code: 1,
+        }));
+      }
+    }
   });
 
   describe('output', () => {
@@ -348,6 +364,23 @@ describe('bin/marked', () => {
     it('does not treat --=value as the end of options', testInput({
       args: ['--=ignored', '--string', '# test'],
       stdout: '<h1>test</h1>',
+    }));
+
+    it('does not treat the value of an unknown --option=value as an input file', testInput({
+      args: ['--unknown=ignored'],
+      stdin: '# test\n',
+      stdout: '<h1>test</h1>',
+    }));
+
+    it('supports --option=false for boolean options without treating false as a file', testInput({
+      args: ['--gfm=false'],
+      stdin: '~~text~~\n',
+      stdout: '<p>~~text~~</p>',
+    }));
+
+    it('ignores prototype property names like --to-string without consuming the next argument', testInput({
+      args: ['--to-string', fixturePath('bin-input.md')],
+      stdout: '<h1>file</h1>',
     }));
 
     for (const filename of ['-s.md', '--version']) {

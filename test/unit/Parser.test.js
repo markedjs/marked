@@ -1,4 +1,4 @@
-import { Lexer, Parser, TextRenderer } from '../../lib/marked.esm.js';
+import { Lexer, Parser, Renderer, TextRenderer } from '../../lib/marked.esm.js';
 import { htmlIsEqual, firstDiff } from '@markedjs/testutils';
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
@@ -23,6 +23,16 @@ describe('Parser', () => {
     assert.strictEqual(parser.parseInline(tokens, parser.textRenderer), '&amp;&');
   });
 
+  it('binds this parser when parseInline receives a fresh renderer instance', () => {
+    const parser = new Parser();
+    const tokens = Lexer.lexInline('**bold** _italic_ ~~del~~ [link](https://example.com)');
+    assert.strictEqual(parser.parseInline(tokens, new TextRenderer()), 'bold italic del link');
+    assert.strictEqual(
+      parser.parseInline(tokens, new Renderer()),
+      '<strong>bold</strong> <em>italic</em> <del>del</del> <a href="https://example.com">link</a>',
+    );
+  });
+
   it('keeps custom image text rendering and the original tokens', () => {
     const parser = new Parser();
     parser.textRenderer.strong = () => 'custom';
@@ -31,6 +41,70 @@ describe('Parser', () => {
     assert.strictEqual(parser.parseInline(tokens), '<img src="u" alt="custom &amp;amp; &amp;amp;">');
     assert.deepStrictEqual(tokens, before);
     assert.strictEqual(parser.textRenderer.codespan(tokens[0].tokens[2]), '&amp;');
+  });
+
+  it('keeps autolink entities literal in image alt without mutating tokens or TextRenderer', () => {
+    const parser = new Parser();
+    const plainAutolink = Lexer.lexInline('<https://example.com/?a=1&amp;b=2>');
+    assert.strictEqual(parser.parseInline(plainAutolink, parser.textRenderer), 'https://example.com/?a=1&amp;b=2');
+
+    const tokens = Lexer.lexInline('![<https://example.com/?a=1&amp;b=2>](u)');
+    const before = structuredClone(tokens);
+    assert.strictEqual(parser.parseInline(tokens), '<img src="u" alt="https://example.com/?a=1&amp;amp;b=2">');
+    assert.deepStrictEqual(tokens, before);
+
+    const customParser = new Parser();
+    customParser.textRenderer.link = ({ text }) => text;
+    assert.strictEqual(customParser.parseInline(tokens), '<img src="u" alt="https://example.com/?a=1&amp;amp;b=2">');
+    assert.deepStrictEqual(tokens, before);
+
+    const tokenlessAutolink = [{
+      type: 'image',
+      raw: '',
+      href: 'u',
+      title: null,
+      text: '',
+      tokens: [{
+        type: 'link',
+        raw: '<https://example.com/?a=1&amp;b=2>',
+        href: 'https://example.com/?a=1&amp;b=2',
+        text: 'https://example.com/?a=1&amp;b=2',
+        autolink: true,
+      }],
+    }];
+    assert.strictEqual(parser.parseInline(tokenlessAutolink), '<img src="u" alt="https://example.com/?a=1&amp;amp;b=2">');
+
+    const invalidHrefImage = [{
+      type: 'image',
+      raw: '',
+      href: '\uD800',
+      title: null,
+      text: '',
+      tokens: Lexer.lexInline('https://example.com/?a=1&amp;b=2'),
+    }];
+    assert.strictEqual(parser.parseInline(invalidHrefImage), 'https://example.com/?a=1&amp;amp;b=2');
+
+    const nestedAutolink = [{
+      type: 'image',
+      raw: '',
+      href: 'u',
+      title: null,
+      text: '',
+      tokens: [{
+        type: 'link',
+        raw: '<https://example.com/>',
+        href: 'https://example.com/',
+        text: 'https://example.com/',
+        autolink: true,
+        tokens: [
+          { type: 'codespan', raw: '`&amp;`', text: '&amp;' },
+          { type: 'strong', raw: '**&copy;**', text: '&copy;', tokens: [{ type: 'text', raw: '&copy;', text: '&copy;' }] },
+        ],
+      }],
+    }];
+    const nestedBefore = structuredClone(nestedAutolink);
+    assert.strictEqual(parser.parseInline(nestedAutolink), '<img src="u" alt="&amp;amp;&amp;copy;">');
+    assert.deepStrictEqual(nestedAutolink, nestedBefore);
   });
 
   describe('block', () => {
@@ -515,5 +589,17 @@ describe('Parser', () => {
         html: 'text 1text 2',
       });
     });
+  });
+
+  it('ignores inherited Object.prototype properties on extensions.renderers', () => {
+    const parser = new Parser({ extensions: { renderers: {} } });
+    assert.throws(
+      () => parser.parse([{ type: 'toString', raw: '' }]),
+      /Token with "toString" type was not found\./,
+    );
+    assert.throws(
+      () => parser.parseInline([{ type: 'toString', raw: '' }]),
+      /Token with "toString" type was not found\./,
+    );
   });
 });

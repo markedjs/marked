@@ -78,10 +78,10 @@ export function splitCells(tableRow: string, count?: number) {
   let i = 0;
 
   // First/last cell in a row cannot be empty if it has no leading/trailing pipe
-  if (!cells[0].trim()) {
+  if (!other.tableContent.test(cells[0])) {
     cells.shift();
   }
-  if (cells.length > 0 && !cells.at(-1)?.trim()) {
+  if (cells.length > 0 && !other.tableContent.test(cells[cells.length - 1])) {
     cells.pop();
   }
 
@@ -94,8 +94,18 @@ export function splitCells(tableRow: string, count?: number) {
   }
 
   for (; i < cells.length; i++) {
-    // leading or trailing whitespace is ignored per the gfm spec
-    cells[i] = cells[i].trim().replace(other.slashPipe, '|');
+    // Trim table padding while preserving Unicode whitespace in the cell.
+    const cell = cells[i];
+    const start = cell.search(other.tableContent);
+    if (start === -1) {
+      cells[i] = '';
+      continue;
+    }
+    let end = cell.length;
+    while (!other.tableContent.test(cell[end - 1])) {
+      end--;
+    }
+    cells[i] = cell.slice(start, end).replace(other.slashPipe, '|');
   }
   return cells;
 }
@@ -153,12 +163,15 @@ export function trimTrailingBlankLines(str: string) {
  * through upper case does, as in commonmark.js; the final `toLowerCase()`
  * keeps the folded label lower case, the form `def.tag` has always used.
  */
-export function normalizeLabel(label: string) {
+export function normalizeLabel(label: string, pedantic = false) {
   // The spec also asks for leading and trailing spaces, tabs and line endings
   // to be stripped, and for internal runs of them to collapse to one space.
+  // Modern modes preserve other whitespace as label content.
   // Doing it here keeps every call site in agreement: the definition and the
   // reference have to normalize to the same key.
-  return label.trim().replace(other.multipleSpaceGlobal, ' ').toLowerCase().toUpperCase().toLowerCase();
+  // Keep the legacy pedantic whitespace handling unchanged.
+  const spaces = pedantic ? other.multipleSpaceGlobal : other.multipleSpaceTabGlobal;
+  return label.trim().replace(spaces, ' ').toLowerCase().toUpperCase().toLowerCase();
 }
 
 export function findClosingBracket(str: string, b: string) {
@@ -310,173 +323,6 @@ export function cachedLastPossibleDelCloserIndex(tokenizer: object, maskedSrc: s
   return scanLastPossibleEmStrongDelClosers(maskedSrc).lastPossibleDelCloserIndex;
 }
 
-export interface BareEmailRange {
-  /** Start index of the maximal `[A-Za-z0-9._+-]` run before `@`. */
-  start: number;
-  /** Index of `@`. */
-  at: number;
-  /** Exclusive end index of the matched domain after `@`. */
-  end: number;
-}
-
-/**
- * Per-pass bare GFM email autolink index for one inline `src`. Held only while
- * that pass runs so `src` is not retained once lexing returns.
- */
-export interface InlineEmailScanFrame {
-  /** Whether `src` contains any `@` character. */
-  hasAt: boolean;
-  /** Non-overlapping valid bare email autolinks in `src`, sorted by `start`. */
-  emails: readonly BareEmailRange[];
-  /** Monotonic cursor into `emails` as the lexer advances through `src`. */
-  cursor: number;
-  /** Exact substring currently passed to `url` or `inlineText`. */
-  currentSrc: string;
-  /** Start offset of `currentSrc` within the pass's full `src`. */
-  pos: number;
-}
-
-const EMPTY_EMAIL_RANGES: readonly BareEmailRange[] = [];
-
-const inlineEmailScanStacks = new WeakMap<object, InlineEmailScanFrame[]>();
-
-function isEmailLocalChar(code: number): boolean {
-  return (code >= 97 && code <= 122) // a-z
-    || (code >= 65 && code <= 90) // A-Z
-    || (code >= 48 && code <= 57) // 0-9
-    || code === 46 // .
-    || code === 95 // _
-    || code === 43 // +
-    || code === 45; // -
-}
-
-/**
- * Scan `src` once in O(n) time for every `@` that has both a non-empty
- * `[A-Za-z0-9._+-]` local-part run before it and a valid GFM email domain
- * directly after it. Because `@` is not in the local-part class, backward
- * local-part scans are pairwise disjoint and intervals `[start, at)` are
- * disjoint and strictly increasing.
- */
-function scanBareEmails(src: string): readonly BareEmailRange[] {
-  let emails: BareEmailRange[] | undefined;
-  let searchFrom = 0;
-  while (true) {
-    const at = src.indexOf('@', searchFrom);
-    if (at === -1) {
-      break;
-    }
-    searchFrom = at + 1;
-
-    let start = at;
-    while (start > 0 && isEmailLocalChar(src.charCodeAt(start - 1))) {
-      start--;
-    }
-    if (start === at) {
-      continue;
-    }
-
-    other.emailDomainSticky.lastIndex = at + 1;
-    const domain = other.emailDomainSticky.exec(src);
-    if (!domain) {
-      continue;
-    }
-
-    emails ??= [];
-    emails.push({
-      start,
-      at,
-      end: at + 1 + domain[0].length,
-    });
-  }
-  return emails ?? EMPTY_EMAIL_RANGES;
-}
-
-/**
- * Push a per-pass bare email scan frame for `src`. Call `endInlineEmailScan`
- * in a `finally` block when the pass ends so no strings are retained (#4272).
- */
-export function beginInlineEmailScan(tokenizer: object, src: string): InlineEmailScanFrame {
-  const hasAt = src.includes('@');
-  const frame: InlineEmailScanFrame = {
-    hasAt,
-    emails: hasAt ? scanBareEmails(src) : EMPTY_EMAIL_RANGES,
-    cursor: 0,
-    currentSrc: '',
-    pos: 0,
-  };
-  const stack = inlineEmailScanStacks.get(tokenizer);
-  if (stack) {
-    stack.push(frame);
-  } else {
-    inlineEmailScanStacks.set(tokenizer, [frame]);
-  }
-  return frame;
-}
-
-/**
- * Pop the active inline email scan frame for `tokenizer`.
- */
-export function endInlineEmailScan(tokenizer: object): void {
-  const stack = inlineEmailScanStacks.get(tokenizer);
-  if (!stack) {
-    return;
-  }
-  stack.pop();
-  if (stack.length === 0) {
-    inlineEmailScanStacks.delete(tokenizer);
-  }
-}
-
-/**
- * Return the active inline email scan frame for `tokenizer`, if any.
- */
-export function getActiveInlineEmailScan(tokenizer: object): InlineEmailScanFrame | undefined {
-  return inlineEmailScanStacks.get(tokenizer)?.at(-1);
-}
-
-/**
- * Return the bare email range covering `pos` (`start <= pos < at`), if any.
- */
-export function findBareEmailAt(frame: InlineEmailScanFrame, pos: number): BareEmailRange | undefined {
-  const emails = frame.emails;
-  let cursor = frame.cursor;
-  while (cursor < emails.length && emails[cursor].at <= pos) {
-    cursor++;
-  }
-  frame.cursor = cursor;
-  if (cursor < emails.length && emails[cursor].start <= pos) {
-    return emails[cursor];
-  }
-}
-
-/**
- * Return the start offset of the first bare email autolink that begins
- * strictly after `pos` and whose `@` lies before `cutEnd`, or `-1`.
- */
-export function findNextBareEmailStart(
-  frame: InlineEmailScanFrame,
-  pos: number,
-  cutEnd: number,
-): number {
-  const emails = frame.emails;
-  let cursor = frame.cursor;
-  while (cursor < emails.length && emails[cursor].at <= pos) {
-    cursor++;
-  }
-  frame.cursor = cursor;
-  let idx = cursor;
-  if (idx < emails.length && emails[idx].start <= pos) {
-    idx++;
-  }
-  if (idx < emails.length) {
-    const next = emails[idx];
-    if (next.at < cutEnd) {
-      return next.start;
-    }
-  }
-  return -1;
-}
-
 export function expandTabs(line: string, indent = 0) {
   let col = indent;
   let expanded = '';
@@ -492,4 +338,97 @@ export function expandTabs(line: string, indent = 0) {
   }
 
   return expanded;
+}
+
+/**
+ * Expands the tabs in block quote markers and the indentation after them to spaces, with tab
+ * stops measured from the start of the line. Inside fenced code the indentation is code content,
+ * so a tab there stays literal. Lines from the first list item on are returned as is, because
+ * the item's columns and the fences inside it are not tracked here.
+ */
+export function expandBlockquoteTabs(lines: string[]) {
+  let fence: { marker: string, depth: number } | undefined;
+  let inListItem = false;
+  return lines.map((line) => {
+    if (inListItem) {
+      return line;
+    }
+    const { depth, expanded, keptIndent, content } = splitBlockquoteLine(line, fence?.depth ?? Infinity);
+    if (fence?.depth !== depth) {
+      fence = undefined;
+    }
+    if (fence) {
+      const close = other.blockquoteFenceClose.exec(content)?.[1];
+      if (!close || close[0] !== fence.marker[0] || close.length < fence.marker.length) {
+        return keptIndent;
+      }
+      fence = undefined;
+      return expanded;
+    }
+    inListItem = other.blockquoteListItemStart.test(content);
+    if (inListItem) {
+      return line;
+    }
+    const open = other.blockquoteFenceOpen.exec(content)?.[1];
+    if (open) {
+      fence = { marker: open, depth };
+    }
+    return expanded;
+  }).join('\n');
+}
+
+/**
+ * Reads the `>` markers at the start of a line. `expanded` has the tabs in them and in the
+ * content's first four columns of indentation expanded, `keptIndent` only the tab that the
+ * optional space after the last marker cuts into, and `content` is what follows the markers.
+ */
+function splitBlockquoteLine(line: string, maxDepth: number) {
+  let i = 0;
+  let col = 0;
+  let depth = 0;
+  let contentCol = 0;
+  let prefix = '';
+
+  while (depth < maxDepth) {
+    let j = i;
+    let markerCol = col;
+    while (line[j] === ' ' || line[j] === '\t') {
+      markerCol += tabWidth(line[j], markerCol);
+      j++;
+    }
+    if (line[j] !== '>' || markerCol - contentCol > 3) {
+      break;
+    }
+    prefix += ' '.repeat(markerCol - col) + '>';
+    depth++;
+    i = j + 1;
+    col = markerCol + 1;
+    contentCol = line[i] === ' ' || line[i] === '\t' ? col + 1 : col;
+  }
+
+  if (depth === 0) {
+    return { depth, expanded: line, keptIndent: line, content: line };
+  }
+
+  let indent = '';
+  let keptIndent = '';
+  while ((line[i] === ' ' || line[i] === '\t') && col < contentCol + 4) {
+    const added = tabWidth(line[i], col);
+    indent += ' '.repeat(added);
+    keptIndent += col < contentCol && added > 1 ? ' '.repeat(added) : line[i];
+    col += added;
+    i++;
+  }
+
+  const rest = line.slice(i);
+  return {
+    depth,
+    expanded: prefix + indent + rest,
+    keptIndent: prefix + keptIndent + rest,
+    content: ' '.repeat(Math.max(0, col - contentCol)) + rest,
+  };
+}
+
+function tabWidth(char: string, col: number) {
+  return char === '\t' ? 4 - (col % 4) : 1;
 }

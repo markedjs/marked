@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - master
+      - release
 
 permissions:
   contents: read
@@ -62,7 +63,7 @@ jobs:
       id-token: write # to enable use of OIDC for trusted publishing and npm provenance
     needs: [UnitTests, OtherTests]
     if: |
-      github.ref == 'refs/heads/master' &&
+      github.ref == 'refs/heads/release' &&
       github.event.repository.fork == false
     runs-on: ubuntu-latest
     steps:
@@ -87,6 +88,20 @@ jobs:
             git commit -am "🗜️ build v$SEMANTIC_RELEASE_NEXT_VERSION [skip ci]"
           fi
       - name: Release 🎉
+        id: release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx semantic-release
+        run: |
+          echo "before_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          npx semantic-release
+      - name: Merge release into master 🔄
+        run: |
+          RELEASE_SHA=$(git rev-parse HEAD)
+          if [ "$RELEASE_SHA" != "${{ steps.release.outputs.before_sha }}" ]; then
+            git fetch origin +refs/heads/master:refs/remotes/origin/master
+            git checkout -B master refs/remotes/origin/master
+            git config user.email "<>"
+            git config user.name "MarkedJS bot"
+            git merge "$RELEASE_SHA" -m "chore(release): merge release into master [skip ci]"
+            git push origin master
+          fi

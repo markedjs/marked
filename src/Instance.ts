@@ -50,7 +50,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
   Parser = _Parser<ParserOutput, RendererOutput>;
   Renderer = _Renderer<ParserOutput, RendererOutput>;
   TextRenderer = _TextRenderer<RendererOutput>;
-  Lexer = _Lexer;
+  Lexer = _Lexer<ParserOutput, RendererOutput>;
   Tokenizer = _Tokenizer<ParserOutput, RendererOutput>;
   Hooks = _Hooks<ParserOutput, RendererOutput>;
 
@@ -87,8 +87,10 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
           const genericToken = token as Tokens.Generic;
           if (this.defaults.extensions?.childTokens?.[genericToken.type]) {
             this.defaults.extensions.childTokens[genericToken.type].forEach((childTokens) => {
-              const tokens = genericToken[childTokens].flat(Infinity) as Token[] | TokensList;
-              pushValues(values, this.walkTokens(tokens, callback));
+              if (genericToken[childTokens]) {
+                const tokens = genericToken[childTokens].flat(Infinity) as Token[] | TokensList;
+                pushValues(values, this.walkTokens(tokens, callback));
+              }
             });
           } else if (genericToken.tokens) {
             pushValues(values, this.walkTokens(genericToken.tokens, callback));
@@ -124,22 +126,23 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
           if (!ext.name) {
             throw new Error('extension name required');
           }
-          if ('renderer' in ext) { // Renderer extensions
+          if ('renderer' in ext && ext.renderer) { // Renderer extensions
+            const extRenderer = ext.renderer;
             const prevRenderer = extensions.renderers[ext.name];
             if (prevRenderer) {
               // Replace extension with func to run new extension but fall back if false
               extensions.renderers[ext.name] = function(...args) {
-                let ret = ext.renderer.apply(this, args);
+                let ret = extRenderer.apply(this, args);
                 if (ret === false) {
                   ret = prevRenderer.apply(this, args);
                 }
                 return ret;
               };
             } else {
-              extensions.renderers[ext.name] = ext.renderer;
+              extensions.renderers[ext.name] = extRenderer;
             }
           }
-          if ('tokenizer' in ext) { // Tokenizer Extensions
+          if ('tokenizer' in ext && ext.tokenizer) { // Tokenizer Extensions
             if (!ext.level || (ext.level !== 'block' && ext.level !== 'inline')) {
               throw new Error("extension level must be 'block' or 'inline'");
             }
@@ -184,7 +187,10 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
             continue;
           }
           const rendererProp = prop as Exclude<keyof _Renderer<ParserOutput, RendererOutput>, 'options' | 'parser'>;
-          const rendererFunc = pack.renderer[rendererProp] as GenericRendererFunction<RendererOutput>;
+          const rendererFunc = pack.renderer[rendererProp] as GenericRendererFunction<RendererOutput> | undefined;
+          if (rendererFunc === undefined) {
+            continue;
+          }
           const prevRenderer = renderer[rendererProp] as GenericRendererFunction<RendererOutput>;
           // Replace renderer with func to run extension, but fall back if false
           renderer[rendererProp] = (...args: unknown[]) => {
@@ -208,7 +214,10 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
             continue;
           }
           const tokenizerProp = prop as Exclude<keyof _Tokenizer<ParserOutput, RendererOutput>, 'options' | 'rules' | 'lexer'>;
-          const tokenizerFunc = pack.tokenizer[tokenizerProp] as UnknownFunction;
+          const tokenizerFunc = pack.tokenizer[tokenizerProp] as UnknownFunction | undefined;
+          if (tokenizerFunc === undefined) {
+            continue;
+          }
           const prevTokenizer = tokenizer[tokenizerProp] as UnknownFunction;
           // Replace tokenizer with func to run extension, but fall back if false
           // @ts-expect-error cannot type tokenizer function dynamically
@@ -235,37 +244,48 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
             continue;
           }
           const hooksProp = prop as Exclude<keyof _Hooks<ParserOutput, RendererOutput>, 'options' | 'block'>;
-          const hooksFunc = pack.hooks[hooksProp] as UnknownFunction;
+          const hooksFunc = pack.hooks[hooksProp] as UnknownFunction | undefined;
+          if (hooksFunc === undefined) {
+            continue;
+          }
           const prevHook = hooks[hooksProp] as UnknownFunction;
           if (_Hooks.passThroughHooks.has(prop)) {
+            const respectAsync = _Hooks.passThroughHooksRespectAsync.has(prop);
             // @ts-expect-error cannot type hook function dynamically
-            hooks[hooksProp] = (arg: unknown) => {
-              if (hooks.options.async && _Hooks.passThroughHooksRespectAsync.has(prop)) {
+            hooks[hooksProp] = function(this: _Hooks<ParserOutput, RendererOutput> | { lexer: _Lexer<ParserOutput, RendererOutput> }, arg: unknown) {
+              // emStrongMask is called with a lexer receiver.
+              const context = (this && typeof this === 'object'
+                ? 'options' in this && this.options
+                  ? this
+                  : 'lexer' in this ? this.lexer?.options?.hooks : undefined
+                : undefined) ?? hooks;
+              if (respectAsync && context.options.async) {
                 return (async() => {
-                  const ret = await hooksFunc.call(hooks, arg);
-                  return prevHook.call(hooks, ret);
+                  const ret = await hooksFunc.call(context, arg);
+                  return prevHook.call(context, ret);
                 })();
               }
 
-              const ret = hooksFunc.call(hooks, arg);
-              return prevHook.call(hooks, ret);
+              const ret = hooksFunc.call(context, arg);
+              return prevHook.call(context, ret);
             };
           } else {
             // @ts-expect-error cannot type hook function dynamically
-            hooks[hooksProp] = (...args: unknown[]) => {
-              if (hooks.options.async) {
+            hooks[hooksProp] = function(this: _Hooks<ParserOutput, RendererOutput>, ...args: unknown[]) {
+              const context = this && typeof this === 'object' && this.options ? this : hooks;
+              if (context.options.async) {
                 return (async() => {
-                  let ret = await hooksFunc.apply(hooks, args);
+                  let ret = await hooksFunc.apply(context, args);
                   if (ret === false) {
-                    ret = await prevHook.apply(hooks, args);
+                    ret = await prevHook.apply(context, args);
                   }
                   return ret;
                 })();
               }
 
-              let ret = hooksFunc.apply(hooks, args);
+              let ret = hooksFunc.apply(context, args);
               if (ret === false) {
-                ret = prevHook.apply(hooks, args);
+                ret = prevHook.apply(context, args);
               }
               return ret;
             };
@@ -336,6 +356,11 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
       }
 
       if (opt.hooks) {
+        // Keep the per-call state of standard hooks across awaits. Custom
+        // subclasses may use private fields on their original instance.
+        if ((opt.async || opt.hooks !== this.defaults.hooks) && Object.getPrototypeOf(opt.hooks) === _Hooks.prototype) {
+          opt.hooks = Object.assign(Object.create(_Hooks.prototype), opt.hooks) as _Hooks<ParserOutput, RendererOutput>;
+        }
         opt.hooks.options = opt;
         opt.hooks.block = blockType;
       }
@@ -374,7 +399,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
         }
         return html;
       } catch(e) {
-        return throwError(e as Error);
+        return throwError(e);
       }
     };
 
@@ -382,17 +407,24 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
   }
 
   private onError(silent: boolean, async: boolean) {
-    return (e: Error): string | Promise<string> => {
-      e.message += '\nPlease report this to https://github.com/markedjs/marked.';
+    return (error: unknown): string | Promise<string> => {
+      const e = error instanceof Error ? error : new Error(String(error));
+      const message = e.message + '\nPlease report this to https://github.com/markedjs/marked.';
 
       if (silent) {
         const msg = '<p>An error occurred:</p><pre>'
-          + escapeHtmlEntities(e.message + '', true)
+          + escapeHtmlEntities(message, true)
           + '</pre>';
         if (async) {
           return Promise.resolve(msg);
         }
         return msg;
+      }
+
+      try {
+        e.message = message;
+      } catch {
+        // A read-only message must not replace the original error.
       }
 
       if (async) {
