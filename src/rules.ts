@@ -41,7 +41,7 @@ try {
 })();
 
 const gfmTableHeader = '^ *([^\\n ].*)\\n' // Header
-  + ' {0,3}((?:\\| *)?:?-+:? *(?:\\| *:?-+:? *)*(?:\\| *)?)'; // Align
+  + ' {0,3}((?:\\|[ \\t]*)?:?-+:?[ \\t]*(?:\\|[ \\t]*:?-+:?[ \\t]*)*(?:\\|[ \\t]*)?)'; // Align
 
 export const other = {
   codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm,
@@ -83,11 +83,11 @@ export const other = {
   tableHeader: new RegExp(gfmTableHeader + '(?:\\n|$)'),
   tableDelimiter: /[:|]/,
   tableContent: /[^ \t\r\n]/,
-  tableAlignChars: /^\||\| *$/g,
+  tableAlignChars: /^\||\|[ \t]*$/g,
   tableRowBlankLine: /\n[ \t]*$/,
-  tableAlignRight: /^ *-+: *$/,
-  tableAlignCenter: /^ *:-+: *$/,
-  tableAlignLeft: /^ *:-+ *$/,
+  tableAlignRight: /^[ \t]*-+:[ \t]*$/,
+  tableAlignCenter: /^[ \t]*:-+:[ \t]*$/,
+  tableAlignLeft: /^[ \t]*:-+[ \t]*$/,
   startATag: /^<a /i,
   endATag: /^<\/a>/i,
   startPreScriptTag: /^<(pre|code|kbd|script)(\s|>)/i,
