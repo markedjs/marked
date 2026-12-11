@@ -943,7 +943,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       : this.rules.block.lheading;
     const cap = rule.exec(src);
     if (cap) {
-      const text = cap[1].trim();
+      let text = cap[1].trim();
+      if (!this.options.pedantic && text.includes('\n')) {
+        // Continuation lines have the same indentation rules as paragraphs.
+        text = text.replace(this.rules.other.setextContinuationIndent, '\n');
+      }
       return {
         type: 'heading',
         raw: rtrim(cap[0], '\n'),
