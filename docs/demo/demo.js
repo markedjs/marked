@@ -6,6 +6,7 @@ const $loadingElem = document.querySelector('#loading');
 const $mainElem = document.querySelector('#main');
 const $markdownElem = document.querySelector('#markdown');
 const $markedVerElem = document.querySelector('#markedVersion');
+const $versionStatusElem = document.querySelector('#versionStatus');
 const $optionsElem = document.querySelector('#options');
 const $outputTypeElem = document.querySelector('#outputType');
 const $inputTypeElem = document.querySelector('#inputType');
@@ -22,6 +23,7 @@ let lastInput = '';
 let inputDirty = true;
 let $activeOutputElem = null;
 let latestVersion = 'master';
+let releaseListStatus = '';
 const search = searchToObject();
 const markedVersions = {
   master: '../',
@@ -233,10 +235,11 @@ async function setInitialVersion() {
       latestVersion = catalog.tags.latest;
     }
   } else {
-    document.querySelector('#versionStatus').textContent =
+    releaseListStatus = 'Release list unavailable.';
+    $versionStatusElem.textContent =
       search.version && !Object.hasOwn(markedVersions, search.version)
-        ? `Release list unavailable. Opened this build because version ${search.version} could not be selected.`
-        : 'Release list unavailable.';
+        ? `${releaseListStatus} Opened the bundled build because version ${search.version} could not be selected.`
+        : releaseListStatus;
   }
 
   if (location.host !== 'marked.js.org') {
@@ -296,13 +299,14 @@ function handleInput() {
 }
 
 function handleVersionChange() {
+  $versionStatusElem.textContent = releaseListStatus;
   updateVersion();
 }
 
 function handleClearClick() {
   $markdownElem.value = '';
   $markedVerElem.value = latestVersion;
-  updateVersion();
+  handleVersionChange();
   setDefaultOptions();
 }
 
