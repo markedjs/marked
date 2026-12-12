@@ -341,6 +341,41 @@ export function expandTabs(line: string, indent = 0) {
 }
 
 /**
+ * Expands the leading whitespace of a line to spaces at tab stops, but only for tabs that begin
+ * before `column`. A tab beginning at or after `column` is code content (for example inside a
+ * fenced code block in a list item) and stays literal, along with the rest of the line. Tabs that
+ * begin before `column` are expanded in full, so the caller can remove `column` columns of
+ * indentation from the result while keeping the content that begins inside such a tab.
+ */
+export function expandTabsBefore(line: string, column: number) {
+  let expanded = '';
+  let col = 0;
+  let index = 0;
+  while (index < line.length) {
+    const char = line[index];
+    if (char !== ' ' && char !== '\t') {
+      break;
+    }
+    if (char === '\t') {
+      if (col >= column) {
+        break;
+      }
+      const added = 4 - (col % 4);
+      expanded += ' '.repeat(added);
+      col += added;
+    } else {
+      expanded += char;
+      col++;
+    }
+    index++;
+    if (col >= column) {
+      break;
+    }
+  }
+  return expanded + line.slice(index);
+}
+
+/**
  * Expands the tabs in block quote markers and the indentation after them to spaces, with tab
  * stops measured from the start of the line. Inside fenced code the indentation is code content,
  * so a tab there stays literal. Lines from the first list item on are returned as is, because
