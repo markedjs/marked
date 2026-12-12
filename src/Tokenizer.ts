@@ -395,7 +395,30 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         } else if (lastToken?.type === 'list') {
           // include continuation in nested list
           const oldToken = lastToken as Tokens.List;
-          const newText = oldToken.raw + trailingRaw + '\n' + lines.join('\n');
+          // Strip one blockquote marker level from the continuation lines, like
+          // the nested-blockquote branch above: oldToken.raw is already in the
+          // marker-stripped frame, so unstripped '>' lines would end the
+          // replayed list after the first item. Following items would then be
+          // lexed as separate lists, and the remaining lines re-joined and
+          // re-lexed on every chunk (quadratic). Tabs right after the marker
+          // are expanded to the next tab stop first (as in the main loop
+          // above), so stripping consumes one space of the expansion rather
+          // than the whole tab.
+          const stripContinuationMarkers = (value: string) => {
+            const expanded = value.includes('\t')
+              ? value.replace(
+                this.rules.other.blockquoteMarkerWhitespace,
+                (_: string, marker: string, whitespace: string) => {
+                  if (whitespace.startsWith(' ')) {
+                    return marker + ' ' + whitespace.slice(1);
+                  }
+                  return marker + expandTabs(whitespace, marker.length);
+                },
+              )
+              : value;
+            return expanded.replace(this.rules.other.blockquoteSetextReplace2, '');
+          };
+          const newText = oldToken.raw + trailingRaw + '\n' + stripContinuationMarkers(lines.join('\n'));
           // Re-lex within this blockquote, not after the outer block run's lastToken
           this.lexer.state.inBlockquote = true;
           this.lexer.state.lastToken = tokens[lastTokenIndex - 1];
@@ -414,7 +437,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           if (consumedCount > 0) {
             const consumed = lines.slice(0, consumedCount).join('\n');
             raw = `${raw}\n${consumed}`;
-            text = `${text}\n${consumed}`;
+            text = `${text}\n${stripContinuationMarkers(consumed)}`;
           }
           lines = lines.slice(consumedCount);
 
