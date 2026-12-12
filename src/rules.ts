@@ -481,9 +481,8 @@ const delRDelim = edit(delRDelimCore, 'gu')
   .replace(/punct/g, _punctuation)
   .getRegex();
 
-const anyPunctuation = edit(/\\(punct)/, 'gu')
-  .replace(/punct/g, _punctuation)
-  .getRegex();
+// CommonMark backslash escapes apply only to ASCII punctuation.
+const anyPunctuation = /\\([!"#$%&'()*+,\-./:;<=>?@\[\]\\^_`{|}~])/g;
 
 // `anyPunctuation` for the em/strong mask. A backslash is literal inside a code
 // span, so a code span (matched like `inline.code`), or a backtick run that
