@@ -180,6 +180,64 @@ describe('marked unit', () => {
   });
 
   describe('use extension', () => {
+    for (const [method, type] of [['emStrong', 'em'], ['del', 'del']]) {
+      it(`should let a custom ${method} tokenizer match delimiters without a closer`, () => {
+        marked.use({
+          tokenizer: {
+            [method](src) {
+              const match = /^[*_~] ?(\d+)/.exec(src);
+              if (!match) return false;
+              return { type, raw: match[0], text: match[1], tokens: this.lexer.inlineTokens(match[1]) };
+            },
+          },
+        });
+
+        assert.strictEqual(
+          marked.parseInline('Price 5 * 3, room _2, about ~5 km'),
+          `Price 5 <${type}>3</${type}>, room <${type}>2</${type}>, about <${type}>5</${type}> km`,
+        );
+        assert.strictEqual(marked.parseInline('Price 5 ** 3'), `Price 5 *<${type}>3</${type}>`);
+        assert.strictEqual(marked.parseInline('*em* and ~~del~~'), '<em>em</em> and <del>del</del>');
+      });
+    }
+
+    for (const method of ['escape', 'tag', 'link', 'reflink', 'codespan', 'br', 'autolink', 'url', 'inlineText']) {
+      it(`should let a custom ${method} tokenizer match inside an unmatched run`, () => {
+        marked.use({
+          tokenizer: {
+            [method](src) {
+              if (!src.startsWith('*3')) return false;
+              return { type: 'text', raw: '*3', text: 'times three' };
+            },
+          },
+        });
+
+        assert.strictEqual(marked.parseInline('5 *3'), '5 times three');
+        assert.strictEqual(marked.parseInline('5 **3'), '5 *times three');
+      });
+    }
+
+    it('should allow an inline extension to start partway through an unmatched run', () => {
+      marked.use({
+        extensions: [{
+          name: 'approx',
+          level: 'inline',
+          start(src) {
+            return src.search(/~\d/);
+          },
+          tokenizer(src) {
+            const match = /^~(\d+)/.exec(src);
+            if (match) return { type: 'approx', raw: match[0], text: match[1] };
+          },
+          renderer(token) {
+            return '<approx>' + token.text + '</approx>';
+          },
+        }],
+      });
+
+      assert.strictEqual(marked.parseInline('About ~~5 km'), 'About ~<approx>5</approx> km');
+    });
+
     it('should use custom block tokenizer + renderer extensions', () => {
       const underline = {
         name: 'underline',
@@ -313,19 +371,21 @@ describe('marked unit', () => {
       assert.strictEqual(html, '<p><em>Before $dollar * dollar$ =equal * equal= after</em></p>\n');
     });
 
-    it('should pass the masked source to a custom emStrong tokenizer without em delimiters', () => {
-      const maskedSources = [];
-      marked.use({
-        tokenizer: {
-          emStrong(src, maskedSrc) {
-            maskedSources.push(maskedSrc);
-            return false;
+    for (const method of ['emStrong', 'del']) {
+      it(`should pass the masked source to a custom ${method} tokenizer without delimiters`, () => {
+        const maskedSources = [];
+        marked.use({
+          tokenizer: {
+            [method](src, maskedSrc) {
+              maskedSources.push(maskedSrc);
+              return false;
+            },
           },
-        },
+        });
+        marked.parseInline('a `b` [c](d) e');
+        assert.strictEqual(maskedSources[0], 'a [a] [aaaa] e');
       });
-      marked.parseInline('a `b` [c](d) e');
-      assert.strictEqual(maskedSources[0], 'a [a] [aaaa] e');
-    });
+    }
 
     it('should handle interacting block and inline extensions', () => {
       const descriptionlist = {
