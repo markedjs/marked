@@ -78,10 +78,10 @@ export function splitCells(tableRow: string, count?: number) {
   let i = 0;
 
   // First/last cell in a row cannot be empty if it has no leading/trailing pipe
-  if (!cells[0].trim()) {
+  if (!other.tableContent.test(cells[0])) {
     cells.shift();
   }
-  if (cells.length > 0 && !cells.at(-1)?.trim()) {
+  if (cells.length > 0 && !other.tableContent.test(cells[cells.length - 1])) {
     cells.pop();
   }
 
@@ -94,8 +94,18 @@ export function splitCells(tableRow: string, count?: number) {
   }
 
   for (; i < cells.length; i++) {
-    // leading or trailing whitespace is ignored per the gfm spec
-    cells[i] = cells[i].trim().replace(other.slashPipe, '|');
+    // Trim table padding while preserving Unicode whitespace in the cell.
+    const cell = cells[i];
+    const start = cell.search(other.tableContent);
+    if (start === -1) {
+      cells[i] = '';
+      continue;
+    }
+    let end = cell.length;
+    while (!other.tableContent.test(cell[end - 1])) {
+      end--;
+    }
+    cells[i] = cell.slice(start, end).replace(other.slashPipe, '|');
   }
   return cells;
 }
@@ -153,12 +163,15 @@ export function trimTrailingBlankLines(str: string) {
  * through upper case does, as in commonmark.js; the final `toLowerCase()`
  * keeps the folded label lower case, the form `def.tag` has always used.
  */
-export function normalizeLabel(label: string) {
+export function normalizeLabel(label: string, pedantic = false) {
   // The spec also asks for leading and trailing spaces, tabs and line endings
   // to be stripped, and for internal runs of them to collapse to one space.
+  // Modern modes preserve other whitespace as label content.
   // Doing it here keeps every call site in agreement: the definition and the
   // reference have to normalize to the same key.
-  return label.trim().replace(other.multipleSpaceGlobal, ' ').toLowerCase().toUpperCase().toLowerCase();
+  // Keep the legacy pedantic whitespace handling unchanged.
+  const spaces = pedantic ? other.multipleSpaceGlobal : other.multipleSpaceTabGlobal;
+  return label.trim().replace(spaces, ' ').toLowerCase().toUpperCase().toLowerCase();
 }
 
 export function findClosingBracket(str: string, b: string) {

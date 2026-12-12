@@ -22,6 +22,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
      * Anchored once per run by inlineTokens.
      */
     linkParenPossible: boolean;
+    /**
+     * false while scanning an inline run whose source holds no backtick or no
+     * ']', letting Tokenizer.link and Tokenizer.reflink skip the code-span
+     * label rescan. Anchored once per run by inlineTokens.
+     */
+    labelRescanPossible: boolean;
     top: boolean;
     /** lexing the content of a block quote, whose nested markers the outermost one has expanded */
     inBlockquote: boolean;
@@ -48,6 +54,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       inRawBlock: false,
       linkEmitted: false,
       linkParenPossible: true,
+      labelRescanPossible: true,
       top: true,
       inBlockquote: false,
     };
@@ -357,7 +364,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     for (const match of text.matchAll(this.tokenizer.rules.inline.reflinkSearch)) {
       const match0 = match[0];
       const refStart = match0.lastIndexOf('[');
-      if (match0.charAt(0) === '!' || !Object.hasOwn(this.tokens.links, normalizeLabel(match0.slice(refStart + 1, -1)))) {
+      if (match0.charAt(0) === '!' || !Object.hasOwn(this.tokens.links, normalizeLabel(match0.slice(refStart + 1, -1), this.options.pedantic))) {
         continue;
       }
       // a candidate holding a link is not a link either, so it does not count
@@ -382,11 +389,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // nested runs, so each run must check its own source.
     const prevLinkParenPossible = this.state.linkParenPossible;
     this.state.linkParenPossible = src.includes(')');
+    const prevLabelRescanPossible = this.state.labelRescanPossible;
+    this.state.labelRescanPossible = src.includes('`') && src.includes(']');
     try {
       return this.#inlineTokensInner(src, tokens);
     } finally {
       // Restore the outer run's flag for the rest of its loop.
       this.state.linkParenPossible = prevLinkParenPossible;
+      this.state.labelRescanPossible = prevLabelRescanPossible;
     }
   }
 
@@ -496,11 +506,11 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           while (runEnd < src.length && src.charCodeAt(runEnd) === firstChar.charCodeAt(0)) runEnd++;
           const raw = src.substring(0, runEnd);
           const lastToken = tokens.at(-1);
-          if (lastToken?.type === 'text' && !lastToken.escaped) {
+          if (lastToken?.type === 'text' && Boolean(lastToken.escaped) === this.state.inRawBlock) {
             lastToken.raw += raw;
             lastToken.text += raw;
           } else {
-            tokens.push({ type: 'text', raw, text: raw, escaped: false } as Tokens.Text);
+            tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock } as Tokens.Text);
           }
           src = src.substring(runEnd);
           prevChar = firstChar;
@@ -515,11 +525,11 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           while (runEnd < src.length && src.charCodeAt(runEnd) === 126 /* ~ */) runEnd++;
           const raw = src.substring(0, runEnd);
           const lastToken = tokens.at(-1);
-          if (lastToken?.type === 'text' && !lastToken.escaped) {
+          if (lastToken?.type === 'text' && Boolean(lastToken.escaped) === this.state.inRawBlock) {
             lastToken.raw += raw;
             lastToken.text += raw;
           } else {
-            tokens.push({ type: 'text', raw, text: raw, escaped: false } as Tokens.Text);
+            tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock } as Tokens.Text);
           }
           src = src.substring(runEnd);
           prevChar = firstChar;
@@ -619,7 +629,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * emphasis can open and close in it. A tag may also run past the first `>`,
    * as in `<a title=">">`, so mask the whole tag.
    */
-  #maskBlocks(src: string): string {
+  #maskBlocks(src: string, originalSrc: string): string {
     const { blockSkip, tag, autolink } = this.tokenizer.rules.inline;
     let masked = '';
     let last = 0;
@@ -629,7 +639,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       const start = match.index + (match[2] ? match[2].length : 0);
       let end = match.index + match[0].length;
       if (src.charAt(start) === '<') {
-        const rest = src.slice(start);
+        // Escape placeholders must not extend an autolink past its real end.
+        const rest = originalSrc.slice(start);
         const html = tag.exec(rest) || autolink.exec(rest);
         if (!html) {
           blockSkip.lastIndex = start + 1;
@@ -657,7 +668,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       const reflinkSearch = this.tokenizer.rules.inline.reflinkSearch;
       const maskReflink = (match0: string): string => {
         const refStart = match0.lastIndexOf('[');
-        if (!Object.hasOwn(this.tokens.links, normalizeLabel(match0.slice(refStart + 1, -1)))) {
+        if (!Object.hasOwn(this.tokens.links, normalizeLabel(match0.slice(refStart + 1, -1), this.options.pedantic))) {
           return match0;
         }
         // CommonMark: "Links may not contain other links, at any level of
@@ -694,7 +705,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     });
 
     // Mask out other blocks
-    maskedSrc = this.#maskBlocks(maskedSrc);
+    maskedSrc = this.#maskBlocks(maskedSrc, src);
 
     // Mask out blocks from extensions
     maskedSrc = this.options.hooks?.emStrongMask?.call({ lexer: this }, maskedSrc) ?? maskedSrc;
