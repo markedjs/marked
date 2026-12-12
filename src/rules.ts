@@ -222,11 +222,11 @@ const createParagraph = (listInterrupt: RegExp, headingInterruptRegex: RegExp = 
 
 // only non-empty lists starting from 1 can interrupt paragraphs
 const paragraph = createParagraph(other.listInterruptsParagraph);
+const listStartsBlock = / {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|\n|$)/;
 // inside a blockquote a bare list marker (any number) starts a sibling list,
 // so it must not be lazily continued as paragraph text (unlike a top level
 // paragraph, where an empty list cannot interrupt)
-const blockquoteListInterrupt = / {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|\n|$)/;
-const blockquoteParagraph = createParagraph(blockquoteListInterrupt);
+const blockquoteParagraph = createParagraph(listStartsBlock);
 
 // a line with only whitespace after the marker is blank, so it must not start a
 // paragraph that lazily continues onto the next line
@@ -275,7 +275,7 @@ const gfmTable = edit(gfmTableHeader
   .replace('blockquote', ' {0,3}>')
   .replace('code', '(?: {4}| {0,3}\t)[^\\n]')
   .replace('fences', ' {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)')
-  .replace('list', ' {0,3}(?:[*+-]|0{0,8}1[.)])[ \\t]') // any bullet ends the table rows
+  .replace('list', listStartsBlock)
   .replace('html', _htmlInterrupt) // tables can be interrupted by html blocks of types (1) to (6)
   .getRegex();
 
@@ -305,7 +305,7 @@ const legacyLheading = createLheading(legacyHeadingInterrupt);
 
 const blockPedantic: Record<BlockKeys, RegExp> = {
   ...blockNormal,
-  blockquote: createBlockquote(createParagraph(blockquoteListInterrupt, legacyHeadingInterrupt)),
+  blockquote: createBlockquote(createParagraph(listStartsBlock, legacyHeadingInterrupt)),
   html: edit(
     '^ *(?:comment(?: *\\n|\\s*$)'
     + '|<(tag)[\\s\\S]+?</\\1>(?: *\\n{2,}|\\s*$)' // closed tag
