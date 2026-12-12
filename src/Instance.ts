@@ -28,6 +28,7 @@ function pushValues(values: MaybePromise[], value: MaybePromise | MaybePromise[]
 }
 
 export class Marked<ParserOutput = string, RendererOutput = string> {
+  #syncHookDepth = 0;
   defaults = _getDefaults<ParserOutput, RendererOutput>();
   options = this.setOptions;
 
@@ -356,9 +357,9 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
       }
 
       if (opt.hooks) {
-        // Keep the per-call state of standard hooks across awaits. Custom
+        // Keep the per-call state across awaits and nested parses. Custom
         // subclasses may use private fields on their original instance.
-        if ((opt.async || opt.hooks !== this.defaults.hooks) && Object.getPrototypeOf(opt.hooks) === _Hooks.prototype) {
+        if ((opt.async || this.#syncHookDepth || opt.hooks !== this.defaults.hooks) && Object.getPrototypeOf(opt.hooks) === _Hooks.prototype) {
           opt.hooks = Object.assign(Object.create(_Hooks.prototype), opt.hooks) as _Hooks<ParserOutput, RendererOutput>;
         }
         opt.hooks.options = opt;
@@ -380,9 +381,11 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
         })().catch(throwError);
       }
 
+      const hooks = opt.hooks;
       try {
-        if (opt.hooks) {
-          src = opt.hooks.preprocess(src) as string;
+        if (hooks) {
+          this.#syncHookDepth++;
+          src = hooks.preprocess(src) as string;
         }
         const lexer = opt.hooks ? opt.hooks.provideLexer(blockType) : (blockType ? _Lexer.lex : _Lexer.lexInline);
         let tokens = lexer(src, opt);
@@ -400,6 +403,10 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
         return html;
       } catch(e) {
         return throwError(e);
+      } finally {
+        if (hooks) {
+          this.#syncHookDepth--;
+        }
       }
     };
 
