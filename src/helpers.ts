@@ -171,6 +171,9 @@ export function normalizeLabel(label: string, pedantic = false) {
   // reference have to normalize to the same key.
   // Keep the legacy pedantic whitespace handling unchanged.
   const spaces = pedantic ? other.multipleSpaceGlobal : other.multipleSpaceTabGlobal;
+  if (label.includes('\0')) {
+    label = label.replace(other.nullCharacter, '\uFFFD');
+  }
   return label.trim().replace(spaces, ' ').toLowerCase().toUpperCase().toLowerCase();
 }
 
