@@ -179,8 +179,8 @@ if (systemMatcher) {
   }
 }
 
+setInitialQuickref();
 Promise.all([
-  setInitialQuickref(),
   setInitialOutputType(),
   setInitialText(),
   setInitialVersion().then(setInitialOptions),
@@ -199,26 +199,26 @@ Promise.all([
       'Failed to load marked. Refresh the page to try again.';
   });
 
-function setInitialText() {
+function fetchDemoText(path) {
+  return fetch(path)
+    .then(res => res.ok ? res.text() : null)
+    .catch(() => null);
+}
+
+async function setInitialText() {
   if ('text' in search) {
     $markdownElem.value = search.text;
   } else {
-    return fetch('./initial.md')
-      .then((res) => res.text())
-      .then((text) => {
-        if ($markdownElem.value === '') {
-          $markdownElem.value = text;
-        }
-      });
+    const text = await fetchDemoText('./initial.md');
+    if (text !== null && $markdownElem.value === '') {
+      $markdownElem.value = text;
+    }
   }
 }
 
-function setInitialQuickref() {
-  return fetch('./quickref.md')
-    .then((res) => res.text())
-    .then((text) => {
-      document.querySelector('#quickref').value = text;
-    });
+async function setInitialQuickref() {
+  const text = await fetchDemoText('./quickref.md');
+  document.querySelector('#quickref').value = text ?? 'Quick reference unavailable.';
 }
 
 async function setInitialVersion() {
