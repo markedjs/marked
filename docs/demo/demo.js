@@ -21,6 +21,7 @@ const $panes = document.querySelectorAll('.pane');
 const $inputPanes = document.querySelectorAll('.inputPane');
 let lastInput = '';
 let inputDirty = true;
+let optionsRevision = 0;
 let $activeOutputElem = null;
 let latestVersion = 'master';
 let releaseListStatus = '';
@@ -44,7 +45,10 @@ $markedVerElem.addEventListener('change', handleVersionChange, false);
 
 $markdownElem.addEventListener('input', handleInput, false);
 
-$optionsElem.addEventListener('input', handleInput, false);
+$optionsElem.addEventListener('input', () => {
+  optionsRevision++;
+  handleInput();
+}, false);
 
 $clearElem.addEventListener('click', handleClearClick, false);
 
@@ -299,6 +303,7 @@ function handleInput() {
 }
 
 function handleVersionChange() {
+  optionsRevision++;
   $versionStatusElem.textContent = releaseListStatus;
   updateVersion();
 }
@@ -333,9 +338,16 @@ function handleChange(panes, visiblePane) {
 }
 
 function setDefaultOptions() {
+  const revision = ++optionsRevision;
   const defaults = messageWorker({
     task: 'defaults',
     version: markedVersions[$markedVerElem.value],
+  }).then(({ defaults }) => {
+    // A later edit, version choice, or Clear supersedes this reset.
+    if (revision === optionsRevision) {
+      setOptions(defaults);
+      handleInput();
+    }
   });
   // The Clear button leaves this request in the background. Startup awaits it.
   defaults.catch(() => {});
@@ -540,10 +552,6 @@ async function messageWorker(message) {
       }
       workerPromises.delete(e.data.id);
       switch (e.data.task) {
-        case 'defaults': {
-          setOptions(e.data.defaults);
-          break;
-        }
         case 'parse': {
           clearTimeout(worker.timeout);
           worker.working = false;
