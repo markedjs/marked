@@ -200,6 +200,63 @@ export function findClosingBracket(str: string, b: string) {
   return -1;
 }
 
+const autolinkTrailingPunctuation = '?!.,:*_\'"~';
+
+function isAsciiAlphanumeric(code: number) {
+  return (code >= 48 && code <= 57) // 0-9
+    || (code >= 65 && code <= 90) // A-Z
+    || (code >= 97 && code <= 122); // a-z
+}
+
+/**
+ * Finds where a GFM extended autolink ends. Trailing punctuation and a
+ * trailing entity reference are not part of the link. Neither is a trailing
+ * `)`, unless the link as a whole has an opening parenthesis left to match it.
+ */
+export function findAutolinkEnd(link: string) {
+  let end = link.length;
+
+  // Closing parentheses that no opening parenthesis in the link accounts for.
+  // Only counted once a trailing `)` is found: what is removed before that
+  // (punctuation and entity references) has no parentheses, so counting up
+  // to `end` then is the same as counting the whole link.
+  let unmatchedClosing: number | undefined;
+
+  while (end > 0) {
+    const char = link[end - 1];
+    if (char === ')') {
+      if (unmatchedClosing === undefined) {
+        unmatchedClosing = 0;
+        for (let i = 0; i < end; i++) {
+          if (link[i] === '(') {
+            unmatchedClosing--;
+          } else if (link[i] === ')') {
+            unmatchedClosing++;
+          }
+        }
+      }
+      if (unmatchedClosing <= 0) {
+        break;
+      }
+      unmatchedClosing--;
+      end--;
+    } else if (char === ';') {
+      // an entity reference ends the link before its `&`, any other `;` is punctuation
+      let start = end - 2;
+      while (start >= 0 && isAsciiAlphanumeric(link.charCodeAt(start))) {
+        start--;
+      }
+      end = start >= 0 && start < end - 2 && link[start] === '&' ? start : end - 1;
+    } else if (autolinkTrailingPunctuation.includes(char)) {
+      end--;
+    } else {
+      break;
+    }
+  }
+
+  return end;
+}
+
 interface LastPossibleEmStrongCloserIndex {
   /** Last `*` run that can close emphasis or strong. `-1` if none. */
   '*': number;
