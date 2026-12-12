@@ -1412,17 +1412,20 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   inlineText(src: string): Tokens.Text | undefined {
-    const cap = this.rules.inline.text.exec(src);
-    if (cap) {
-      const escaped = this.lexer.state.inRawBlock;
-      return {
-        type: 'text',
-        raw: cap[0],
-        // raw HTML keeps whatever it was written with, everywhere else a numeric
-        // character reference stands for the character itself
-        text: escaped ? cap[0] : decodeNumericCharacterReferences(cap[0]),
-        escaped,
-      };
-    }
+    return tokenizeText(src, this.rules.inline.text, this.lexer.state.inRawBlock);
+  }
+}
+
+export function tokenizeText(src: string, rule: RegExp, escaped: boolean): Tokens.Text | undefined {
+  const cap = rule.exec(src);
+  if (cap) {
+    return {
+      type: 'text',
+      raw: cap[0],
+      // raw HTML keeps whatever it was written with, everywhere else a numeric
+      // character reference stands for the character itself
+      text: escaped ? cap[0] : decodeNumericCharacterReferences(cap[0]),
+      escaped,
+    };
   }
 }

@@ -1,6 +1,6 @@
-import { _Tokenizer } from './Tokenizer.ts';
+import { _Tokenizer, tokenizeText } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
-import { other, block, inline } from './rules.ts';
+import { other, block, inline, getEmailRules } from './rules.ts';
 import { beginEmStrongDelCloserScan, cachedLastPossibleDelCloserIndex, cachedLastPossibleEmStrongCloserIndex, endEmStrongDelCloserScan, normalizeLabel } from './helpers.ts';
 import type { Token, TokensList, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
@@ -419,6 +419,15 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   }
 
   #tokenizeInlines(src: string, maskedSrc: string, tokens: Token[]): Token[] {
+    // Rechecking a long email local part at every inline token is quadratic
+    // (#4272). Only built-in GFM rules can use the shared email boundaries.
+    const emailRules = this.tokenizer.url === _Tokenizer.prototype.url
+      && this.tokenizer.inlineText === _Tokenizer.prototype.inlineText
+      && getEmailRules(this.tokenizer.rules.inline);
+    const sourceLength = src.length;
+    const emails = emailRules && src.includes('@') ? src.matchAll(emailRules.bare) : undefined;
+    let email = emails?.next().value;
+
     let keepPrevChar = false;
     let prevChar = '';
     let srcLength = Infinity;
@@ -564,7 +573,20 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // url (gfm)
-      if (!this.state.inLink && (token = this.tokenizer.url(src))) {
+      let emailStart = Infinity;
+      let emailAt = Infinity;
+      if (emails && !this.state.inLink) {
+        const pos = sourceLength - src.length;
+        while (email && email.index + email[0].length <= pos) {
+          email = emails.next().value;
+        }
+        if (email) {
+          emailStart = email.index + email[1].length - pos;
+          emailAt = email.index + email[0].length - pos;
+        }
+      }
+      if (!this.state.inLink && (!emailRules || emailStart <= 0 || emailRules.urlStart.test(src))
+        && (token = this.tokenizer.url(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         continue;
@@ -587,7 +609,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           cutSrc = src.substring(0, startIndex + 1);
         }
       }
-      if (token = this.tokenizer.inlineText(cutSrc)) {
+      // A startInline extension can clip the address before its @.
+      if (emailStart > 0 && emailAt < cutSrc.length) {
+        cutSrc = cutSrc.slice(0, emailStart);
+      }
+      token = emailRules
+        ? tokenizeText(cutSrc, emailRules.text, this.state.inRawBlock)
+        : this.tokenizer.inlineText(cutSrc);
+      if (token) {
         src = src.substring(token.raw.length);
         if (token.raw.slice(-1) !== '_') { // Track prevChar before string of ____ started
           prevChar = token.raw.slice(-1);

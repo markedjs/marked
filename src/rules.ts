@@ -585,7 +585,8 @@ const reflinkSearch = edit('reflink|nolink(?!\\()', 'g')
   .getRegex();
 
 const _caseInsensitiveProtocol = /[hH][tT][tT][pP][sS]?|[fF][tT][pP]/;
-const _extendedEmail = /[A-Za-z0-9._+-]+@[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])/;
+const _emailDomain = /[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])/;
+const _extendedEmail = edit(/[A-Za-z0-9._+-]+@domain/).replace('domain', _emailDomain).getRegex();
 const _extendedEmailProtocol = edit(/(?:mailto:email|xmpp:email(?:\/[A-Za-z0-9@.]+)?)/)
   .replace(/email/g, _extendedEmail)
   .getRegex();
@@ -642,6 +643,31 @@ const inlinePedantic: Record<InlineKeys, RegExp> = {
  * GFM Inline Grammar
  */
 
+// Direct Tokenizer calls still need the email stops. Inside the lexer a
+// single forward scan finds them for the whole run, including in breaks mode.
+function gfmText(withEmails: boolean) {
+  return edit(/^(?:emailHead[^a-zA-Z0-9](?=emailProtocol)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|emailAhead[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|protocolStart(?:protocol):\/\/|wwwStart|$)|[^ ](?= {2,}\n)|[^a-zA-Z0-9](?=emailProtocol)emailTail)))/)
+    .replace('emailHead', withEmails ? /[A-Za-z0-9.+-]+(?=@)|/ : '')
+    .replace('emailAhead', withEmails ? /(?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)|/ : '')
+    .replace('emailTail', withEmails ? /|[^a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-](?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)/ : '')
+    // GFM: a protocol autolink does not start right after a letter, which would make that letter part of
+    // the scheme. Without lookbehind support, keep stopping at every `protocol://`.
+    .replace('protocolStart', supportsLookbehind ? '(?<![a-zA-Z])' : '')
+    .replace('protocol', _caseInsensitiveProtocol)
+    .replace(/emailProtocol/g, /(?:mailto|xmpp):/)
+    // GFM: a www autolink starts only at the beginning of a line, after whitespace or after
+    // `*`, `_`, `~` or `(`. Without lookbehind support, keep stopping at every `www.`.
+    .replace('wwwStart', supportsLookbehind ? '(?<![^\\s*_~(])www\\.' : 'www\\.')
+    .getRegex();
+}
+
+function breaksText(text: RegExp) {
+  return edit(text)
+    .replace('\\b_', '\\b_| {2,}\\n')
+    .replace(/\{2,\}/g, '*')
+    .getRegex();
+}
+
 const inlineGfm: Record<InlineKeys, RegExp> = {
   ...inlineNormal,
   emStrongRDelimAst: emStrongRDelimAstGfm,
@@ -651,20 +677,11 @@ const inlineGfm: Record<InlineKeys, RegExp> = {
   url: edit(/^emailProtocol|^((?:protocol):\/\/|www\.)(?:[a-zA-Z0-9\-]+\.?)+[^\s<]*|^email/)
     .replace('emailProtocol', _extendedEmailProtocol)
     .replace('protocol', _caseInsensitiveProtocol)
-    .replace('email', /[A-Za-z0-9._+-]+(@)[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])/)
+    .replace('email', edit(_extendedEmail).replace('@', '(@)').getRegex())
     .getRegex(),
   _backpedal: /(?:[^?!.,:;*_'"~()&]+|\([^)]*\)|&(?![a-zA-Z0-9]+;$)|[?!.,:;*_'"~)]+(?!$))+/,
   del: /^(~~?)(?=[^\s~])((?:\\[\s\S]|[^\\])*?(?:\\[\s\S]|[^\s~\\]))\1(?=[^~]|$)/,
-  text: edit(/^(?:[A-Za-z0-9.+-]+(?=@)|[^a-zA-Z0-9](?=emailProtocol)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|(?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)|[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|protocolStart(?:protocol):\/\/|wwwStart|$)|[^ ](?= {2,}\n)|[^a-zA-Z0-9](?=emailProtocol)|[^a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-](?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@))))/)
-    // GFM: a protocol autolink does not start right after a letter, which would make that letter part of
-    // the scheme. Without lookbehind support, keep stopping at every `protocol://`.
-    .replace('protocolStart', supportsLookbehind ? '(?<![a-zA-Z])' : '')
-    .replace('protocol', _caseInsensitiveProtocol)
-    .replace(/emailProtocol/g, /(?:mailto|xmpp):/)
-    // GFM: a www autolink starts only at the beginning of a line, after whitespace or after
-    // `*`, `_`, `~` or `(`. Without lookbehind support, keep stopping at every `www.`.
-    .replace('wwwStart', supportsLookbehind ? '(?<![^\\s*_~(])www\\.' : 'www\\.')
-    .getRegex(),
+  text: gfmText(true),
 };
 
 /**
@@ -674,11 +691,27 @@ const inlineGfm: Record<InlineKeys, RegExp> = {
 const inlineBreaks: Record<InlineKeys, RegExp> = {
   ...inlineGfm,
   br: edit(br).replace('{2,}', '*').getRegex(),
-  text: edit(inlineGfm.text)
-    .replace('\\b_', '\\b_| {2,}\\n')
-    .replace(/\{2,\}/g, '*')
-    .getRegex(),
+  text: breaksText(inlineGfm.text),
 };
+
+// Internal companions to the public GFM rules. Only try the start of each
+// local-part run, leaving the domain available to start another address.
+const gfmEmail = {
+  bare: edit(/(^|[^A-Za-z0-9._+-])[A-Za-z0-9._+-]+(?=@domain)/, 'g')
+    .replace('domain', _emailDomain)
+    .getRegex(),
+  urlStart: edit(/^(?:(?:protocol):\/\/|www\.[a-zA-Z0-9-]|(?:mailto|xmpp):)/)
+    .replace('protocol', _caseInsensitiveProtocol)
+    .getRegex(),
+  text: gfmText(false),
+};
+const breaksEmail = { ...gfmEmail, text: breaksText(gfmEmail.text) };
+
+export function getEmailRules(rules: Rules['inline']) {
+  if (rules.url !== inlineGfm.url) return;
+  if (rules.text === inlineGfm.text) return gfmEmail;
+  if (rules.text === inlineBreaks.text) return breaksEmail;
+}
 
 /**
  * exports
