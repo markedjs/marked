@@ -6,6 +6,7 @@ const $loadingElem = document.querySelector('#loading');
 const $mainElem = document.querySelector('#main');
 const $markdownElem = document.querySelector('#markdown');
 const $markedVerElem = document.querySelector('#markedVersion');
+const $versionStatusElem = document.querySelector('#versionStatus');
 const $optionsElem = document.querySelector('#options');
 const $outputTypeElem = document.querySelector('#outputType');
 const $inputTypeElem = document.querySelector('#inputType');
@@ -22,6 +23,7 @@ let lastInput = '';
 let inputDirty = true;
 let $activeOutputElem = null;
 let latestVersion = 'master';
+let releaseListStatus = '';
 const search = searchToObject();
 const markedVersions = {
   master: '../',
@@ -40,15 +42,9 @@ $inputTypeElem.addEventListener('change', handleInputChange, false);
 
 $markedVerElem.addEventListener('change', handleVersionChange, false);
 
-$markdownElem.addEventListener('change', handleInput, false);
-$markdownElem.addEventListener('keyup', handleInput, false);
-$markdownElem.addEventListener('keypress', handleInput, false);
-$markdownElem.addEventListener('keydown', handleInput, false);
+$markdownElem.addEventListener('input', handleInput, false);
 
-$optionsElem.addEventListener('change', handleInput, false);
-$optionsElem.addEventListener('keyup', handleInput, false);
-$optionsElem.addEventListener('keypress', handleInput, false);
-$optionsElem.addEventListener('keydown', handleInput, false);
+$optionsElem.addEventListener('input', handleInput, false);
 
 $clearElem.addEventListener('click', handleClearClick, false);
 
@@ -183,8 +179,8 @@ if (systemMatcher) {
   }
 }
 
+setInitialQuickref();
 Promise.all([
-  setInitialQuickref(),
   setInitialOutputType(),
   setInitialText(),
   setInitialVersion().then(setInitialOptions),
@@ -203,55 +199,54 @@ Promise.all([
       'Failed to load marked. Refresh the page to try again.';
   });
 
-function setInitialText() {
+function fetchDemoText(path) {
+  return fetch(path)
+    .then(res => res.ok ? res.text() : null)
+    .catch(() => null);
+}
+
+async function setInitialText() {
   if ('text' in search) {
     $markdownElem.value = search.text;
   } else {
-    return fetch('./initial.md')
-      .then((res) => res.text())
-      .then((text) => {
-        if ($markdownElem.value === '') {
-          $markdownElem.value = text;
-        }
-      });
+    const text = await fetchDemoText('./initial.md');
+    if (text !== null && $markdownElem.value === '') {
+      $markdownElem.value = text;
+    }
   }
 }
 
-function setInitialQuickref() {
-  return fetch('./quickref.md')
-    .then((res) => res.text())
-    .then((text) => {
-      document.querySelector('#quickref').value = text;
-    });
+async function setInitialQuickref() {
+  const text = await fetchDemoText('./quickref.md');
+  document.querySelector('#quickref').value = text ?? 'Quick reference unavailable.';
 }
 
-function setInitialVersion() {
-  return fetch('https://data.jsdelivr.com/v1/package/npm/marked')
-    .then((res) => res.json())
-    .then((json) => {
-      for (const ver of json.versions) {
-        markedVersions[ver] = 'https://cdn.jsdelivr.net/npm/marked@' + ver;
-        const opt = document.createElement('option');
-        opt.textContent = ver;
-        opt.value = ver;
-        $markedVerElem.appendChild(opt);
-      }
+async function setInitialVersion() {
+  const catalog = await fetch('https://data.jsdelivr.com/v1/package/npm/marked')
+    .then((res) => res.ok ? res.json() : null)
+    .catch(() => null);
 
-      if (location.host === 'marked.js.org') {
-        latestVersion = json.tags.latest;
-      } else {
-        $markedVerElem.querySelector('option[value="master"]').textContent =
-          'This Build';
-      }
+  if (Array.isArray(catalog?.versions) && catalog.versions.length > 0) {
+    for (const ver of catalog.versions) {
+      markedVersions[ver] = 'https://cdn.jsdelivr.net/npm/marked@' + ver;
+      $markedVerElem.add(new Option(ver, ver));
+    }
+    if (location.host === 'marked.js.org' && Object.hasOwn(markedVersions, catalog.tags?.latest)) {
+      latestVersion = catalog.tags.latest;
+    }
+  } else {
+    releaseListStatus = 'Release list unavailable.';
+    $versionStatusElem.textContent =
+      search.version && !Object.hasOwn(markedVersions, search.version)
+        ? `${releaseListStatus} Opened the bundled build because version ${search.version} could not be selected.`
+        : releaseListStatus;
+  }
 
-      if (search.version && markedVersions[search.version]) {
-        $markedVerElem.value = search.version;
-        return;
-      }
-
-      $markedVerElem.value = latestVersion;
-    })
-    .then(updateVersion);
+  if (location.host !== 'marked.js.org') {
+    $markedVerElem.querySelector('option[value="master"]').textContent = 'This Build';
+  }
+  $markedVerElem.value = Object.hasOwn(markedVersions, search.version) ? search.version : latestVersion;
+  updateVersion();
 }
 
 function setInitialOptions() {
@@ -263,7 +258,7 @@ function setInitialOptions() {
 }
 
 function setInitialOutputType() {
-  if (search.outputType) {
+  if (Array.from($panes).some(pane => pane.id === search.outputType)) {
     $outputTypeElem.value = search.outputType;
   }
 }
@@ -304,13 +299,14 @@ function handleInput() {
 }
 
 function handleVersionChange() {
+  $versionStatusElem.textContent = releaseListStatus;
   updateVersion();
 }
 
 function handleClearClick() {
   $markdownElem.value = '';
   $markedVerElem.value = latestVersion;
-  updateVersion();
+  handleVersionChange();
   setDefaultOptions();
 }
 
@@ -337,10 +333,13 @@ function handleChange(panes, visiblePane) {
 }
 
 function setDefaultOptions() {
-  return messageWorker({
+  const defaults = messageWorker({
     task: 'defaults',
     version: markedVersions[$markedVerElem.value],
   });
+  // The Clear button leaves this request in the background. Startup awaits it.
+  defaults.catch(() => {});
+  return defaults;
 }
 
 function setOptions(opts) {
@@ -359,6 +358,15 @@ function setOptions(opts) {
   );
 }
 
+function decodeParameter(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    // Keep malformed input editable without losing the other permalink fields.
+    return value;
+  }
+}
+
 function searchToObject() {
   // modified from https://stackoverflow.com/a/7090123/806777
   const pairs = location.search.slice(1).split('&');
@@ -371,7 +379,7 @@ function searchToObject() {
 
     const pair = pairs[i].split('=');
 
-    obj[decodeURIComponent(pair.shift())] = decodeURIComponent(pair.join('='));
+    obj[decodeParameter(pair.shift())] = decodeParameter(pair.join('='));
   }
 
   return obj;
@@ -436,15 +444,15 @@ function checkForChanges() {
 
     updateLink();
 
-    let options = {};
     const optionsString = $optionsElem.value || '{}';
+    let options;
     try {
-      const newOptions = JSON.parse(optionsString);
-      options = newOptions;
-      $optionsElem.classList.remove('error');
-    } catch {
-      $optionsElem.classList.add('error');
-    }
+      const parsedOptions = JSON.parse(optionsString);
+      if (parsedOptions !== null && typeof parsedOptions === 'object' && !Array.isArray(parsedOptions)) {
+        options = parsedOptions;
+      }
+    } catch {}
+    $optionsElem.classList.toggle('error', options === undefined);
 
     const version = markedVersions[$markedVerElem.value];
     const markdown = $markdownElem.value;
@@ -456,8 +464,8 @@ function checkForChanges() {
         task: 'parse',
         version,
         markdown,
-        options,
-      });
+        options: options ?? {},
+      }).catch(() => {});
     }
   }
   checkChangeTimeout = window.setTimeout(checkForChanges, delayTime);
@@ -493,23 +501,52 @@ function setParsed(parsed, lexed) {
   $lexerElem.value = lexed;
 }
 
-const workerPromises = {};
-function messageWorker(message) {
-  if (!markedWorker || markedWorker.working) {
-    if (markedWorker) {
-      clearTimeout(markedWorker.timeout);
-      markedWorker.terminate();
-    }
-    markedWorker = new Worker('worker.js');
-    markedWorker.onmessage = (e) => {
-      clearTimeout(markedWorker.timeout);
-      markedWorker.working = false;
+const workerPromises = new Map();
+let workerMessageId = 0;
+
+function stopWorker(error) {
+  const worker = markedWorker;
+  markedWorker = undefined;
+  clearTimeout(worker.timeout);
+  worker.terminate();
+  for (const { reject } of workerPromises.values()) {
+    reject(error);
+  }
+  workerPromises.clear();
+}
+
+function showWorkerError(error) {
+  $previewElem.classList.add('error');
+  $htmlElem.classList.add('error');
+  $lexerElem.classList.add('error');
+  setParsed(error, error);
+  setScrollPercent(0);
+}
+
+async function messageWorker(message) {
+  if (markedWorker?.working) {
+    stopWorker(new Error('Worker request superseded'));
+  }
+  if (!markedWorker) {
+    const worker = new Worker('worker.js');
+    markedWorker = worker;
+    worker.onmessage = (e) => {
+      if (markedWorker !== worker) {
+        return;
+      }
+      const pending = workerPromises.get(e.data.id);
+      if (!pending) {
+        return;
+      }
+      workerPromises.delete(e.data.id);
       switch (e.data.task) {
         case 'defaults': {
           setOptions(e.data.defaults);
           break;
         }
         case 'parse': {
+          clearTimeout(worker.timeout);
+          worker.working = false;
           if (e.data.error) {
             $previewElem.classList.add('error');
             $htmlElem.classList.add('error');
@@ -528,51 +565,38 @@ function messageWorker(message) {
       }
       clearTimeout(checkChangeTimeout);
       delayTime = 10;
+      pending.resolve(e.data);
       checkForChanges();
-      workerPromises[e.data.id](e.data);
-      delete workerPromises[e.data.id];
     };
-    markedWorker.onerror = markedWorker.onmessageerror = (err) => {
-      clearTimeout(markedWorker.timeout);
-      let error = 'There was an error in the Worker';
-      if (err) {
-        if (err.message) {
-          error = err.message;
-        } else {
-          error = err;
-        }
+    worker.onerror = worker.onmessageerror = (err) => {
+      if (markedWorker !== worker) {
+        return;
       }
-      error = error.replace(/^Uncaught Error: /, '');
-      $previewElem.classList.add('error');
-      $htmlElem.classList.add('error');
-      $lexerElem.classList.add('error');
-      setParsed(error, error);
-      setScrollPercent(0);
+      const error = (err?.message || 'There was an error in the Worker').replace(/^Uncaught Error: /, '');
+      stopWorker(new Error(error));
+      showWorkerError(error);
     };
   }
+  const worker = markedWorker;
+  const id = ++workerMessageId;
   if (message.task !== 'defaults') {
-    markedWorker.working = true;
+    worker.working = true;
     workerTimeout(0);
   }
-  return new Promise((resolve) => {
-    message.id = uniqueWorkerMessageId();
-    workerPromises[message.id] = resolve;
-    markedWorker.postMessage(message);
+  return new Promise((resolve, reject) => {
+    workerPromises.set(id, { resolve, reject });
+    try {
+      worker.postMessage({ ...message, id });
+    } catch(err) {
+      worker.onerror(err);
+    }
   });
-}
-
-function uniqueWorkerMessageId() {
-  let id;
-  do {
-    id = Math.random().toString(36);
-  } while (id in workerPromises);
-  return id;
 }
 
 function workerTimeout(seconds) {
   markedWorker.timeout = setTimeout(() => {
     seconds++;
-    markedWorker.onerror(
+    showWorkerError(
       'Marked has taken longer than '
         + seconds
         + ' second'
