@@ -179,7 +179,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
       if (pack.renderer) {
         const renderer = this.defaults.renderer || new _Renderer<ParserOutput, RendererOutput>(this.defaults);
         for (const prop in pack.renderer) {
-          if (!(prop in renderer)) {
+          if (!(prop in renderer) || prop in Object.prototype) {
             throw new Error(`renderer '${prop}' does not exist`);
           }
           if (['options', 'parser'].includes(prop)) {
@@ -206,7 +206,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
       if (pack.tokenizer) {
         const tokenizer = this.defaults.tokenizer || new _Tokenizer<ParserOutput, RendererOutput>(this.defaults);
         for (const prop in pack.tokenizer) {
-          if (!(prop in tokenizer)) {
+          if (!(prop in tokenizer) || prop in Object.prototype) {
             throw new Error(`tokenizer '${prop}' does not exist`);
           }
           if (['options', 'rules', 'lexer'].includes(prop)) {
@@ -236,7 +236,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
       if (pack.hooks) {
         const hooks = this.defaults.hooks || new _Hooks<ParserOutput, RendererOutput>();
         for (const prop in pack.hooks) {
-          if (!(prop in hooks)) {
+          if (!(prop in hooks) || prop in Object.prototype) {
             throw new Error(`hook '${prop}' does not exist`);
           }
           if (['options', 'block'].includes(prop)) {
