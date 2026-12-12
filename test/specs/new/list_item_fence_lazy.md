@@ -12,3 +12,9 @@
   ```
   para
 lazy
+
++ para
+ <https://example.com>
+  ```
+  code
+ not code

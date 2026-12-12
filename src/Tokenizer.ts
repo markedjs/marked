@@ -134,7 +134,7 @@ function trackFence(fence: string, line: string, rules: Rules) {
   while (i < 3 && line[i] === ' ') {
     i++;
   }
-  if (line[i] === '<' || rules.other.nestedBlockMarker.test(line)) {
+  if (line[i] === '<' || rules.other.blockquoteStart.test(line) || rules.other.blockquoteListItemStart.test(line)) {
     return '?';
   }
   if (line[i] !== '`' && line[i] !== '~') {
@@ -613,7 +613,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               }
 
               // Only paragraph text has lazy continuation lines, so a line inside an open code fence ends the item
-              if (!this.options.pedantic && !lineIsLazy) {
+              if (!this.options.pedantic && !lineIsLazy && fence !== '?') {
                 for (const added of itemContents.slice(fenceChecked).split('\n')) {
                   fence = trackFence(fence, added, this.rules);
                 }
@@ -722,6 +722,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               }
               itemContents += '\n' + continuation;
               textChecked = itemContents.length + 1;
+              // a lazy line is paragraph text, so it can not open a fence or a container
+              fenceChecked = textChecked;
               lineIsLazy = true;
             }
 
