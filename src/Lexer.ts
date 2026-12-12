@@ -345,23 +345,30 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       return false;
     }
 
-    const linkRule = this.tokenizer.rules.inline.link;
-    for (const match of text.matchAll(this.tokenizer.rules.inline.blockSkip)) {
+    const { link, blockSkip, reflinkSearch } = this.tokenizer.rules.inline;
+    let visible = '';
+    let last = 0;
+    for (const match of text.matchAll(blockSkip)) {
       // blockSkip also matches code spans and html, and the `!` of an image is
       // left out of the match, so read the character before it.
-      if (linkRule.test(match[0]) && text.charAt(match.index - 1) !== '!') {
+      if (link.test(match[0]) && text.charAt(match.index - 1) !== '!') {
         return true;
       }
+      // Brackets in code, tags and inline images do not start nested links.
+      if (match[0].includes('[')) {
+        visible += text.slice(last, match.index) + ' ';
+        last = match.index + match[0].length;
+      }
     }
+    if (last) text = visible + text.slice(last);
 
-    for (const match of text.matchAll(this.tokenizer.rules.inline.reflinkSearch)) {
-      const match0 = match[0];
-      const refStart = match0.lastIndexOf('[');
-      if (match0.charAt(0) === '!' || !Object.hasOwn(this.tokens.links, normalizeLabel(match0.slice(refStart + 1, -1), this.options.pedantic))) {
+    // reflinkSearch captures [text][label] or the label of [label] and [label][].
+    for (const [raw, linkText, label, shortcut] of text.matchAll(reflinkSearch)) {
+      if (raw.charAt(0) === '!' || !Object.hasOwn(this.tokens.links, normalizeLabel(label ?? shortcut, this.options.pedantic))) {
         continue;
       }
       // a candidate holding a link is not a link either, so it does not count
-      if (refStart > 1 && this.linkInText(match0.slice(1, refStart - 1))) {
+      if (linkText && this.linkInText(linkText)) {
         continue;
       }
       return true;
@@ -656,24 +663,24 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // Mask out reflinks
     if (this.tokens.links && src.includes('[')) {
       const reflinkSearch = this.tokenizer.rules.inline.reflinkSearch;
-      const maskReflink = (match0: string): string => {
-        const refStart = match0.lastIndexOf('[');
-        if (!Object.hasOwn(this.tokens.links, normalizeLabel(match0.slice(refStart + 1, -1), this.options.pedantic))) {
-          return match0;
-        }
+      const maskReflink = (match0: string, text = '', label = '', shortcut = '', offset: number, source: string): string => {
+        let start = offset;
+        while (source[start - 1] === '\\') start--;
+        const image = match0[0] === '!';
+        if (!image && (offset - start) % 2) return match0;
+
+        const ref = label || shortcut;
+        const defined = Object.hasOwn(this.tokens.links, normalizeLabel(ref, this.options.pedantic));
         // CommonMark: "Links may not contain other links, at any level of
-        // nesting." A candidate whose text already holds one never becomes a
-        // link, so flattening the whole span would hide the emphasis that
-        // does still apply inside it. Mask the links it holds instead.
+        // nesting." If the outer reference is undefined or contains a link,
+        // only mask the references inside it that actually resolve.
         // Images are exempt: their text is flattened into an alt attribute.
-        if (refStart > 1 && match0.charAt(0) !== '!') {
-          const text = match0.slice(1, refStart - 1);
-          if (this.linkInText(text)) {
-            return '[' + text.replace(reflinkSearch, maskReflink)
-              + '][' + 'a'.repeat(match0.length - refStart - 2) + ']';
-          }
+        if (text.includes('[') && (!defined || (!image && this.linkInText(text)))) {
+          const opener = image ? '![' : '[';
+          return opener + text.replace(reflinkSearch, maskReflink)
+            + '][' + (defined ? 'a'.repeat(ref.length) : ref) + ']';
         }
-        return '[' + 'a'.repeat(match0.length - 2) + ']';
+        return defined ? '[' + 'a'.repeat(match0.length - 2) + ']' : match0;
       };
       maskedSrc = maskedSrc.replace(reflinkSearch, maskReflink);
     }
