@@ -406,12 +406,26 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       return this.#tokenizeInlines(src, maskedSrc, tokens, false);
     }
 
+    // Skipping a run also skips later tokenizers at its first character
+    // and every inline tokenizer at the remaining characters.
+    const canSkipUnmatchedDelimiters = hasDefaultDelimiterTokenizers
+      && !this.options.extensions?.inline?.length
+      && this.tokenizer.escape === _Tokenizer.prototype.escape
+      && this.tokenizer.tag === _Tokenizer.prototype.tag
+      && this.tokenizer.link === _Tokenizer.prototype.link
+      && this.tokenizer.reflink === _Tokenizer.prototype.reflink
+      && this.tokenizer.codespan === _Tokenizer.prototype.codespan
+      && this.tokenizer.br === _Tokenizer.prototype.br
+      && this.tokenizer.autolink === _Tokenizer.prototype.autolink
+      && this.tokenizer.url === _Tokenizer.prototype.url
+      && this.tokenizer.inlineText === _Tokenizer.prototype.inlineText;
+
     // One scan of this maskedSrc for the last emphasis, strong, and
     // strikethrough closers, shared by every opener in the pass. Popped
     // when the pass ends so the source is not retained (#4099).
     beginEmStrongDelCloserScan(this.tokenizer, maskedSrc);
     try {
-      return this.#tokenizeInlines(src, maskedSrc, tokens, hasDefaultDelimiterTokenizers);
+      return this.#tokenizeInlines(src, maskedSrc, tokens, canSkipUnmatchedDelimiters);
     } finally {
       endEmStrongDelCloserScan(this.tokenizer);
     }
