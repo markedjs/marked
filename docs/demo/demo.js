@@ -6,6 +6,7 @@ const $loadingElem = document.querySelector('#loading');
 const $mainElem = document.querySelector('#main');
 const $markdownElem = document.querySelector('#markdown');
 const $markedVerElem = document.querySelector('#markedVersion');
+const $versionStatusElem = document.querySelector('#versionStatus');
 const $optionsElem = document.querySelector('#options');
 const $outputTypeElem = document.querySelector('#outputType');
 const $inputTypeElem = document.querySelector('#inputType');
@@ -22,6 +23,7 @@ let lastInput = '';
 let inputDirty = true;
 let $activeOutputElem = null;
 let latestVersion = 'master';
+let releaseListStatus = '';
 const search = searchToObject();
 const markedVersions = {
   master: '../',
@@ -219,33 +221,32 @@ function setInitialQuickref() {
     });
 }
 
-function setInitialVersion() {
-  return fetch('https://data.jsdelivr.com/v1/package/npm/marked')
-    .then((res) => res.json())
-    .then((json) => {
-      for (const ver of json.versions) {
-        markedVersions[ver] = 'https://cdn.jsdelivr.net/npm/marked@' + ver;
-        const opt = document.createElement('option');
-        opt.textContent = ver;
-        opt.value = ver;
-        $markedVerElem.appendChild(opt);
-      }
+async function setInitialVersion() {
+  const catalog = await fetch('https://data.jsdelivr.com/v1/package/npm/marked')
+    .then((res) => res.ok ? res.json() : null)
+    .catch(() => null);
 
-      if (location.host === 'marked.js.org') {
-        latestVersion = json.tags.latest;
-      } else {
-        $markedVerElem.querySelector('option[value="master"]').textContent =
-          'This Build';
-      }
+  if (Array.isArray(catalog?.versions) && catalog.versions.length > 0) {
+    for (const ver of catalog.versions) {
+      markedVersions[ver] = 'https://cdn.jsdelivr.net/npm/marked@' + ver;
+      $markedVerElem.add(new Option(ver, ver));
+    }
+    if (location.host === 'marked.js.org' && Object.hasOwn(markedVersions, catalog.tags?.latest)) {
+      latestVersion = catalog.tags.latest;
+    }
+  } else {
+    releaseListStatus = 'Release list unavailable.';
+    $versionStatusElem.textContent =
+      search.version && !Object.hasOwn(markedVersions, search.version)
+        ? `${releaseListStatus} Opened the bundled build because version ${search.version} could not be selected.`
+        : releaseListStatus;
+  }
 
-      if (search.version && markedVersions[search.version]) {
-        $markedVerElem.value = search.version;
-        return;
-      }
-
-      $markedVerElem.value = latestVersion;
-    })
-    .then(updateVersion);
+  if (location.host !== 'marked.js.org') {
+    $markedVerElem.querySelector('option[value="master"]').textContent = 'This Build';
+  }
+  $markedVerElem.value = Object.hasOwn(markedVersions, search.version) ? search.version : latestVersion;
+  updateVersion();
 }
 
 function setInitialOptions() {
@@ -298,13 +299,14 @@ function handleInput() {
 }
 
 function handleVersionChange() {
+  $versionStatusElem.textContent = releaseListStatus;
   updateVersion();
 }
 
 function handleClearClick() {
   $markdownElem.value = '';
   $markedVerElem.value = latestVersion;
-  updateVersion();
+  handleVersionChange();
   setDefaultOptions();
 }
 
@@ -561,19 +563,24 @@ async function messageWorker(message) {
       if (markedWorker !== worker) {
         return;
       }
-      const error = (err.message || 'There was an error in the Worker').replace(/^Uncaught Error: /, '');
+      const error = (err?.message || 'There was an error in the Worker').replace(/^Uncaught Error: /, '');
       stopWorker(new Error(error));
       showWorkerError(error);
     };
   }
+  const worker = markedWorker;
   const id = ++workerMessageId;
-  markedWorker.postMessage({ ...message, id });
   if (message.task !== 'defaults') {
-    markedWorker.working = true;
+    worker.working = true;
     workerTimeout(0);
   }
   return new Promise((resolve, reject) => {
     workerPromises.set(id, { resolve, reject });
+    try {
+      worker.postMessage({ ...message, id });
+    } catch(err) {
+      worker.onerror(err);
+    }
   });
 }
 

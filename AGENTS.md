@@ -160,6 +160,7 @@ To run a single test during development:
    - Do NOT commit tests with `only: true` or `.only(...)`.
    - Run `npm run build:reset` before pushing or staging git changes if compiled files appear dirty in git status.
 5. **Pull Requests & Demo Links**:
+   - **Self-Review with `review-pr`**: Before finalizing a change or opening a PR, run the `review-pr` skill (`.agents/skills/review-pr/SKILL.md`) against your branch/diff to test and verify your changes (code quality, regex/ReDoS safety, breaking changes, test suite, spec compliance, benchmarks, and bundle size) and include the resulting checklist table in the PR description.
    - When submitting a PR that alters parsing or rendering behavior, include demo links in the PR description showing the behavior on the Marked demo page:
      `https://marked.js.org/demo/?text={markdown}&options={options}&version={version}&outputType={outputType}`
    - Query parameters (must be URL-encoded):
