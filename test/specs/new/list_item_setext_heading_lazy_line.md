@@ -27,3 +27,30 @@ lazy continuation
     item text
   ===
 lazy continuation
+
++ * a
+
+    b
+  ===
+lazy continuation
+
+- * # heading
+    b
+  ===
+lazy continuation
+
++ * >
+    quote
+  ===
+lazy continuation
+
+- *	a
+    b
+  ===
+lazy continuation
+
++ *
+  
+    item text
+  ===
+lazy continuation
