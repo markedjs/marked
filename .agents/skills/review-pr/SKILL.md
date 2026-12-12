@@ -1,11 +1,12 @@
 ---
 name: review-pr
 description: >-
-  Review pull requests in the marked repository for code bugs, regex placement
-  in src/rules.ts and recheck ReDoS safety, breaking changes (rule capture
-  group changes and extension compatibility), CLI checks (bin/ flags, I/O,
-  security, cross-platform compatibility, breaking changes, and man/marked.1.md
-  or CLI docs sync), test quality and passing status, proper test format (paired
+  Review pull requests in the marked repository for overlapping approved open
+  (unmerged) PRs covering the same fix, code bugs, regex placement in
+  src/rules.ts and recheck ReDoS safety, breaking changes (rule capture group
+  changes and extension compatibility), CLI checks (bin/ flags, I/O, security,
+  cross-platform compatibility, breaking changes, and man/marked.1.md or CLI
+  docs sync), test quality and passing status, proper test format (paired
   .md/.html in test/specs/new and unit tests only when spec tests won't work),
   benchmark and npm bundle size parity against master, duplicate CommonMark/GFM
   tests, failure of new tests on master, and output compliance against
@@ -22,7 +23,18 @@ Follow this runbook when reviewing a `marked` pull request, branch, or local dif
 1. **Identify the review target**:
    - **PR number / URL**: inspect metadata, title, and diff with `gh pr view <num>` and `gh pr diff <num>`.
    - **Local branch / working tree**: inspect against `<base>`.
-2. **Triage scope by PR type**:
+2. **Check for approved open (unmerged) PRs covering the same fix**:
+   - Query open PRs on `markedjs/marked`:
+
+     ```bash
+     gh pr list -R markedjs/marked --state open --limit 100 --json number,title,url,reviewDecision,reviews,files
+     ```
+
+   - Filter for open PRs (excluding the PR under review, if reviewing an existing PR) where `reviewDecision` is `"APPROVED"` or `reviews` includes an `"APPROVED"` review without an unresolved `"CHANGES_REQUESTED"` review. (Note: `--search "review:approved"` can also be used, though branch-protection required-review counts may omit PRs that have an approval but haven't met the required count yet.)
+   - Compare each approved open PR against the target PR/branch by title, linked issue(s), and modified files (`files`). For any candidate overlap, run `gh pr view <other-num> -R markedjs/marked` and `gh pr diff <other-num> -R markedjs/marked` to confirm whether it already covers the same bug, spec case, or feature.
+   - If an approved open PR covers the same (or substantially overlapping) fix, flag it prominently in the review report with the PR number, link, and brief comparison of approaches, and factor it into the verdict (e.g., `Needs Discussion` or `Request Changes` if duplicate/superseded).
+   - If `gh` is unavailable or the GitHub API is unreachable, explicitly report the check as **unverified / blocked**, never as `Pass`.
+3. **Triage scope by PR type**:
 
 | PR Type | Sections to Run | Sections Usually `N/A` |
 | --- | --- | --- |
@@ -32,9 +44,9 @@ Follow this runbook when reviewing a `marked` pull request, branch, or local dif
 | Types / Public API only (`Tokens.ts`, `MarkedOptions.ts`, `test/types/`) | §0–§2, §6, §8–§9 | §3–§5, §7 (unless behavior changed) |
 | Docs / CI / Build / Chore only (`docs/`, `.github/`, `man/`) | §0–§2 (`npm run test:lint` / `npm test` as applicable), §8–§9 | §3–§7 (run §6 if `package.json` `files` changed) |
 
-3. **Determine `<base>`**: prefer `upstream/master`, else `origin/master`, else `master` (verify with `git rev-parse --verify <base>`).
-4. **Record `<main-repo>`**: note the absolute path to the primary repo so `<main-repo>/.agents/skills/review-pr/scripts/` and `<main-repo>/node_modules` remain accessible even when reviewing older branches.
-5. **Create isolated worktrees in `os.tmpdir()`** (outside `<main-repo>` so they never pollute ESLint or test globs):
+4. **Determine `<base>`**: prefer `upstream/master`, else `origin/master`, else `master` (verify with `git rev-parse --verify <base>`).
+5. **Record `<main-repo>`**: note the absolute path to the primary repo so `<main-repo>/.agents/skills/review-pr/scripts/` and `<main-repo>/node_modules` remain accessible even when reviewing older branches.
+6. **Create isolated worktrees in `os.tmpdir()`** (outside `<main-repo>` so they never pollute ESLint or test globs):
    - Always create a clean detached worktree for `<base>` when running §1 `--rules`, §5, §6, or §7.
    - If reviewing a PR by number/URL without changing the user's current checkout, fetch `pull/<num>/head` and create a detached PR worktree too.
    - Fetch the remote that owns `<base>` (`git fetch upstream` if `upstream` exists, else `git fetch origin`), and pass paths via `process.argv` when creating Node junctions (safe with Windows backslashes and requires no admin rights):
@@ -236,8 +248,9 @@ Run `npm run build:reset` in `<main-repo>` if generated `lib/` or `public/` file
 
 Present a concise Markdown report in chat with these sections (do **not** post to GitHub unless the user explicitly asks):
 
-1. **Summary & Verdict**: `Approve` / `Request Changes` / `Needs Discussion`, with 1-3 sentence rationale.
+1. **Summary & Verdict**: `Approve` / `Request Changes` / `Needs Discussion`, with 1-3 sentence rationale (call out any overlapping approved open PRs with PR `#`, URL, and approach comparison when found).
 2. **Checklist**: table covering all checks (`Pass` / `Fail` / `Warn` / `N/A` + concise evidence):
+   - No approved open (unmerged) PR already covers the same fix
    - Code review (bugs, security, Marked standards)
    - Browser & runtime compatibility (`supportsLookbehind` guard for lookbehinds; no Node-only APIs in `src/`)
    - All new/modified regexes are defined in `src/rules.ts` and pass `recheck`
