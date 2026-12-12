@@ -191,3 +191,46 @@ outside
     ===
   b
 outside
+
++ > > a
+  > b
+  > ===
+outside
+
+* > > a
+  > ===
+  > ===
+outside
+
++ > a
+  >     b
+  c
+  ===
+outside
+
+* > a
+  > 	b
+  c
+  ===
+outside
+
++ *   > a
+    > ===
+outside
+
+* - a
+
+      b
+    ===
+outside
+
++ ===
+    -
+      - ===
+outside
+
+* b
+  -
+    | x
+      >
+outside
