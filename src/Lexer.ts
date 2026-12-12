@@ -6,6 +6,17 @@ import type { Token, TokensList, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
 /**
+ * Maximum nesting depth for block containers (blockquotes and lists).
+ * Block lexing recurses per nesting level, so unbounded nesting in
+ * adversarial input overflows the stack (a RangeError at roughly
+ * 2000-3000 levels in Node) instead of rendering. Beyond this depth the
+ * remaining inner content is emitted as a plain paragraph rather than
+ * recursing further. 500 is far above real-world nesting (the spec
+ * examples nest fewer than 20 deep) and keeps parser recursion safe too.
+ */
+const MAX_BLOCK_DEPTH = 500;
+
+/**
  * Block Lexer
  */
 export class _Lexer<ParserOutput = string, RendererOutput = string> {
@@ -25,6 +36,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     top: boolean;
     /** lexing the content of a block quote, whose nested markers the outermost one has expanded */
     inBlockquote: boolean;
+    /** current blockToken nesting depth (blockquotes/lists), capped in blockTokens */
+    blockDepth: number;
     /** the last block token lexed in the current block run, so a tokenizer can check the token before it */
     lastToken?: Token;
   };
@@ -50,6 +63,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       linkParenPossible: true,
       top: true,
       inBlockquote: false,
+      blockDepth: 0,
     };
 
     const rules = {
@@ -135,6 +149,22 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     if (this.options.pedantic) {
       src = src.replace(other.tabCharGlobal, '    ').replace(other.spaceLine, '');
     }
+
+    if (src && this.state.blockDepth > MAX_BLOCK_DEPTH) {
+      // Nesting is deeper than the cap: emit the remaining inner content as
+      // a paragraph instead of recursing further (see MAX_BLOCK_DEPTH).
+      const text = src.charAt(src.length - 1) === '\n' ? src.slice(0, -1) : src;
+      tokens.push({
+        type: 'paragraph',
+        raw: src,
+        text,
+        tokens: this.inline(text),
+      });
+      this.state.top = true;
+      this.state.lastToken = outerLastToken;
+      return tokens;
+    }
+    this.state.blockDepth++;
 
     let srcLength = Infinity;
     let lastParagraph: Token | undefined;
@@ -328,6 +358,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
     this.state.top = true;
     this.state.lastToken = outerLastToken;
+    this.state.blockDepth--;
     return tokens;
   }
 

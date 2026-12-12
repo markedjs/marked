@@ -2334,4 +2334,38 @@ paragraph
       assert.deepEqual(tokensA, tokensB);
     });
   });
+
+  describe('nesting depth limit', () => {
+    function blockquoteChain(tokens) {
+      let depth = 0;
+      let current = tokens[0];
+      while (current?.type === 'blockquote') {
+        depth++;
+        current = current.tokens[0];
+      }
+      return { depth, innermost: current };
+    }
+
+    it('should not throw on deeply nested blockquotes', () => {
+      const tokens = new Lexer().lex('> '.repeat(5000) + 'x\n');
+      const { depth, innermost } = blockquoteChain(tokens);
+
+      assert.strictEqual(depth, 501);
+      assert.strictEqual(innermost.type, 'paragraph');
+      assert.ok(innermost.text.startsWith('> > >'));
+    });
+
+    it('should not throw on deeply nested lists', () => {
+      assert.doesNotThrow(() => new Lexer().lex('- '.repeat(5000) + 'x\n'));
+    });
+
+    it('should keep nesting below the limit unchanged', () => {
+      const tokens = new Lexer().lex('> '.repeat(100) + 'x\n');
+      const { depth, innermost } = blockquoteChain(tokens);
+
+      assert.strictEqual(depth, 100);
+      assert.strictEqual(innermost.type, 'paragraph');
+      assert.strictEqual(innermost.text, 'x');
+    });
+  });
 });
