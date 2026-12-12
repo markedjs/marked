@@ -131,6 +131,29 @@ function skipNestedMarkers(line: string, hr: RegExp, rules: Rules) {
 }
 
 /**
+ * Number of blockquote markers after the last list item marker at the start of `line`,
+ * whether there is a list item marker, and the column after the last one
+ */
+function nestedQuotes(line: string, hr: RegExp, rules: Rules): [number, boolean, number] {
+  let block = line;
+  let quotes = 0;
+  let list = false;
+  let listEnd = 0;
+  let marker;
+  while (!hr.test(block) && (marker = rules.other.nestedBlockMarker.exec(block))) {
+    block = block.slice(marker[0].length);
+    if (marker[0].trimStart()[0] === '>') {
+      quotes++;
+    } else {
+      quotes = 0;
+      list = true;
+      listEnd = line.length - block.length;
+    }
+  }
+  return [quotes, list, listEnd];
+}
+
+/**
  * Content column of a list item starting `line`, which starts at column `col`; -1 if there is none
  */
 function nestedListContentCol(line: string, col: number, hr: RegExp, rules: Rules) {
@@ -554,6 +577,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           let nestedCol = -1;
           // Whether that nested list item has no content yet, so a blank line ends it
           let nestedEmpty = false;
+          // Number of blockquotes the paragraph text at textCol is in, inside its list item
+          let textQuotes = 0;
+          // Column the first of those blockquote markers may start at
+          let textQuoteCol = 0;
+          // Content column of the nested list item the paragraph text at textCol is directly in; 0 if there is none
+          let textItemCol = 0;
 
           // Check if following lines should be included in List Item
           while (src) {
@@ -621,12 +650,30 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   }
                   // An underline right after the item's own paragraph text (not one in a nested block) makes it a setext heading
                   endsWithSetextHeading = textCol >= 0 && textPad > 0 && !textMaybeDef && this.rules.other.listSetextUnderline.test(added);
-                  // Indented code and plain text cannot interrupt a paragraph
-                  if (textCol >= 0 && addedIndent >= 0
-                    && (addedIndent >= textCol + 4 || !this.rules.other.listTextInterrupt.test(added.slice(addedIndent)))) {
+                  const inText = textCol >= 0;
+                  // Tabs are expanded from the item's content column so that markers and text keep their columns
+                  const expanded = added.includes('\t') ? expandTabs(added, indent) : added;
+                  // An underline at the content column of the nested list item holding the paragraph ends that paragraph
+                  const nestedUnderline = textCol >= 0 && textPad === 0 && textItemCol > 0 && !textMaybeDef
+                    && expanded.search(this.rules.other.nonSpaceChar) >= textItemCol
+                    && this.rules.other.listSetextUnderline.test(expanded.slice(textItemCol));
+                  // Indented code and plain text cannot interrupt a paragraph. In a nested block
+                  // a pipe or an underline is lazy paragraph text, and indentation counts from
+                  // the container the line is in
+                  const codeCol = textPad > 0 ? textCol : nestedCol >= 0 && addedIndent >= nestedCol ? nestedCol : 0;
+                  if (textCol >= 0 && addedIndent >= 0 && !nestedUnderline
+                    && (addedIndent >= codeCol + 4 || !(textPad > 0 ? this.rules.other.listTextInterrupt : this.rules.other.nestedTextInterrupt).test(added.slice(addedIndent)))) {
+                    // A link reference definition cannot go on with an underline, so the paragraph has text
+                    if (addedIndent < codeCol + 4 && this.rules.other.listSetextUnderline.test(added.slice(addedIndent))) {
+                      textMaybeDef = false;
+                    }
                     continue;
                   }
                   textCol = -1;
+                  if (nestedUnderline) {
+                    endsWithSetextHeading = true;
+                    continue;
+                  }
                   // A line indented to a nested list item's content is in that item
                   if (addedIndent >= 0 && addedIndent < nestedCol) {
                     nestedCol = -1;
@@ -635,21 +682,34 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     nestedCol = nestedListContentCol(added, indent, this.rules.block.hr, this.rules);
                     nestedEmpty = nestedCol >= 0 && !added.replace(this.rules.other.nestedListMarker, '').trim();
                   }
-                  // Tabs are expanded from the item's content column so that markers and text keep their columns
-                  const expanded = added.includes('\t') ? expandTabs(added, indent) : added;
-                  // Text after list item or blockquote markers starts in a nested block
-                  const block = skipNestedMarkers(expanded, hrRegex, this.rules);
+                  // Text after list item or blockquote markers starts in a nested block. In a nested
+                  // list item the markers start from that item's content column
+                  const inNested = nestedCol >= 0 && expanded.search(this.rules.other.nonSpaceChar) >= nestedCol;
+                  const nestedLine = inNested ? expanded.slice(nestedCol) : expanded;
+                  const block = skipNestedMarkers(nestedLine, this.rules.block.hr, this.rules);
                   const blockIndent = block.search(this.rules.other.nonSpaceChar);
                   if (blockIndent < 0 || blockIndent > 3) {
                     continue;
                   }
                   const text = block.slice(blockIndent);
+                  const [quotes, listMarker, listEnd] = nestedQuotes(nestedLine, this.rules.block.hr, this.rules);
+                  // An underline continuing the blockquote of the paragraph ends that paragraph
+                  const quoteCol = expanded.search(this.rules.other.nonSpaceChar);
+                  if (inText && !textMaybeDef && !listMarker && quotes > 0 && quotes === textQuotes
+                    && quoteCol >= textQuoteCol && quoteCol < textQuoteCol + 4
+                    && this.rules.other.listSetextUnderline.test(text)) {
+                    endsWithSetextHeading = true;
+                    continue;
+                  }
                   // Text starting a new nested block is not after a paragraph, so a pipe or an underline in it is still paragraph text
-                  const interrupt = block === expanded ? this.rules.other.listTextInterrupt : this.rules.other.nestedTextInterrupt;
+                  const interrupt = block === expanded && nestedCol < 0 ? this.rules.other.listTextInterrupt : this.rules.other.nestedTextInterrupt;
                   if (!interrupt.test(text)) {
                     textCol = expanded.length - text.length;
                     // A link reference definition is not paragraph text, so an underline after it is text too
                     textMaybeDef = text[0] === '[';
+                    textQuotes = quotes;
+                    textQuoteCol = expanded.length - nestedLine.length + listEnd;
+                    textItemCol = quotes > 0 ? 0 : textCol;
                     // A nested block's tokenizer handles the underline as its own lazy line
                     textPad = block === expanded && nestedCol < 0 ? textCol + 4 : 0;
                   } else if ('`~<'.includes(text[0])) { // a fence or html block may hold every later line
@@ -735,6 +795,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               itemContents += '\n' + continuation;
               textChecked = itemContents.length + 1;
               lineIsLazy = true;
+              // A link reference definition cannot go on with a lazy underline, so the paragraph has text
+              if (this.rules.other.listSetextUnderline.test(nextLine)) {
+                textMaybeDef = false;
+              }
             }
 
             blankLine = !nextLine.trim();

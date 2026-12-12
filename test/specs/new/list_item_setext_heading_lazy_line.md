@@ -104,3 +104,90 @@ lazy continuation
   c
   ===
 lazy continuation
+
+- > a
+  b | c
+  d
+  ===
+outside
+
++ > a
+  ===
+  b
+  ===
+outside
+
+- > a
+  --
+  b
+  ===
+outside
+
++ * a
+  b | c
+  d
+  ===
+outside
+
+- * a
+  ===
+  b
+  ===
+outside
+
++ * a
+  --
+  b
+  ===
+outside
+
+- * a
+    b | c
+  d
+  ===
+outside
+
++ * a
+
+    b | c
+  d
+  ===
+outside
+
+- * a
+
+    ===
+  d
+  ===
+outside
+
++ * a
+
+    --
+  d
+  ===
+outside
+
+- * a
+    ===
+  b
+  ===
+outside
+
++ > a
+  > ===
+outside
+
+- * > a
+    > ===
+outside
+
++ > --
+    - --
+    ===
+outside
+
+- * > a
+    ===
+  b
+outside
