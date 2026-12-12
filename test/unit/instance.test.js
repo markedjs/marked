@@ -11,18 +11,20 @@ describe('Marked', () => {
       { name: 'undefined', value: undefined, message: 'undefined' },
       { name: 'an object', value: {}, message: '[object Object]' },
       { name: 'an Error', value: new TypeError('hook failed'), message: 'hook failed' },
+      { name: 'a frozen Error', value: new TypeError('hook failed'), message: 'hook failed', frozen: true },
     ];
     const reportMessage = '\nPlease report this to https://github.com/markedjs/marked.';
 
     for (const async of [false, true]) {
       for (const method of ['parse', 'parseInline']) {
-        for (const { name, value, message, escapedMessage = message } of cases) {
+        for (const { name, value, message, escapedMessage = message, frozen } of cases) {
           for (const silent of [false, true]) {
             it(`should handle ${name} from ${async ? 'async' : 'sync'} ${method} with silent: ${silent}`, async() => {
               // Use fresh objects because Marked appends a report message to errors.
               const thrown = value instanceof Error
                 ? new TypeError(message)
                 : (value && typeof value === 'object' ? { ...value } : value);
+              if (frozen) Object.freeze(thrown);
               const parser = new Marked({
                 async,
                 hooks: {
@@ -41,7 +43,7 @@ describe('Marked', () => {
               } else {
                 const checkError = (error) => {
                   assert.ok(error instanceof Error);
-                  assert.strictEqual(error.message, message + reportMessage);
+                  assert.strictEqual(error.message, frozen ? message : message + reportMessage);
                   if (thrown instanceof Error) {
                     assert.strictEqual(error, thrown);
                   }

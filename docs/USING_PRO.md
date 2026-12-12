@@ -47,7 +47,7 @@ You can also supply multiple `extension` objects at once.
 ```js
 marked.use(myExtension, extension2, extension3);
 
-\\ EQUIVALENT TO:
+// EQUIVALENT TO:
 
 marked.use(myExtension);
 marked.use(extension2);
@@ -290,10 +290,12 @@ Hooks are methods that hook into some part of marked. The following hooks are av
 | `postprocess(html: string): string` | Process html after marked has finished parsing. |
 | `processAllTokens(tokens: Token[]): Token[]` | Process all tokens before walk tokens. |
 | `emStrongMask(src: string): string` | Mask part of the content that should not be interpreted as Markdown em/strong delimiters. |
-| `provideLexer(): (src: string, options?: MarkedOptions) => Token[]` | Provide function to tokenize markdown. |
-| `provideParser(): (tokens: Token[], options?: MarkedOptions) => string` | Provide function to parse tokens. |
+| `provideLexer(block?: boolean): (src: string, options?: MarkedOptions) => Token[]` | Provide the function that tokenizes Markdown. |
+| `provideParser(block?: boolean): (tokens: Token[], options?: MarkedOptions) => ParserOutput` | Provide the function that parses tokens. |
 
 `marked.use()` can be called multiple times with different `hooks` functions. Each function will be called in order, starting with the function that was assigned *last*.
+
+For `provideLexer` and `provideParser`, Marked passes `true` for `parse()` and `false` for `parseInline()`. Unlike the other hooks, each provider must return a function, and Marked uses only the function returned by the most recently registered provider. To use Marked's built-in behavior, return `Lexer.lex` or `Parser.parse` for block mode and `Lexer.lexInline` or `Parser.parseInline` for inline mode.
 
 **Example:** Set options based on [front-matter](https://www.npmjs.com/package/front-matter)
 
@@ -363,17 +365,19 @@ import { marked, Lexer } from 'marked';
 
 let refLinks = {};
 
-// Override function
 function processAllTokens(tokens) {
-  refLinks = tokens.links;
+  // Inline tokens have no links map. Keep the definitions from block parsing.
+  if ('links' in tokens) {
+    refLinks = tokens.links;
+  }
   return tokens;
 }
 
-function provideLexer(src, options) {
+function provideLexer(block) {
   return (src, options) => {
     const lexer = new Lexer(options);
     lexer.tokens.links = refLinks;
-    return this.block ? lexer.lex(src) : lexer.inlineTokens(src);
+    return block ? lexer.lex(src) : lexer.inlineTokens(src);
   };
 }
 
@@ -384,6 +388,7 @@ marked.parse(`
 [test]: http://example.com
 `);
 
+console.log(marked.parseInline('[test link][test]'));
 console.log(marked.parse(`
 [test link][test]
 `));
@@ -392,6 +397,7 @@ console.log(marked.parse(`
 **Output:**
 
 ```html
+<a href="http://example.com">test link</a>
 <p><a href="http://example.com">test link</a></p>
 ```
 
@@ -416,6 +422,38 @@ console.log(marked.parse(`_The formula is $a_ b=c_ d$._`));
 <p><em>The formula is $a_ b=c_ d$.</em></p>
 ```
 
+**Example:** Return HTML paired with each top-level token
+
+```js
+import { Marked, Parser } from 'marked';
+
+const marked = new Marked({
+  hooks: {
+    provideParser(block) {
+      if (!block) return Parser.parseInline;
+
+      return (tokens, options) => {
+        const parser = new Parser(options);
+        return tokens.map((token) => ({
+          type: token.type,
+          html: parser.parse([token]),
+        }));
+      };
+    },
+  },
+});
+
+console.log(marked.parse('# Title'));
+console.log(marked.parseInline('**bold**'));
+```
+
+**Output:**
+
+```text
+[ { type: 'heading', html: '<h1>Title</h1>\n' } ]
+<strong>bold</strong>
+```
+
 ***
 
 <h2 id="extensions">Custom Extensions : <code>extensions</code></h2>
@@ -426,7 +464,7 @@ You may supply an `extensions` array to the `options` object. This array can con
 <dt><code><strong>name</strong></code></dt>
 <dd>A string used to identify the token that will be handled by this extension.
 
-If the name matches an existing extension name, or an existing method in the tokenizer/renderer methods listed above, they will override the previously assigned behavior, with priority on the extension that was assigned **last**. An extension can return `false` to fall back to the previous behavior.</dd>
+Renderer extensions for the same token name are tried in reverse registration order. Returning `false` passes the token to the previous renderer, or to the built-in renderer if the token has one.</dd>
 
 <dt><code><strong>level</strong></code></dt>
 <dd>A string to determine when to run the extension tokenizer. Must be equal to 'block' or 'inline'.
@@ -438,10 +476,14 @@ An **inline-level** extension will be handled inside each block-level token, bef
 <dt><code><strong>start</strong>(<i>string</i> src)</code></dt>
 <dd>A function that returns the index of the next potential start of the custom token.
 
-The index can be the result of a <code>src.match().index</code>, or even a simple <code>src.indexOf()</code>. Marked will use this function to ensure that it does not skip over any text that should be part of the custom token.</dd>
+The index can come from a match's <code>index</code> property or from <code>src.indexOf()</code>. Return <code>-1</code> or <code>undefined</code> if there is no match.
+
+<code>start</code> is a hint for where to stop consuming a paragraph (for block extensions) or plain text (for inline extensions) so Marked can try the extension tokenizer. It does not split other built-in tokens, such as fenced code blocks or inline code spans.</dd>
 
 <dt><code><strong>tokenizer</strong>(<i>string</i> src, <i>array</i> tokens)</code></dt>
 <dd>A function that reads string of Markdown text and returns a generated token. The token pattern should be found at the beginning of the <code>src</code> string. Accordingly, if using a Regular Expression to detect a token, it should be anchored to the string start (`^`). The <code>tokens</code> parameter contains the array of tokens that have been generated by the lexer up to that point, and can be used to access the previous token, for instance.
+
+At each level, Marked tries custom tokenizers in reverse registration order, even when their names differ. The first one that returns a token wins. Return nothing to let Marked try the next tokenizer.
 
 The return value should be an object with the following parameters:
 
@@ -654,7 +696,7 @@ The parser takes tokens as input and calls the renderer functions.
 
 <h2 id="extend">Access to Lexer and Parser</h2>
 
-You also have direct access to the lexer and parser if you so desire. The lexer and parser options are the same as passed to `marked.setOptions()` except they have to be full options objects, they don't get merged with the current or default options.
+You can also call the lexer and parser directly. When you omit the options argument, they use the current Marked defaults. If you pass an options object, it replaces those defaults for that call. To override one option while keeping the current defaults, spread `marked.defaults` first: `{ ...marked.defaults, breaks: true }`.
 
 ``` js
 const tokens = marked.lexer(markdown, options);

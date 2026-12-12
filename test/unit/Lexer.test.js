@@ -1807,6 +1807,17 @@ paragraph
         });
       });
 
+      it('closerless emphasis run inside inline raw html stays one text token', () => {
+        expectInlineTokens({
+          md: '<code>a_b*c~d > 1</code>',
+          tokens: [
+            { type: 'html', raw: '<code>', inLink: false, inRawBlock: true, block: false, text: '<code>' },
+            { type: 'text', raw: 'a_b*c~d > 1', text: 'a_b*c~d > 1', escaped: true },
+            { type: 'html', raw: '</code>', inLink: false, inRawBlock: false, block: false, text: '</code>' },
+          ],
+        });
+      });
+
       it('link', () => {
         expectInlineTokens({
           md: '[link](https://example.com)',
