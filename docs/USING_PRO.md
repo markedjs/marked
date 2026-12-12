@@ -278,6 +278,30 @@ console.log(marked.parse('# heading 2\n\n## heading 3'));
 <h3>heading 3</h3>
 ```
 
+**Example:** Changing the text of regular links and autolinks.
+
+The default renderer uses a regular link's child tokens for its label. For an autolink such as `<help@example.com>` or a bare GFM URL, it uses the link token's own `text`. Check `token.autolink` as well as `token.type === 'text'` to handle both.
+
+```js
+import { Marked } from 'marked';
+
+const md = new Marked({
+  walkTokens(token) {
+    if (token.type === 'text' || token.autolink) {
+      token.text = token.text.replace('help@example.com', 'Contact us');
+    }
+  }
+});
+
+console.log(md.parseInline('[help@example.com](mailto:help@example.com) or <help@example.com>'));
+```
+
+**Output:**
+
+```html
+<a href="mailto:help@example.com">Contact us</a> or <a href="mailto:help@example.com">Contact us</a>
+```
+
 ***
 
 <h2 id="hooks">Hooks : <code>hooks</code></h2>
