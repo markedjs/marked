@@ -215,8 +215,6 @@ interface EmStrongDelCloserHintFrame {
   lastPossibleEmStrongCloserIndex: LastPossibleEmStrongCloserIndex;
   /** Last `~` run that can close strikethrough. `-1` if none. */
   lastPossibleDelCloserIndex: number;
-  /** End index of the most recent `[A-Za-z0-9._+-]+` run that failed GFM email autolink matching. */
-  noEmailBefore: number;
 }
 
 /**
@@ -266,7 +264,6 @@ function scanLastPossibleEmStrongDelClosers(src: string): EmStrongDelCloserHintF
     maskedSrc: src,
     lastPossibleEmStrongCloserIndex,
     lastPossibleDelCloserIndex,
-    noEmailBefore: -1,
   };
 }
 
@@ -328,38 +325,6 @@ export function cachedLastPossibleDelCloserIndex(tokenizer: object, maskedSrc: s
 
 function isAsciiAlphaNum(c: number): boolean {
   return (c > 47 && c < 58) || (c > 64 && c < 91) || (c > 96 && c < 123);
-}
-
-/**
- * Return true when `src` lies inside a `[A-Za-z0-9._+-]+` run that already
- * failed GFM email autolink matching in this inline pass and does not start
- * with a protocol or `www.` autolink prefix.
- */
-export function skipGfmEmail(tokenizer: object, src: string): boolean {
-  const frame = emStrongDelCloserHintStacks.get(tokenizer)?.at(-1);
-  if (!frame) return false;
-  const pos = frame.maskedSrc.length - src.length;
-  if (pos < 0 || pos >= frame.noEmailBefore) return false;
-  const p = src.slice(0, 8).toLowerCase();
-  return !p.startsWith('http://') && !p.startsWith('https://') && !p.startsWith('ftp://')
-    && !src.startsWith('www.') && !src.startsWith('mailto:') && !src.startsWith('xmpp:');
-}
-
-/**
- * Record the maximal `[A-Za-z0-9._+-]+` run at the start of `src` as containing
- * no GFM email autolink so subsequent positions in the same run skip rescanning.
- */
-export function markGfmEmailMiss(tokenizer: object, src: string): void {
-  const frame = emStrongDelCloserHintStacks.get(tokenizer)?.at(-1);
-  if (!frame) return;
-  const pos = frame.maskedSrc.length - src.length;
-  if (pos < 0 || pos < frame.noEmailBefore) return;
-  let k = 0;
-  for (; k < src.length; k++) {
-    const c = src.charCodeAt(k);
-    if (!isAsciiAlphaNum(c) && c !== 46 && c !== 95 && c !== 43 && c !== 45) break;
-  }
-  if (k > 1) frame.noEmailBefore = pos + k;
 }
 
 /**

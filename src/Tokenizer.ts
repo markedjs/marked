@@ -10,8 +10,6 @@ import {
   trimTrailingBlankLines,
   cachedLastPossibleEmStrongCloserIndex,
   cachedLastPossibleDelCloserIndex,
-  skipGfmEmail,
-  markGfmEmailMiss,
   backpedalUrl,
 } from './helpers.ts';
 import { inline } from './rules.ts';
@@ -921,7 +919,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     for (let i = 0; i < headers.length; i++) {
       item.header.push({
         text: headers[i],
-        tokens: headers[i] ? this.lexer.inline(headers[i]) : [],
+        tokens: this.lexer.inline(headers[i]),
         header: true,
         align: item.align[i],
       });
@@ -931,7 +929,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       item.rows.push(splitCells(row, item.header.length).map((cell, i) => {
         return {
           text: cell,
-          tokens: cell ? this.lexer.inline(cell) : [],
+          tokens: this.lexer.inline(cell),
           header: false,
           align: item.align[i],
         };
@@ -1378,10 +1376,6 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   url(src: string): Tokens.Link | undefined {
-    const isDefaultUrl = this.rules.inline.url === inline.gfm.url;
-    if (isDefaultUrl && skipGfmEmail(this, src)) {
-      return;
-    }
     let cap;
     if (cap = this.rules.inline.url.exec(src)) {
       let text, href;
@@ -1420,8 +1414,6 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           },
         ],
       };
-    } else if (isDefaultUrl) {
-      markGfmEmailMiss(this, src);
     }
   }
 
