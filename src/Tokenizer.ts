@@ -278,17 +278,24 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   blockquote(src: string): Tokens.Blockquote | undefined {
     const cap = this.rules.block.blockquote.exec(src);
     if (cap) {
-      let lines = rtrim(cap[0], '\n').split('\n');
-      let raw = '';
-      let text = '';
+      const lines = rtrim(cap[0], '\n').split('\n');
+      // Remaining lines are tracked with an offset instead of repeatedly
+      // slicing the array, which copied every remaining line on each chunk
+      // and made long blockquotes quadratic.
+      let lineStart = 0;
+      // Raw and text are collected as parts and joined once at the end:
+      // concatenating the growing strings per chunk makes long blockquotes
+      // quadratic once the engine keeps flattening the cons strings.
+      const rawParts: string[] = [];
+      const textParts: string[] = [];
       const tokens: Token[] = [];
 
-      while (lines.length > 0) {
+      while (lineStart < lines.length) {
         let inBlockquote = false;
         const currentLines = [];
 
         let i;
-        for (i = 0; i < lines.length; i++) {
+        for (i = lineStart; i < lines.length; i++) {
           // get lines up to a continuation
           if (this.rules.other.blockquoteStart.test(lines[i])) {
             currentLines.push(lines[i]);
@@ -299,7 +306,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
             break;
           }
         }
-        lines = lines.slice(i);
+        lineStart = i;
 
         const currentRaw = currentLines.join('\n');
         // expandBlockquoteTabs needs the marker's column, which is unknown inside a list item
@@ -325,8 +332,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           // precede setext continuation with 4 spaces so it isn't a setext
           .replace(this.rules.other.blockquoteSetextReplace, '\n    $1')
           .replace(this.rules.other.blockquoteSetextReplace2, '');
-        raw = raw ? `${raw}\n${currentRaw}` : currentRaw;
-        text = text ? `${text}\n${currentText}` : currentText;
+        rawParts.push(currentRaw);
+        textParts.push(currentText);
 
         // parse blockquote lines as top level tokens
         // merge paragraphs if this is a continuation
@@ -340,7 +347,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         this.lexer.state.inBlockquote = outerInBlockquote;
 
         // if there is no continuation then we are done
-        if (lines.length === 0) {
+        if (lineStart >= lines.length) {
           break;
         }
 
@@ -365,7 +372,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           // nested blockquote, which already had one '>' marker stripped, so
           // strip one marker from them too. Otherwise a restated marker after a
           // lazy line is re-parsed as a spurious deeper blockquote.
-          const continuation = lines.join('\n');
+          const continuation = lines.slice(lineStart).join('\n');
           const newText = oldToken.raw + trailingRaw + '\n' + continuation.replace(this.rules.other.blockquoteSetextReplace2, '');
           this.lexer.state.inBlockquote = true;
           this.lexer.state.lastToken = tokens[lastTokenIndex - 1];
@@ -379,23 +386,25 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           // lexer can still tokenize them (paragraph, next blockquote, etc.).
           const leftover = newText.substring(newToken.raw.length).replace(/^\n/, '');
           const leftoverCount = leftover ? leftover.split('\n').length : 0;
-          const consumed = leftoverCount ? lines.slice(0, -leftoverCount) : lines;
-          if (consumed.length > 0) {
-            raw = `${raw}\n${consumed.join('\n')}`;
+          const consumedCount = Math.max(0, lines.length - lineStart - leftoverCount);
+          if (consumedCount > 0) {
+            rawParts.push(lines.slice(lineStart, lineStart + consumedCount).join('\n'));
           }
-          text = text.substring(0, text.length - trailingRaw.length - oldToken.text.length) + newToken.text;
+          const joinedText = textParts.join('\n');
+          textParts.length = 0;
+          textParts.push(joinedText.substring(0, joinedText.length - trailingRaw.length - oldToken.text.length) + newToken.text);
 
           // A leftover line that starts with '>' still belongs to this
           // blockquote; any other leftover line ends it.
-          lines = lines.slice(consumed.length);
-          if (lines.length > 0 && this.rules.other.blockquoteStart.test(lines[0])) {
+          lineStart += consumedCount;
+          if (lineStart < lines.length && this.rules.other.blockquoteStart.test(lines[lineStart])) {
             continue;
           }
           break;
         } else if (lastToken?.type === 'list') {
           // include continuation in nested list
           const oldToken = lastToken as Tokens.List;
-          const newText = oldToken.raw + trailingRaw + '\n' + lines.join('\n');
+          const newText = oldToken.raw + trailingRaw + '\n' + lines.slice(lineStart).join('\n');
           // Re-lex within this blockquote, not after the outer block run's lastToken
           this.lexer.state.inBlockquote = true;
           this.lexer.state.lastToken = tokens[lastTokenIndex - 1];
@@ -412,15 +421,15 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
             ? newText.slice(replayedLength + 1, newToken.raw.length).split('\n').length
             : 0;
           if (consumedCount > 0) {
-            const consumed = lines.slice(0, consumedCount).join('\n');
-            raw = `${raw}\n${consumed}`;
-            text = `${text}\n${consumed}`;
+            const consumed = lines.slice(lineStart, lineStart + consumedCount).join('\n');
+            rawParts.push(consumed);
+            textParts.push(consumed);
           }
-          lines = lines.slice(consumedCount);
+          lineStart += consumedCount;
 
           // A lazy line the list did not take is not a paragraph continuation,
           // e.g. after an empty list item, so it ends the blockquote.
-          if (lines.length > 0 && !this.rules.other.blockquoteStart.test(lines[0])) {
+          if (lineStart < lines.length && !this.rules.other.blockquoteStart.test(lines[lineStart])) {
             break;
           }
           continue;
@@ -429,9 +438,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
       return {
         type: 'blockquote',
-        raw,
+        raw: rawParts.join('\n'),
         tokens,
-        text,
+        text: textParts.join('\n'),
       };
     }
   }
