@@ -203,7 +203,14 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
     return `<del>${this.parser.parseInline(tokens)}</del>` as RendererOutput;
   }
 
-  link({ href, title, text, tokens, autolink }: Tokens.Link): RendererOutput {
+  link({ raw, href, title, text, tokens, autolink }: Tokens.Link): RendererOutput {
+    // Use the edited text child unless the extension renamed the link itself.
+    if (autolink && tokens?.length === 1 && tokens[0].type === 'text' && tokens[0].text !== text) {
+      const original = raw?.startsWith('<') ? raw.slice(1, -1) : raw;
+      if (text === original) {
+        text = tokens[0].text;
+      }
+    }
     // References are not resolved inside an autolink, so every `&` there is
     // literal. Elsewhere only an `&` that cannot start one needs escaping.
     const parsedText = autolink
