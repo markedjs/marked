@@ -496,11 +496,11 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           while (runEnd < src.length && src.charCodeAt(runEnd) === firstChar.charCodeAt(0)) runEnd++;
           const raw = src.substring(0, runEnd);
           const lastToken = tokens.at(-1);
-          if (lastToken?.type === 'text' && !lastToken.escaped) {
+          if (lastToken?.type === 'text' && Boolean(lastToken.escaped) === this.state.inRawBlock) {
             lastToken.raw += raw;
             lastToken.text += raw;
           } else {
-            tokens.push({ type: 'text', raw, text: raw, escaped: false } as Tokens.Text);
+            tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock } as Tokens.Text);
           }
           src = src.substring(runEnd);
           prevChar = firstChar;
@@ -515,11 +515,11 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           while (runEnd < src.length && src.charCodeAt(runEnd) === 126 /* ~ */) runEnd++;
           const raw = src.substring(0, runEnd);
           const lastToken = tokens.at(-1);
-          if (lastToken?.type === 'text' && !lastToken.escaped) {
+          if (lastToken?.type === 'text' && Boolean(lastToken.escaped) === this.state.inRawBlock) {
             lastToken.raw += raw;
             lastToken.text += raw;
           } else {
-            tokens.push({ type: 'text', raw, text: raw, escaped: false } as Tokens.Text);
+            tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock } as Tokens.Text);
           }
           src = src.substring(runEnd);
           prevChar = firstChar;
@@ -619,7 +619,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * emphasis can open and close in it. A tag may also run past the first `>`,
    * as in `<a title=">">`, so mask the whole tag.
    */
-  #maskBlocks(src: string): string {
+  #maskBlocks(src: string, originalSrc: string): string {
     const { blockSkip, tag, autolink } = this.tokenizer.rules.inline;
     let masked = '';
     let last = 0;
@@ -629,7 +629,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       const start = match.index + (match[2] ? match[2].length : 0);
       let end = match.index + match[0].length;
       if (src.charAt(start) === '<') {
-        const rest = src.slice(start);
+        // Escape placeholders must not extend an autolink past its real end.
+        const rest = originalSrc.slice(start);
         const html = tag.exec(rest) || autolink.exec(rest);
         if (!html) {
           blockSkip.lastIndex = start + 1;
@@ -694,7 +695,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     });
 
     // Mask out other blocks
-    maskedSrc = this.#maskBlocks(maskedSrc);
+    maskedSrc = this.#maskBlocks(maskedSrc, src);
 
     // Mask out blocks from extensions
     maskedSrc = this.options.hooks?.emStrongMask?.call({ lexer: this }, maskedSrc) ?? maskedSrc;

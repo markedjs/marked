@@ -250,34 +250,42 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
           }
           const prevHook = hooks[hooksProp] as UnknownFunction;
           if (_Hooks.passThroughHooks.has(prop)) {
+            const respectAsync = _Hooks.passThroughHooksRespectAsync.has(prop);
             // @ts-expect-error cannot type hook function dynamically
-            hooks[hooksProp] = (arg: unknown) => {
-              if (hooks.options.async && _Hooks.passThroughHooksRespectAsync.has(prop)) {
+            hooks[hooksProp] = function(this: _Hooks<ParserOutput, RendererOutput> | { lexer: _Lexer<ParserOutput, RendererOutput> }, arg: unknown) {
+              // emStrongMask is called with a lexer receiver.
+              const context = (this && typeof this === 'object'
+                ? 'options' in this && this.options
+                  ? this
+                  : 'lexer' in this ? this.lexer?.options?.hooks : undefined
+                : undefined) ?? hooks;
+              if (respectAsync && context.options.async) {
                 return (async() => {
-                  const ret = await hooksFunc.call(hooks, arg);
-                  return prevHook.call(hooks, ret);
+                  const ret = await hooksFunc.call(context, arg);
+                  return prevHook.call(context, ret);
                 })();
               }
 
-              const ret = hooksFunc.call(hooks, arg);
-              return prevHook.call(hooks, ret);
+              const ret = hooksFunc.call(context, arg);
+              return prevHook.call(context, ret);
             };
           } else {
             // @ts-expect-error cannot type hook function dynamically
-            hooks[hooksProp] = (...args: unknown[]) => {
-              if (hooks.options.async) {
+            hooks[hooksProp] = function(this: _Hooks<ParserOutput, RendererOutput>, ...args: unknown[]) {
+              const context = this && typeof this === 'object' && this.options ? this : hooks;
+              if (context.options.async) {
                 return (async() => {
-                  let ret = await hooksFunc.apply(hooks, args);
+                  let ret = await hooksFunc.apply(context, args);
                   if (ret === false) {
-                    ret = await prevHook.apply(hooks, args);
+                    ret = await prevHook.apply(context, args);
                   }
                   return ret;
                 })();
               }
 
-              let ret = hooksFunc.apply(hooks, args);
+              let ret = hooksFunc.apply(context, args);
               if (ret === false) {
-                ret = prevHook.apply(hooks, args);
+                ret = prevHook.apply(context, args);
               }
               return ret;
             };
@@ -348,6 +356,11 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
       }
 
       if (opt.hooks) {
+        // Keep the per-call state of standard hooks across awaits. Custom
+        // subclasses may use private fields on their original instance.
+        if ((opt.async || opt.hooks !== this.defaults.hooks) && Object.getPrototypeOf(opt.hooks) === _Hooks.prototype) {
+          opt.hooks = Object.assign(Object.create(_Hooks.prototype), opt.hooks) as _Hooks<ParserOutput, RendererOutput>;
+        }
         opt.hooks.options = opt;
         opt.hooks.block = blockType;
       }
@@ -396,16 +409,22 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
   private onError(silent: boolean, async: boolean) {
     return (error: unknown): string | Promise<string> => {
       const e = error instanceof Error ? error : new Error(String(error));
-      e.message += '\nPlease report this to https://github.com/markedjs/marked.';
+      const message = e.message + '\nPlease report this to https://github.com/markedjs/marked.';
 
       if (silent) {
         const msg = '<p>An error occurred:</p><pre>'
-          + escapeHtmlEntities(e.message + '', true)
+          + escapeHtmlEntities(message, true)
           + '</pre>';
         if (async) {
           return Promise.resolve(msg);
         }
         return msg;
+      }
+
+      try {
+        e.message = message;
+      } catch {
+        // A read-only message must not replace the original error.
       }
 
       if (async) {
