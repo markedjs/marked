@@ -155,9 +155,10 @@ const _htmlInterrupt = edit(' {0,3}(?:</?(?:tag)(?:[ \\t]+|\\n|/?>)|<(?:(?:scrip
 // The underline may end with spaces or tabs (CommonMark §4.3). Internal
 // spaces or tabs still fail to match, and more than three spaces of indent
 // still do not.
-const lheadingCore = /^(?!bull |blockCode|fences|blockquote|heading|html|table)((?:.|\n(?![ \t]*\n|bull |fences|blockquote|heading|hr|html|table))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
-const createLheading = (headingInterruptRegex: RegExp) => edit(lheadingCore)
-  .replace(/bull/g, bullet) // lists can interrupt
+const lheadingCore = /^(?!bull |blockCode|fences|blockquote|heading|html|table)((?:.|\n(?![ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html|table))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
+const createLheading = (headingInterruptRegex: RegExp, listInterrupt: RegExp = other.listInterruptsParagraph) => edit(lheadingCore)
+  .replace('listInterrupt', listInterrupt) // a list interrupts only where its marker can start a list
+  .replace(/bull/g, bullet) // a list can start a block with any number
   .replace(/blockCode/g, /(?: {4}| {0,3}\t)/) // indented code can start a block but cannot interrupt a paragraph
   .replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/) // fenced code blocks can interrupt
   .replace(/blockquote/g, / {0,3}>/) // blockquote can interrupt
@@ -168,7 +169,8 @@ const createLheading = (headingInterruptRegex: RegExp) => edit(lheadingCore)
   .getRegex();
 const lheading = createLheading(headingInterrupt);
 const lheadingGfm = edit(lheadingCore)
-  .replace(/bull/g, bullet) // lists can interrupt
+  .replace('listInterrupt', other.listInterruptsParagraph) // a list interrupts only where its marker can start a list
+  .replace(/bull/g, bullet) // a list can start a block with any number
   .replace(/blockCode/g, /(?: {4}| {0,3}\t)/) // indented code can start a block but cannot interrupt a paragraph
   .replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/) // fenced code blocks can interrupt
   .replace(/blockquote/g, / {0,3}>/) // blockquote can interrupt
@@ -301,7 +303,7 @@ const blockGfm: Record<BlockKeys, RegExp> = {
  */
 
 const legacyHeadingInterrupt = / {0,3}#{1,6}(?:\s|$)/;
-const legacyLheading = createLheading(legacyHeadingInterrupt);
+const legacyLheading = createLheading(legacyHeadingInterrupt, /bull /);
 
 const blockPedantic: Record<BlockKeys, RegExp> = {
   ...blockNormal,
