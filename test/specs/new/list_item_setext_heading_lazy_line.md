@@ -1,0 +1,236 @@
+- Title
+  =====
+text after the list
+
+* Title
+  --
+text after the list
+
+1. two
+   lines
+   ===
+text after the list
+
+- # heading
+  ===
+lazy continuation
+
++ [a]: /url
+  ===
+lazy continuation
+
+* > quote
+  ===
+lazy continuation
+
+- *
+    item text
+  ===
+lazy continuation
+
++ * a
+
+    b
+  ===
+lazy continuation
+
+- * # heading
+    b
+  ===
+lazy continuation
+
++ * >
+    quote
+  ===
+lazy continuation
+
+- *	a
+    b
+  ===
+lazy continuation
+
++ *
+  
+    item text
+  ===
+lazy continuation
+
+- *	a
+  b
+  ===
+lazy continuation
+
++ * a	b
+  c
+  ===
+lazy continuation
+
+- >	a
+  b
+  ===
+lazy continuation
+
++ > a	b
+  c
+  ===
+lazy continuation
+
+- * a | b
+  c
+  ===
+lazy continuation
+
++ * ===
+  c
+  ===
+lazy continuation
+
+- * --
+  c
+  ===
+lazy continuation
+
++ > a | b
+  c
+  ===
+lazy continuation
+
+- > ===
+  c
+  ===
+lazy continuation
+
++ > --
+  c
+  ===
+lazy continuation
+
+- > a
+  b | c
+  d
+  ===
+outside
+
++ > a
+  ===
+  b
+  ===
+outside
+
+- > a
+  --
+  b
+  ===
+outside
+
++ * a
+  b | c
+  d
+  ===
+outside
+
+- * a
+  ===
+  b
+  ===
+outside
+
++ * a
+  --
+  b
+  ===
+outside
+
+- * a
+    b | c
+  d
+  ===
+outside
+
++ * a
+
+    b | c
+  d
+  ===
+outside
+
+- * a
+
+    ===
+  d
+  ===
+outside
+
++ * a
+
+    --
+  d
+  ===
+outside
+
+- * a
+    ===
+  b
+  ===
+outside
+
++ > a
+  > ===
+outside
+
+- * > a
+    > ===
+outside
+
++ > --
+    - --
+    ===
+outside
+
+- * > a
+    ===
+  b
+outside
+
++ > > a
+  > b
+  > ===
+outside
+
+* > > a
+  > ===
+  > ===
+outside
+
++ > a
+  >     b
+  c
+  ===
+outside
+
+* > a
+  > 	b
+  c
+  ===
+outside
+
++ *   > a
+    > ===
+outside
+
+* - a
+
+      b
+    ===
+outside
+
++ ===
+    -
+      - ===
+outside
+
+* b
+  -
+    | x
+      >
+outside

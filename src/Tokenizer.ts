@@ -120,14 +120,42 @@ function indentCodeCompensation(raw: string, text: string, rules: Rules, canExpa
     .join('\n');
 }
 
-// Drop the list item and blockquote markers that open nested blocks at the start of a line
-function skipNestedMarkers(line: string, hr: RegExp, rules: Rules) {
+/**
+ * Drop the list item and blockquote markers that open nested blocks at the start of a line.
+ * Also gives the number of blockquote markers after the last list item marker and the
+ * content column of that list item; -1 if there is none
+ */
+function skipNestedMarkers(line: string, hr: RegExp, rules: Rules): [string, number, number] {
   let block = line;
+  let quotes = 0;
+  let itemCol = -1;
   let marker;
   while (!hr.test(block) && (marker = rules.other.nestedBlockMarker.exec(block))) {
     block = block.slice(marker[0].length);
+    if (marker[0].trimStart()[0] === '>') {
+      quotes++;
+    } else {
+      quotes = 0;
+      // Up to four spaces after the marker belong to it unless the item starts with indented code
+      const padding = block.search(rules.other.nonSpaceChar);
+      itemCol = line.length - block.length + (padding > 0 && padding < 4 ? padding : 0);
+    }
   }
-  return block;
+  return [block, quotes, itemCol];
+}
+
+/**
+ * Content column of a list item starting `line`, which starts at column `col`; -1 if there is none
+ */
+function nestedListContentCol(line: string, col: number, hr: RegExp, rules: Rules) {
+  const marker = hr.test(line) ? null : rules.other.nestedListMarker.exec(line);
+  if (!marker) {
+    return -1;
+  }
+  const markerEnd = marker[1].length;
+  const padding = expandTabs(marker[2], col + markerEnd).length;
+  // An empty item or one starting with indented code has its content one space after the marker
+  return markerEnd + (padding < 1 || padding > 4 || !line.slice(marker[0].length).trim() ? 1 : padding);
 }
 
 function isLabelEndInsideToken(src: string, label: string, labelStart: number, rules: Rules) {
@@ -532,6 +560,20 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           let textPad = 0;
           // Where the lines of itemContents not yet checked for textCol start
           let textChecked = 0;
+          // Whether the item's last line is the underline of a setext heading
+          let endsWithSetextHeading = false;
+          // Whether the paragraph text at textCol may start with a link reference definition
+          let textMaybeDef = false;
+          // Content column of the nested list item the checked lines are in; -1 if there is none
+          let nestedCol = -1;
+          // Whether that nested list item has no content yet, so a blank line ends it
+          let nestedEmpty = false;
+          // Number of blockquotes the paragraph text at textCol is in, inside its list item
+          let textQuotes = 0;
+          // Column the first of those blockquote markers may start at
+          let textQuoteCol = 0;
+          // Content column of the nested list item the paragraph text at textCol is directly in; 0 if there is none
+          let textItemCol = 0;
 
           // Check if following lines should be included in List Item
           while (src) {
@@ -590,25 +632,90 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               if (textCol > -2 && textChecked <= itemContents.length) {
                 for (const added of itemContents.slice(textChecked).split('\n')) {
                   const addedIndent = added.search(this.rules.other.nonSpaceChar);
-                  // Indented code and plain text cannot interrupt a paragraph
-                  if (textCol >= 0 && addedIndent >= 0
-                    && (addedIndent >= textCol + 4 || !this.rules.other.listTextInterrupt.test(added.slice(addedIndent)))) {
+                  if (addedIndent < 0) {
+                    if (nestedEmpty) {
+                      nestedCol = -1;
+                    }
+                  } else {
+                    nestedEmpty = false;
+                  }
+                  // An underline right after the item's own paragraph text (not one in a nested block) makes it a setext heading, which ends it
+                  endsWithSetextHeading = textCol >= 0 && textPad > 0 && !textMaybeDef && this.rules.other.listSetextUnderline.test(added);
+                  if (endsWithSetextHeading) {
+                    textCol = -1;
+                    continue;
+                  }
+                  const lastTextCol = textCol;
+                  // Tabs are expanded from the item's content column so that markers and text keep their columns
+                  const expanded = added.includes('\t') ? expandTabs(added, indent) : added;
+                  // An underline at the content column of the nested list item holding the paragraph ends that paragraph
+                  const nestedUnderline = textCol >= 0 && textPad === 0 && textItemCol > 0 && !textMaybeDef
+                    && addedIndent >= textItemCol
+                    && this.rules.other.listSetextUnderline.test(expanded.slice(textItemCol));
+                  // Indented code and plain text cannot interrupt a paragraph. A pipe or an underline
+                  // left here is paragraph text, and indentation counts from the container the line is in
+                  const codeCol = !textPad && nestedCol >= 0 && addedIndent >= nestedCol ? nestedCol : 0;
+                  if (textCol >= 0 && addedIndent >= 0 && !nestedUnderline
+                    && (addedIndent >= codeCol + 4 || !this.rules.other.nestedTextInterrupt.test(added.slice(addedIndent)))) {
+                    // A link reference definition cannot go on with an underline, so the paragraph has text
+                    if (addedIndent < codeCol + 4 && this.rules.other.listSetextUnderline.test(added.slice(addedIndent))) {
+                      textMaybeDef = false;
+                    }
                     continue;
                   }
                   textCol = -1;
-                  // Text after list item or blockquote markers starts in a nested block
-                  const block = added.includes('\t') ? added : skipNestedMarkers(added, hrRegex, this.rules);
+                  if (nestedUnderline) {
+                    endsWithSetextHeading = true;
+                    continue;
+                  }
+                  // A line indented to a nested list item's content is in that item
+                  if (addedIndent >= 0 && addedIndent < nestedCol) {
+                    nestedCol = -1;
+                  }
+                  if (nestedCol < 0) {
+                    nestedCol = nestedListContentCol(added, indent, this.rules.block.hr, this.rules);
+                    nestedEmpty = nestedCol >= 0 && !added.replace(this.rules.other.nestedListMarker, '').trim();
+                  }
+                  // Text after list item or blockquote markers starts in a nested block. In a nested
+                  // list item the markers start from that item's content column
+                  const inNested = nestedCol >= 0 && addedIndent >= nestedCol;
+                  const nestedLine = inNested ? expanded.slice(nestedCol) : expanded;
+                  const [block, quotes, itemCol] = skipNestedMarkers(nestedLine, this.rules.block.hr, this.rules);
                   const blockIndent = block.search(this.rules.other.nonSpaceChar);
+                  const text = block.slice(blockIndent);
+                  // Column of the container the blockquote markers of the line start in
+                  const quoteCol = expanded.length - nestedLine.length + Math.max(itemCol, 0);
+                  // A line going on with the blockquotes of the paragraph is in that paragraph if it is indented
+                  // code, or if it lazily skips some of them and does not start another block. An underline
+                  // after all of them ends the paragraph
+                  if (lastTextCol >= 0 && itemCol < 0 && quotes > 0 && quotes <= textQuotes && blockIndent >= 0
+                    && quoteCol === textQuoteCol && addedIndent < quoteCol + 4) {
+                    if (blockIndent < 4 && quotes === textQuotes && !textMaybeDef && this.rules.other.listSetextUnderline.test(text)) {
+                      endsWithSetextHeading = true;
+                      continue;
+                    }
+                    if (blockIndent > 3 || (quotes < textQuotes && !this.rules.other.nestedTextInterrupt.test(text))) {
+                      textCol = lastTextCol;
+                      continue;
+                    }
+                  }
                   if (blockIndent < 0 || blockIndent > 3) {
                     continue;
                   }
-                  const text = block.slice(blockIndent);
-                  if (!this.rules.other.listTextInterrupt.test(text)) {
-                    textCol = added.length - text.length;
+                  // Text starting the item or a new nested block is not after a paragraph, so a pipe or an underline in it is still paragraph text
+                  const interrupt = block === expanded && nestedCol < 0 && lastTextCol >= 0 ? this.rules.other.listTextInterrupt : this.rules.other.nestedTextInterrupt;
+                  if (!interrupt.test(text)) {
+                    textCol = expanded.length - text.length;
+                    // A link reference definition is not paragraph text, so an underline after it is text too
+                    textMaybeDef = text[0] === '[';
+                    textQuotes = quotes;
+                    textQuoteCol = quoteCol;
+                    textItemCol = quotes > 0 ? 0 : quoteCol;
                     // A nested block's tokenizer handles the underline as its own lazy line
-                    textPad = block === added ? textCol + 4 : 0;
+                    textPad = block === expanded && nestedCol < 0 ? textCol + 4 : 0;
                   } else if ('`~<'.includes(text[0])) { // a fence or html block may hold every later line
                     textCol = -2;
+                    endsWithSetextHeading = false;
                     break;
                   }
                 }
@@ -621,7 +728,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               // their width depends on the column they start at.
               let lastBlock = line;
               if (!this.options.pedantic && !itemContents.includes('\n') && !line.includes('\t')) {
-                lastBlock = skipNestedMarkers(line, hrRegex, this.rules);
+                [lastBlock] = skipNestedMarkers(line, hrRegex, this.rules);
                 if (!lastBlock.trim()) { // empty list item or block quote
                   break;
                 }
@@ -645,6 +752,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   break;
                 }
                 if (hrRegex.test(lastBlock)) {
+                  break;
+                }
+                if (endsWithSetextHeading) {
                   break;
                 }
                 if (!this.options.pedantic) {
@@ -686,6 +796,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               itemContents += '\n' + continuation;
               textChecked = itemContents.length + 1;
               lineIsLazy = true;
+              // A link reference definition cannot go on with a lazy underline, so the paragraph has text
+              if (this.rules.other.listSetextUnderline.test(nextLine)) {
+                textMaybeDef = false;
+              }
             }
 
             blankLine = !nextLine.trim();
