@@ -395,7 +395,13 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         } else if (lastToken?.type === 'list') {
           // include continuation in nested list
           const oldToken = lastToken as Tokens.List;
-          const newText = oldToken.raw + trailingRaw + '\n' + lines.join('\n');
+          // Strip one blockquote marker level from the continuation lines, like
+          // the nested-blockquote branch above: oldToken.raw is already in the
+          // marker-stripped frame, so unstripped '>' lines would end the
+          // replayed list after the first item. Following items would then be
+          // lexed as separate lists, and the remaining lines re-joined and
+          // re-lexed on every chunk (quadratic).
+          const newText = oldToken.raw + trailingRaw + '\n' + lines.join('\n').replace(this.rules.other.blockquoteSetextReplace2, '');
           // Re-lex within this blockquote, not after the outer block run's lastToken
           this.lexer.state.inBlockquote = true;
           this.lexer.state.lastToken = tokens[lastTokenIndex - 1];
