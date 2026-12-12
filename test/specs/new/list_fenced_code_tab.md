@@ -217,3 +217,78 @@ sep
    </span>
 
    	x
+
+sep
+
+1. a
+    ```
+   a```
+   ```
+
+   	x
+
+sep
+
+1. a
+    ```
+       ```
+   ```
+
+   	x
+
+sep
+
+1. a
+      ```
+   abc```
+      	x
+      ```
+
+sep
+
+1. >
+   <span>
+   ```
+
+   	x
+
+sep
+
+1. > # h
+   <span>
+   ```
+
+   	x
+
+sep
+
+1. - # h
+   <span>
+   ```
+
+   	x
+
+sep
+
+1. [foo]: /url
+   <span>
+   ```
+
+   	x
+
+sep
+
+1. a
+       b
+   <span>
+   ```
+
+   	x
+
+sep
+
+1.    a
+   <span>
+   ```
+
+   	x
