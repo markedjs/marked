@@ -33,6 +33,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
   private tokenizer: _Tokenizer<ParserOutput, RendererOutput>;
 
+  /**
+   * Last character of each merged token's raw. Merges append to a
+   * paragraph/text token's raw once per blockquote/list chunk; reading the
+   * ending back with endsWith() flattens the growing cons string on every
+   * append, which makes long lazy blockquotes quadratic. See appendRaw.
+   */
+  private rawEndings: WeakMap<Token, string>;
+
   constructor(options?: MarkedOptions<ParserOutput, RendererOutput>) {
     // TokenList cannot be created in one go
     this.tokens = [] as unknown as TokensList;
@@ -70,6 +78,27 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
     }
     this.tokenizer.rules = rules;
+    this.rawEndings = new WeakMap();
+  }
+
+  /**
+   * Append `tokenRaw` to a merged token's raw, inserting a newline separator
+   * only when the raw does not already end with one (the previous endsWith
+   * check). The ending is tracked in `rawEndings` instead of being read back
+   * from the string, so appending stays O(1) as the raw grows.
+   */
+  private appendRaw(lastToken: Token, tokenRaw: string) {
+    let ending = this.rawEndings.get(lastToken);
+    if (ending === undefined) {
+      ending = lastToken.raw.charAt(lastToken.raw.length - 1);
+    }
+
+    const separator = ending === '\n' ? '' : '\n';
+    lastToken.raw += separator + tokenRaw;
+    this.rawEndings.set(
+      lastToken,
+      tokenRaw.length > 0 ? tokenRaw.charAt(tokenRaw.length - 1) : separator || ending,
+    );
   }
 
   /**
@@ -170,6 +199,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           // if there's a single \n as a spacer, it's terminating the last line,
           // so move it there so that we don't get unnecessary paragraph tags
           lastToken.raw += '\n';
+          this.rawEndings.set(lastToken, '\n');
         } else {
           tokens.push(token);
         }
@@ -182,7 +212,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         const lastToken = tokens.at(-1);
         // An indented code block cannot interrupt a paragraph.
         if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
-          lastToken.raw += (lastToken.raw.endsWith('\n') ? '' : '\n') + token.raw;
+          this.appendRaw(lastToken, token.raw);
           lastToken.text += '\n' + token.text;
           this.inlineQueue.at(-1)!.src = lastToken.text;
         } else {
@@ -238,7 +268,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         src = src.substring(token.raw.length);
         const lastToken = tokens.at(-1);
         if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
-          lastToken.raw += (lastToken.raw.endsWith('\n') ? '' : '\n') + token.raw;
+          this.appendRaw(lastToken, token.raw);
           lastToken.text += '\n' + token.raw;
           this.inlineQueue.at(-1)!.src = lastToken.text;
         } else {
@@ -291,7 +321,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         // paragraph continuation, not a new block. Keep custom paragraph
         // tokenizers' choice to emit separate paragraphs unchanged.
         if ((lastParagraphClipped || (lastToken === lastParagraph && mergeAdjacentParagraphs)) && lastToken?.type === 'paragraph') {
-          lastToken.raw += (lastToken.raw.endsWith('\n') ? '' : '\n') + token.raw;
+          this.appendRaw(lastToken, token.raw);
           lastToken.text += '\n' + token.text;
           this.inlineQueue.pop();
           this.inlineQueue.at(-1)!.src = lastToken.text;
@@ -310,7 +340,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         src = src.substring(token.raw.length);
         const lastToken = tokens.at(-1);
         if (lastToken?.type === 'text') {
-          lastToken.raw += (lastToken.raw.endsWith('\n') ? '' : '\n') + token.raw;
+          this.appendRaw(lastToken, token.raw);
           lastToken.text += '\n' + token.text;
           this.inlineQueue.pop();
           this.inlineQueue.at(-1)!.src = lastToken.text;
