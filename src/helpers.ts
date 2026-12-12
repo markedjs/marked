@@ -142,6 +142,25 @@ export function rtrim(str: string, c: string, invert?: boolean) {
   return str.slice(0, l - suffLen);
 }
 
+/**
+ * Removes trailing spaces, tabs and newlines. Only spaces and tabs make a line
+ * blank (CommonMark §2.1), so other Unicode whitespace is content that
+ * `trimEnd()` would remove. `Lexer.lex()` has already turned CR and CRLF into
+ * `\n`. Scanning back keeps this linear, where a `/[ \t\n]+$/` replace is
+ * quadratic on a long run that is not at the end.
+ */
+export function trimTrailingSpaceTabNewline(str: string) {
+  let end = str.length;
+  while (end > 0) {
+    const c = str.charCodeAt(end - 1);
+    if (c !== 32 && c !== 9 && c !== 10) {
+      break;
+    }
+    end--;
+  }
+  return str.slice(0, end);
+}
+
 export function trimTrailingBlankLines(str: string) {
   const lines = str.split('\n');
   let end = lines.length - 1;

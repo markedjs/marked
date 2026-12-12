@@ -994,6 +994,45 @@ paragraph
       });
     });
 
+    it('keeps Unicode whitespace at the end of the last item', () => {
+      expectTokens({
+        md: '- a\u00a0',
+        tokens: [
+          {
+            type: 'list',
+            raw: '- a\u00a0',
+            ordered: false,
+            start: '',
+            loose: false,
+            items: [
+              {
+                type: 'list_item',
+                raw: '- a\u00a0',
+                task: false,
+                loose: false,
+                text: 'a\u00a0',
+                tokens: [
+                  {
+                    type: 'text',
+                    raw: 'a\u00a0',
+                    text: 'a\u00a0',
+                    tokens: [
+                      {
+                        type: 'text',
+                        raw: 'a\u00a0',
+                        text: 'a\u00a0',
+                        escaped: false,
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+    });
+
     it('start', () => {
       expectTokens({
         md: `
