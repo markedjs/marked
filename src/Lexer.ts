@@ -34,12 +34,16 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   private tokenizer: _Tokenizer<ParserOutput, RendererOutput>;
 
   /**
-   * Last character of each merged token's raw. Merges append to a
-   * paragraph/text token's raw once per blockquote/list chunk; reading the
-   * ending back with endsWith() flattens the growing cons string on every
-   * append, which makes long lazy blockquotes quadratic. See appendRaw.
+   * The token most recently appended to via appendRaw, and whether its raw
+   * ended with a newline at that point. Merges append to a paragraph/text
+   * token's raw once per blockquote/list chunk; reading the ending back with
+   * endsWith() flattens the growing cons string on every append, which makes
+   * long lazy blockquotes quadratic. Only the most recent token is cached:
+   * merges only target `tokens.at(-1)`, and a cache miss falls back to
+   * endsWith() on that token's raw. See appendRaw.
    */
-  private rawEndings: WeakMap<Token, string>;
+  private lastRawToken?: Token;
+  private lastRawEndsWithNewline: boolean;
 
   constructor(options?: MarkedOptions<ParserOutput, RendererOutput>) {
     // TokenList cannot be created in one go
@@ -78,27 +82,23 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
     }
     this.tokenizer.rules = rules;
-    this.rawEndings = new WeakMap();
+    this.lastRawEndsWithNewline = false;
   }
 
   /**
    * Append `tokenRaw` to a merged token's raw, inserting a newline separator
    * only when the raw does not already end with one (the previous endsWith
-   * check). The ending is tracked in `rawEndings` instead of being read back
-   * from the string, so appending stays O(1) as the raw grows.
+   * check). The ending is tracked for the most recently appended token
+   * instead of being read back from the string, so appending stays O(1) as
+   * the raw grows.
    */
   private appendRaw(lastToken: Token, tokenRaw: string) {
-    let ending = this.rawEndings.get(lastToken);
-    if (ending === undefined) {
-      ending = lastToken.raw.charAt(lastToken.raw.length - 1);
-    }
-
-    const separator = ending === '\n' ? '' : '\n';
-    lastToken.raw += separator + tokenRaw;
-    this.rawEndings.set(
-      lastToken,
-      tokenRaw.length > 0 ? tokenRaw.charAt(tokenRaw.length - 1) : separator || ending,
-    );
+    const endsWithNewline = lastToken === this.lastRawToken
+      ? this.lastRawEndsWithNewline
+      : lastToken.raw.endsWith('\n');
+    lastToken.raw += (endsWithNewline ? '' : '\n') + tokenRaw;
+    this.lastRawToken = lastToken;
+    this.lastRawEndsWithNewline = tokenRaw.length > 0 ? tokenRaw.endsWith('\n') : true;
   }
 
   /**
@@ -199,7 +199,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           // if there's a single \n as a spacer, it's terminating the last line,
           // so move it there so that we don't get unnecessary paragraph tags
           lastToken.raw += '\n';
-          this.rawEndings.set(lastToken, '\n');
+          if (lastToken === this.lastRawToken) {
+            this.lastRawEndsWithNewline = true;
+          }
         } else {
           tokens.push(token);
         }

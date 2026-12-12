@@ -386,7 +386,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           // lexer can still tokenize them (paragraph, next blockquote, etc.).
           const leftover = newText.substring(newToken.raw.length).replace(/^\n/, '');
           const leftoverCount = leftover ? leftover.split('\n').length : 0;
-          const consumedCount = leftoverCount ? lines.length - lineStart - leftoverCount : lines.length - lineStart;
+          const consumedCount = Math.max(0, lines.length - lineStart - leftoverCount);
           if (consumedCount > 0) {
             rawParts.push(lines.slice(lineStart, lineStart + consumedCount).join('\n'));
           }
