@@ -54,3 +54,53 @@ lazy continuation
     item text
   ===
 lazy continuation
+
+- *	a
+  b
+  ===
+lazy continuation
+
++ * a	b
+  c
+  ===
+lazy continuation
+
+- >	a
+  b
+  ===
+lazy continuation
+
++ > a	b
+  c
+  ===
+lazy continuation
+
+- * a | b
+  c
+  ===
+lazy continuation
+
++ * ===
+  c
+  ===
+lazy continuation
+
+- * --
+  c
+  ===
+lazy continuation
+
++ > a | b
+  c
+  ===
+lazy continuation
+
+- > ===
+  c
+  ===
+lazy continuation
+
++ > --
+  c
+  ===
+lazy continuation

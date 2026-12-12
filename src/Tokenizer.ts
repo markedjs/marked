@@ -635,19 +635,23 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     nestedCol = nestedListContentCol(added, indent, this.rules.block.hr, this.rules);
                     nestedEmpty = nestedCol >= 0 && !added.replace(this.rules.other.nestedListMarker, '').trim();
                   }
+                  // Tabs are expanded from the item's content column so that markers and text keep their columns
+                  const expanded = added.includes('\t') ? expandTabs(added, indent) : added;
                   // Text after list item or blockquote markers starts in a nested block
-                  const block = added.includes('\t') ? added : skipNestedMarkers(added, hrRegex, this.rules);
+                  const block = skipNestedMarkers(expanded, hrRegex, this.rules);
                   const blockIndent = block.search(this.rules.other.nonSpaceChar);
                   if (blockIndent < 0 || blockIndent > 3) {
                     continue;
                   }
                   const text = block.slice(blockIndent);
-                  if (!this.rules.other.listTextInterrupt.test(text)) {
-                    textCol = added.length - text.length;
+                  // Text starting a new nested block is not after a paragraph, so a pipe or an underline in it is still paragraph text
+                  const interrupt = block === expanded ? this.rules.other.listTextInterrupt : this.rules.other.nestedTextInterrupt;
+                  if (!interrupt.test(text)) {
+                    textCol = expanded.length - text.length;
                     // A link reference definition is not paragraph text, so an underline after it is text too
                     textMaybeDef = text[0] === '[';
                     // A nested block's tokenizer handles the underline as its own lazy line
-                    textPad = block === added && nestedCol < 0 ? textCol + 4 : 0;
+                    textPad = block === expanded && nestedCol < 0 ? textCol + 4 : 0;
                   } else if ('`~<'.includes(text[0])) { // a fence or html block may hold every later line
                     textCol = -2;
                     endsWithSetextHeading = false;
