@@ -1291,15 +1291,21 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     if (!match) return;
 
     const nextChar = match[1] || '';
+    const srcStart = maskedSrc.length - src.length;
 
-    if (!nextChar || !prevChar || this.rules.inline.punctuation.exec(prevChar)) {
+    // inline.punctuation excludes `*` and `_`, and the lexer leaves prevChar
+    // unchanged after a literal `_`, so check maskedSrc for a preceding `_`.
+    if (!nextChar || !prevChar
+      || prevChar === '*' || prevChar === '_'
+      || (srcStart > 0 && maskedSrc[srcStart - 1] === '_')
+      || this.rules.inline.punctuation.exec(prevChar)) {
       // unicode Regex counts emoji as 1 char; spread into array for proper count
       const lLength = [...match[0]].length - 1;
       let rDelim, rLength, delimTotal = lLength;
 
       const endReg = this.rules.inline.delRDelim;
       const lastPossibleDelCloserIndex = cachedLastPossibleDelCloserIndex(this, maskedSrc);
-      const delCloserWindowStart = maskedSrc.length - src.length + lLength;
+      const delCloserWindowStart = srcStart + lLength;
       if (lastPossibleDelCloserIndex < delCloserWindowStart) return;
       // Clip maskedSrc to same section of string as src
       maskedSrc = maskedSrc.slice(-1 * src.length + lLength);
