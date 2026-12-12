@@ -145,18 +145,19 @@ const bullet = / {0,3}(?:[*+-]|\d{1,9}[.)])/;
 const _tag = 'address|article|aside|base|basefont|blockquote|body|caption'
   + '|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption'
   + '|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe'
-  + '|legend|li|link|main|menu|menuitem|meta|nav|noframes|ol|optgroup|option'
+  + '|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option'
   + '|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title'
   + '|tr|track|ul';
-// HTML blocks of types (1) to (6) can interrupt a paragraph, type (7) cannot
-const _htmlInterrupt = edit(' {0,3}(?:</?(?:tag)(?:[ \\t]+|\\n|/?>)|<(?:(?:script|pre|style|textarea)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)')
+// HTML blocks of types (1) to (6) can interrupt a paragraph, type (7) cannot.
+// Tag names are case-insensitive, like the html block rule above.
+const _htmlInterrupt = edit(' {0,3}(?:</?(?:tag)(?:[ \\t]+|\\n|/?>)|<(?:(?:script|pre|style|textarea)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)', 'i')
   .replace('tag', _tag)
   .getRegex();
 // The underline may end with spaces or tabs (CommonMark §4.3). Internal
 // spaces or tabs still fail to match, and more than three spaces of indent
 // still do not.
 const lheadingCore = /^(?!bull |blockCode|fences|blockquote|heading|html|table)((?:.|\n(?![ \t]*\n|bull |fences|blockquote|heading|hr|html|table))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
-const createLheading = (headingInterruptRegex: RegExp) => edit(lheadingCore)
+const createLheading = (headingInterruptRegex: RegExp) => edit(lheadingCore, 'i')
   .replace(/bull/g, bullet) // lists can interrupt
   .replace(/blockCode/g, /(?: {4}| {0,3}\t)/) // indented code can start a block but cannot interrupt a paragraph
   .replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/) // fenced code blocks can interrupt
@@ -167,7 +168,7 @@ const createLheading = (headingInterruptRegex: RegExp) => edit(lheadingCore)
   .replace(/html/g, _htmlInterrupt) // block html of types (1) to (6) can interrupt
   .getRegex();
 const lheading = createLheading(headingInterrupt);
-const lheadingGfm = edit(lheadingCore)
+const lheadingGfm = edit(lheadingCore, 'i')
   .replace(/bull/g, bullet) // lists can interrupt
   .replace(/blockCode/g, /(?: {4}| {0,3}\t)/) // indented code can start a block but cannot interrupt a paragraph
   .replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/) // fenced code blocks can interrupt
@@ -209,7 +210,7 @@ const html = edit(
   .replace('attribute', /[ \t]+[a-zA-Z:_][\w.:-]*(?:[ \t]*=[ \t]*"[^"\n]*"|[ \t]*=[ \t]*'[^'\n]*'|[ \t]*=[ \t]*[^\s"'=<>`]+)?/)
   .getRegex();
 
-const createParagraph = (listInterrupt: RegExp, headingInterruptRegex: RegExp = headingInterrupt) => edit(_paragraph)
+const createParagraph = (listInterrupt: RegExp, headingInterruptRegex: RegExp = headingInterrupt) => edit(_paragraph, 'i')
   .replace('hr', hr)
   .replace('heading', headingInterruptRegex)
   .replace('|lheading', '') // setext headings don't interrupt commonmark paragraphs
@@ -234,7 +235,7 @@ const blockquoteParagraph = createParagraph(blockquoteListInterrupt);
 // must not scan the remaining document looking for paragraph continuation.
 // Later quoted lines may continue an earlier paragraph and keep the old rule.
 const blockquoteLine = / {0,3}> ?(?:(?!blank)(paragraph)|[^\n]*)(?:\n|$)/;
-const createBlockquote = (paragraph: RegExp) => edit(/^(first)(?:next)*/)
+const createBlockquote = (paragraph: RegExp) => edit(/^(first)(?:next)*/, 'i')
   .replace('first', edit(blockquoteLine).replace('blank', /[ \t]*(?:\n|$)| {4}/).getRegex())
   .replace('next', edit(blockquoteLine).replace('blank', /[ \t]*(?:\n|$)/).getRegex())
   .replace(/paragraph/g, paragraph)
@@ -254,7 +255,7 @@ const blockNormal = {
   hr,
   html,
   lheading,
-  lheadingAfterDef: edit(lheading).replace('(?: {4}| {0,3}\\t)|', '').getRegex(),
+  lheadingAfterDef: edit(lheading, 'i').replace('(?: {4}| {0,3}\\t)|', '').getRegex(),
   list,
   newline,
   paragraph,
@@ -269,7 +270,7 @@ type BlockKeys = keyof typeof blockNormal;
  */
 
 const gfmTable = edit(gfmTableHeader
-+ '(?:\\n((?:(?! *\\n|hr|heading|blockquote|code|fences|list|html).*(?:\\n|$))*)\\n*|$)') // Cells
++ '(?:\\n((?:(?! *\\n|hr|heading|blockquote|code|fences|list|html).*(?:\\n|$))*)\\n*|$)', 'i') // Cells
   .replace('hr', hr)
   .replace('heading', headingInterrupt)
   .replace('blockquote', ' {0,3}>')
@@ -282,9 +283,9 @@ const gfmTable = edit(gfmTableHeader
 const blockGfm: Record<BlockKeys, RegExp> = {
   ...blockNormal,
   lheading: lheadingGfm,
-  lheadingAfterDef: edit(lheadingGfm).replace('(?: {4}| {0,3}\\t)|', '').getRegex(),
+  lheadingAfterDef: edit(lheadingGfm, 'i').replace('(?: {4}| {0,3}\\t)|', '').getRegex(),
   table: gfmTable,
-  paragraph: edit(_paragraph)
+  paragraph: edit(_paragraph, 'i')
     .replace('hr', hr)
     .replace('heading', headingInterrupt)
     .replace('|lheading', '') // setext headings don't interrupt commonmark paragraphs
@@ -320,7 +321,7 @@ const blockPedantic: Record<BlockKeys, RegExp> = {
   heading: /^(#{1,6})(.*)(?:\n+|$)/,
   fences: noopTest, // fences not supported
   lheading: /^(.+?)\n {0,3}(=+|-+) *(?:\n+|$)/,
-  paragraph: edit(_paragraph)
+  paragraph: edit(_paragraph, 'i')
     .replace('hr', hr)
     .replace('heading', ' *#{1,6} *[^\n]')
     .replace('|table', '')

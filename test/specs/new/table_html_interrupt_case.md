@@ -6,11 +6,11 @@
 
 | a | b |
 | - | - |
-<SPAN>
+<SPAN> x
 
 | a | b |
 | - | - |
-<META>
+<META> x
 
 | a | b |
 | - | - |
