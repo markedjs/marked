@@ -171,7 +171,11 @@ export function normalizeLabel(label: string, pedantic = false) {
   // reference have to normalize to the same key.
   // Keep the legacy pedantic whitespace handling unchanged.
   const spaces = pedantic ? other.multipleSpaceGlobal : other.multipleSpaceTabGlobal;
-  return label.trim().replace(spaces, ' ').toLowerCase().toUpperCase().toLowerCase();
+  // `.trim()` also strips non-ASCII whitespace (NBSP, EM space, ...), which
+  // modern modes keep as label content, the same rule #4259 applied to the
+  // internal runs. Strip only the spaces, tabs and line endings here.
+  const trimmed = pedantic ? label.trim() : label.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
+  return trimmed.replace(spaces, ' ').toLowerCase().toUpperCase().toLowerCase();
 }
 
 export function findClosingBracket(str: string, b: string) {
