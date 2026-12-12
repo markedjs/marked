@@ -258,7 +258,7 @@ function setInitialOptions() {
 }
 
 function setInitialOutputType() {
-  if (search.outputType) {
+  if (Array.from($panes).some(pane => pane.id === search.outputType)) {
     $outputTypeElem.value = search.outputType;
   }
 }
@@ -355,6 +355,15 @@ function setOptions(opts) {
   );
 }
 
+function decodeParameter(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    // Keep malformed input editable without losing the other permalink fields.
+    return value;
+  }
+}
+
 function searchToObject() {
   // modified from https://stackoverflow.com/a/7090123/806777
   const pairs = location.search.slice(1).split('&');
@@ -367,7 +376,7 @@ function searchToObject() {
 
     const pair = pairs[i].split('=');
 
-    obj[decodeURIComponent(pair.shift())] = decodeURIComponent(pair.join('='));
+    obj[decodeParameter(pair.shift())] = decodeParameter(pair.join('='));
   }
 
   return obj;
