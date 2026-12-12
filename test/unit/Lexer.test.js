@@ -608,6 +608,14 @@ a | b
       });
     });
 
+    it('strips markers from text when replaying lazy list continuations', () => {
+      const [token] = new Lexer().lex('> - a\nlazy\n> - b\nlazy\n');
+      assert.strictEqual(token.type, 'blockquote');
+      if (token.type === 'blockquote') {
+        assert.strictEqual(token.text, '- a\nlazy\n- b\nlazy');
+      }
+    });
+
     it('trim newline in text', () => {
       expectTokens({
         md: '> blockquote\n',
