@@ -422,6 +422,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     let keepPrevChar = false;
     let prevChar = '';
     let srcLength = Infinity;
+    let noEmailUntilLen = Infinity;
+    const isDefaultUrl = this.tokenizer.rules.inline.url === inline.gfm.url
+      && this.tokenizer.url === _Tokenizer.prototype.url;
     while (src) {
       if (src.length < srcLength) {
         srcLength = src.length;
@@ -564,10 +567,20 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // url (gfm)
-      if (!this.state.inLink && (token = this.tokenizer.url(src))) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
+      if (!this.state.inLink) {
+        if (!isDefaultUrl || src.length <= noEmailUntilLen || other.gfmUrlStart.test(src)) {
+          if (token = this.tokenizer.url(src)) {
+            src = src.substring(token.raw.length);
+            tokens.push(token);
+            continue;
+          }
+          if (isDefaultUrl && src.length <= noEmailUntilLen) {
+            const miss = other.gfmEmailRun.exec(src);
+            if (miss) {
+              noEmailUntilLen = src.length - miss[0].length;
+            }
+          }
+        }
       }
 
       // text
