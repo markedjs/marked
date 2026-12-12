@@ -208,7 +208,20 @@ interface LastPossibleEmStrongCloserIndex {
 }
 
 /**
- * Closer hints for one inline `maskedSrc`. Held only while that pass runs.
+ * Lazily computed last closing-delimiter indexes for inline HTML tags in one
+ * source string. Held only while that inline pass runs.
+ */
+export interface TagCloserHintFrame {
+  src: string;
+  currentSrc: string;
+  lastGt?: number;
+  lastCommentEnd?: number;
+  lastPiEnd?: number;
+  lastCdataEnd?: number;
+}
+
+/**
+ * Closer hints for one inline pass. Held only while that pass runs.
  */
 interface EmStrongDelCloserHintFrame {
   maskedSrc: string;
@@ -217,13 +230,15 @@ interface EmStrongDelCloserHintFrame {
   lastPossibleDelCloserIndex: number;
 }
 
+type InlineCloserHintFrame = (EmStrongDelCloserHintFrame | { maskedSrc?: undefined }) & { tag?: TagCloserHintFrame };
+
 /**
  * Hint stacks for inline passes currently running. Keyed by the tokenizer
  * instance so parses do not share frames. Nested `inlineTokens` calls push
  * a frame. The entry is removed when the outermost pass ends, so
- * `maskedSrc` is not retained once parsing returns (#4099).
+ * source strings are not retained once parsing returns (#4099).
  */
-const emStrongDelCloserHintStacks = new WeakMap<object, EmStrongDelCloserHintFrame[]>();
+const inlineCloserHintStacks = new WeakMap<object, InlineCloserHintFrame[]>();
 
 /**
  * Last indexes of `*` / `_` runs that can close emphasis or strong, and of
@@ -268,32 +283,32 @@ function scanLastPossibleEmStrongDelClosers(src: string): EmStrongDelCloserHintF
 }
 
 /**
- * Scan `maskedSrc` once for the last `*` / `_` run that can close emphasis
- * or strong and the last `~` run that can close strikethrough.
- * `endEmStrongDelCloserScan` drops this frame when the inline pass ends.
+ * Push closer hints for one inline pass onto `tokenizer`'s stack.
+ * `endInlineCloserScan` drops this frame when the inline pass ends.
  */
-export function beginEmStrongDelCloserScan(tokenizer: object, maskedSrc: string): void {
-  const frame = scanLastPossibleEmStrongDelClosers(maskedSrc);
-  const stack = emStrongDelCloserHintStacks.get(tokenizer);
+export function beginInlineCloserScan(tokenizer: object, maskedSrc?: string, tag?: TagCloserHintFrame): void {
+  const frame: InlineCloserHintFrame = maskedSrc === undefined ? {} : scanLastPossibleEmStrongDelClosers(maskedSrc);
+  frame.tag = tag;
+  const stack = inlineCloserHintStacks.get(tokenizer);
   if (stack) {
     stack.push(frame);
   } else {
-    emStrongDelCloserHintStacks.set(tokenizer, [frame]);
+    inlineCloserHintStacks.set(tokenizer, [frame]);
   }
 }
 
 /**
  * Drop the closer-hint frame for the inline pass that just finished.
- * Removing the last frame drops the tokenizer's `maskedSrc` reference.
+ * Removing the last frame drops the tokenizer's source references.
  */
-export function endEmStrongDelCloserScan(tokenizer: object): void {
-  const stack = emStrongDelCloserHintStacks.get(tokenizer);
+export function endInlineCloserScan(tokenizer: object): void {
+  const stack = inlineCloserHintStacks.get(tokenizer);
   if (!stack) {
     return;
   }
   stack.pop();
   if (stack.length === 0) {
-    emStrongDelCloserHintStacks.delete(tokenizer);
+    inlineCloserHintStacks.delete(tokenizer);
   }
 }
 
@@ -303,8 +318,8 @@ export function endEmStrongDelCloserScan(tokenizer: object): void {
  * pass's source; otherwise scans this string and discards the result.
  */
 export function cachedLastPossibleEmStrongCloserIndex(tokenizer: object, maskedSrc: string, delim: '*' | '_'): number {
-  const frame = emStrongDelCloserHintStacks.get(tokenizer)?.at(-1);
-  if (frame && frame.maskedSrc === maskedSrc) {
+  const frame = inlineCloserHintStacks.get(tokenizer)?.at(-1);
+  if (frame?.maskedSrc === maskedSrc) {
     return frame.lastPossibleEmStrongCloserIndex[delim];
   }
   return scanLastPossibleEmStrongDelClosers(maskedSrc).lastPossibleEmStrongCloserIndex[delim];
@@ -316,11 +331,46 @@ export function cachedLastPossibleEmStrongCloserIndex(tokenizer: object, maskedS
  * source; otherwise scans this string and discards the result.
  */
 export function cachedLastPossibleDelCloserIndex(tokenizer: object, maskedSrc: string): number {
-  const frame = emStrongDelCloserHintStacks.get(tokenizer)?.at(-1);
-  if (frame && frame.maskedSrc === maskedSrc) {
+  const frame = inlineCloserHintStacks.get(tokenizer)?.at(-1);
+  if (frame?.maskedSrc === maskedSrc) {
     return frame.lastPossibleDelCloserIndex;
   }
   return scanLastPossibleEmStrongDelClosers(maskedSrc).lastPossibleDelCloserIndex;
+}
+
+export function activeTagCloserHintFrame(tokenizer: object, src: string): TagCloserHintFrame | undefined {
+  const tag = inlineCloserHintStacks.get(tokenizer)?.at(-1)?.tag;
+  return tag && tag.currentSrc === src ? tag : undefined;
+}
+
+/**
+ * Return false when the built-in `inline.tag` rule cannot match at `pos` in
+ * `frame.src` because its required closing delimiter does not occur ahead.
+ */
+export function hasPossibleTagCloser(frame: TagCloserHintFrame, pos: number): boolean {
+  const lastGt = frame.lastGt ??= frame.src.lastIndexOf('>');
+  if (lastGt <= pos) {
+    return false;
+  }
+  const src = frame.src;
+  const next = src.charCodeAt(pos + 1);
+  if (next === 63) { // ?
+    const lastPiEnd = frame.lastPiEnd ??= src.lastIndexOf('?>');
+    return lastPiEnd >= pos + 2;
+  }
+  if (next === 33) { // !
+    if (src.charCodeAt(pos + 2) === 45 && src.charCodeAt(pos + 3) === 45) { // <!--
+      // Both `<!-->` and `<!--->` contain `-->` starting at pos + 2 or pos + 3.
+      const lastCommentEnd = frame.lastCommentEnd ??= src.lastIndexOf('-->');
+      return lastCommentEnd >= pos + 2;
+    }
+    if (src.startsWith('<![CDATA[', pos)) {
+      const lastCdataEnd = frame.lastCdataEnd ??= src.lastIndexOf(']]>');
+      return lastCdataEnd >= pos + 9;
+    }
+    return lastGt >= pos + 4;
+  }
+  return true;
 }
 
 export function expandTabs(line: string, indent = 0) {

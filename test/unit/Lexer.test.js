@@ -1,4 +1,4 @@
-import { Lexer } from '../../lib/marked.esm.js';
+import { Lexer, Marked, Tokenizer } from '../../lib/marked.esm.js';
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 
@@ -2332,6 +2332,60 @@ paragraph
       const tokensB = lexer.lex('Test');
 
       assert.deepEqual(tokensA, tokensB);
+    });
+  });
+
+  describe('inline tag closer hints', () => {
+    it('isolates closer hints across sequential, nested, and direct tokenizer calls', () => {
+      const tokenizer = new Tokenizer();
+      const m = new Marked({
+        tokenizer,
+        extensions: [{
+          name: 'customWrap',
+          level: 'inline',
+          start(src) {
+            return src.indexOf('{');
+          },
+          tokenizer(src) {
+            const match = /^\{([^}]*)\}/.exec(src);
+            if (!match) return;
+            // Calling tag() with a synthesized string while an outer pass has no `>`
+            const direct = this.lexer.tokenizer.tag('<!a >');
+            return {
+              type: 'customWrap',
+              raw: match[0],
+              text: direct ? direct.raw : '',
+              tokens: this.lexer.inlineTokens(match[1] === 'decl' ? '<!b >' : match[1]),
+            };
+          },
+          renderer(token) {
+            return `${token.text}${this.parser.parseInline(token.tokens)}`;
+          },
+        }],
+      });
+
+      assert.strictEqual(m.parseInline('<!a {decl}'), '&lt;!a <!a ><!b >');
+      assert.strictEqual(m.parseInline('<!a '), '&lt;!a ');
+      assert.strictEqual(m.parseInline('<!a >'), '<!a >');
+
+      const lexer = new Lexer();
+      const token = lexer.tokenizer.link('[<!a <!b ](x)');
+      assert.strictEqual(token?.type, 'link');
+      assert.strictEqual(lexer.tokenizer.link('[<!a ](x)>'), undefined);
+    });
+
+    it('does not bypass custom rules.inline.tag overrides including in-place mutations', () => {
+      const lexer = new Lexer({ gfm: false, pedantic: false });
+      const originalTag = lexer.tokenizer.rules.inline.tag;
+      try {
+        lexer.tokenizer.rules.inline.tag = /^<CUSTOM[^\s]*/;
+        const tokens = lexer.inlineTokens('<CUSTOM text');
+        assert.strictEqual(tokens[0].type, 'html');
+        assert.strictEqual(tokens[0].raw, '<CUSTOM');
+        assert.strictEqual(lexer.tokenizer.link('[<CUSTOM](x)'), undefined);
+      } finally {
+        lexer.tokenizer.rules.inline.tag = originalTag;
+      }
     });
   });
 });
