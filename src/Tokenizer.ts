@@ -536,6 +536,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           let endsWithSetextHeading = false;
           // Whether the paragraph text at textCol may start with a link reference definition
           let textMaybeDef = false;
+          // Content column of an empty nested list item on the line checked last; -1 if there is none
+          let emptyItemCol = -1;
 
           // Check if following lines should be included in List Item
           while (src) {
@@ -594,6 +596,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               if (textCol > -2 && textChecked <= itemContents.length) {
                 for (const added of itemContents.slice(textChecked).split('\n')) {
                   const addedIndent = added.search(this.rules.other.nonSpaceChar);
+                  // A nested list item that starts empty holds the next line if it is indented to its content
+                  const inEmptyItem = emptyItemCol >= 0 && addedIndent >= emptyItemCol;
+                  emptyItemCol = -1;
                   // An underline right after the item's own paragraph text (not one in a nested block) makes it a setext heading
                   endsWithSetextHeading = textCol >= 0 && textPad > 0 && !textMaybeDef && this.rules.other.listSetextUnderline.test(added);
                   // Indented code and plain text cannot interrupt a paragraph
@@ -605,6 +610,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   // Text after list item or blockquote markers starts in a nested block
                   const block = added.includes('\t') ? added : skipNestedMarkers(added, hrRegex, this.rules);
                   const blockIndent = block.search(this.rules.other.nonSpaceChar);
+                  if (blockIndent < 0 && block !== added && !added.trimEnd().endsWith('>')) {
+                    emptyItemCol = added.trimEnd().length + 1;
+                  }
                   if (blockIndent < 0 || blockIndent > 3) {
                     continue;
                   }
@@ -614,7 +622,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     // A link reference definition is not paragraph text, so an underline after it is text too
                     textMaybeDef = text[0] === '[';
                     // A nested block's tokenizer handles the underline as its own lazy line
-                    textPad = block === added ? textCol + 4 : 0;
+                    textPad = block === added && !inEmptyItem ? textCol + 4 : 0;
                   } else if ('`~<'.includes(text[0])) { // a fence or html block may hold every later line
                     textCol = -2;
                     endsWithSetextHeading = false;

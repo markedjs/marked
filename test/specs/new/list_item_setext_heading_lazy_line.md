@@ -22,3 +22,8 @@ lazy continuation
 * > quote
   ===
 lazy continuation
+
+- *
+    item text
+  ===
+lazy continuation
