@@ -128,6 +128,9 @@ export const other = {
   nestedContainerMarkers: /^(?: {0,3}(?:(?:[*+-]|\d{1,9}[.)])[ \t]+|>[ \t]?))+/,
   // text that might start a block other than a paragraph (or a table) once its indentation is removed
   listTextInterrupt: /^(?:[><]|#{1,6}(?:[ \t]|$)|```|~~~|(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)|(?:=+|-+)[ \t]*$|(?:[-*_][ \t]*){3,}$)|\|/,
+  // non-email GFM autolink starters (matching inline.gfm.url) and email local-part runs
+  gfmUrlStart: /^(?:(?:[hH][tT][tT][pP][sS]?|[fF][tT][pP]):\/\/|www\.[a-zA-Z0-9-]|(?:mailto|xmpp):)/,
+  gfmEmailRun: /^[A-Za-z0-9._+-]{2,}/,
 };
 
 /**

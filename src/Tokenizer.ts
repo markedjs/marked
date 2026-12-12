@@ -10,9 +10,7 @@ import {
   trimTrailingBlankLines,
   cachedLastPossibleEmStrongCloserIndex,
   cachedLastPossibleDelCloserIndex,
-  backpedalUrl,
 } from './helpers.ts';
-import { inline } from './rules.ts';
 import type { Rules } from './rules.ts';
 import type { _Lexer } from './Lexer.ts';
 import type { Links, Tokens, Token } from './Tokens.ts';
@@ -1384,15 +1382,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         href = 'mailto:' + text;
       } else {
         // do extended autolink path validation
-        if (this.rules.inline._backpedal === inline.gfm._backpedal) {
-          cap[0] = backpedalUrl(cap[0]);
-        } else {
-          let prevCapZero;
-          do {
-            prevCapZero = cap[0];
-            cap[0] = this.rules.inline._backpedal.exec(cap[0])?.[0] ?? '';
-          } while (prevCapZero !== cap[0]);
-        }
+        let prevCapZero;
+        do {
+          prevCapZero = cap[0];
+          cap[0] = this.rules.inline._backpedal.exec(cap[0])?.[0] ?? '';
+        } while (prevCapZero !== cap[0]);
         text = cap[0];
         if (cap[1] === 'www.') {
           href = 'http://' + cap[0];

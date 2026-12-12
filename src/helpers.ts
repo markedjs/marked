@@ -323,37 +323,6 @@ export function cachedLastPossibleDelCloserIndex(tokenizer: object, maskedSrc: s
   return scanLastPossibleEmStrongDelClosers(maskedSrc).lastPossibleDelCloserIndex;
 }
 
-function isAsciiAlphaNum(c: number): boolean {
-  return (c > 47 && c < 58) || (c > 64 && c < 91) || (c > 96 && c < 123);
-}
-
-/**
- * Linear-time equivalent of repeatedly applying `inline.gfm._backpedal` until
- * convergence, stripping trailing punctuation, unmatched parentheses, and
- * trailing HTML entity references in a single O(n) pass.
- */
-export function backpedalUrl(url: string): string {
-  let end = 0;
-  for (let i = 0, len = url.length; i < len;) {
-    const ch = url[i];
-    if (ch === '(') {
-      const close = url.indexOf(')', i + 1);
-      if (close === -1) break;
-      end = i = close + 1;
-    } else if ('?!.,:;*_\'"~)'.includes(ch)) {
-      i++;
-    } else if (ch === '&') {
-      let j = i + 1;
-      while (j < len && isAsciiAlphaNum(url.charCodeAt(j))) j++;
-      if (j > i + 1 && url[j] === ';') i = j + 1;
-      else end = ++i;
-    } else {
-      end = ++i;
-    }
-  }
-  return url.slice(0, end);
-}
-
 export function expandTabs(line: string, indent = 0) {
   let col = indent;
   let expanded = '';
