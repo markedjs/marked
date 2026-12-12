@@ -120,6 +120,29 @@ function indentCodeCompensation(raw: string, text: string, rules: Rules, canExpa
     .join('\n');
 }
 
+// The code fence left open after a line of a list item: '' if none, or '?' once the item
+// holds a nested container or HTML, where a fence-like line may not be a fence
+function trackFence(fence: string, line: string, rules: Rules) {
+  if (fence === '?') {
+    return fence;
+  }
+  if (fence) {
+    const cap = rules.other.blockquoteFenceClose.exec(line);
+    return cap && cap[1][0] === fence[0] && cap[1].length >= fence.length ? '' : fence;
+  }
+  let i = 0;
+  while (i < 3 && line[i] === ' ') {
+    i++;
+  }
+  if (line[i] === '<' || rules.other.blockquoteStart.test(line) || rules.other.blockquoteListItemStart.test(line)) {
+    return '?';
+  }
+  if (line[i] !== '`' && line[i] !== '~') {
+    return '';
+  }
+  return rules.other.blockquoteFenceOpen.exec(line)?.[1] ?? '';
+}
+
 // Drop the list item and blockquote markers that open nested blocks at the start of a line
 function skipNestedMarkers(line: string, hr: RegExp, rules: Rules) {
   let block = line;
@@ -532,6 +555,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           let textPad = 0;
           // Where the lines of itemContents not yet checked for textCol start
           let textChecked = 0;
+          // Code fence the item's lines leave open (see trackFence), and where its unchecked lines start
+          let fence = '';
+          let fenceChecked = 0;
 
           // Check if following lines should be included in List Item
           while (src) {
@@ -584,6 +610,17 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               // not enough indentation
               if (blankLine) {
                 break;
+              }
+
+              // Only paragraph text has lazy continuation lines, so a line inside an open code fence ends the item
+              if (!this.options.pedantic && !lineIsLazy && fence !== '?') {
+                for (const added of itemContents.slice(fenceChecked).split('\n')) {
+                  fence = trackFence(fence, added, this.rules);
+                }
+                fenceChecked = itemContents.length + 1;
+                if (fence && fence !== '?') {
+                  break;
+                }
               }
 
               // Check each line added since the last lazy line once
@@ -685,6 +722,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               }
               itemContents += '\n' + continuation;
               textChecked = itemContents.length + 1;
+              // a lazy line is paragraph text, so it can not open a fence or a container
+              fenceChecked = textChecked;
               lineIsLazy = true;
             }
 
