@@ -510,7 +510,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         }
 
         if (blankLine && this.rules.other.blankLine.test(nextLine)) { // Items begin with at most one blank line
-          src = src.substring(nextLine.length + 1);
+          // Consume every following blank line so a next item still continues the list
+          do {
+            src = src.substring(nextLine.length + 1);
+            nextLine = src.split('\n', 1)[0];
+          } while (src && this.rules.other.blankLine.test(nextLine));
           endEarly = true;
         }
 
