@@ -10,7 +10,11 @@ import {
   trimTrailingBlankLines,
   cachedLastPossibleEmStrongCloserIndex,
   cachedLastPossibleDelCloserIndex,
+  skipGfmEmail,
+  markGfmEmailMiss,
+  backpedalUrl,
 } from './helpers.ts';
+import { inline } from './rules.ts';
 import type { Rules } from './rules.ts';
 import type { _Lexer } from './Lexer.ts';
 import type { Links, Tokens, Token } from './Tokens.ts';
@@ -917,7 +921,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     for (let i = 0; i < headers.length; i++) {
       item.header.push({
         text: headers[i],
-        tokens: this.lexer.inline(headers[i]),
+        tokens: headers[i] ? this.lexer.inline(headers[i]) : [],
         header: true,
         align: item.align[i],
       });
@@ -927,7 +931,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       item.rows.push(splitCells(row, item.header.length).map((cell, i) => {
         return {
           text: cell,
-          tokens: this.lexer.inline(cell),
+          tokens: cell ? this.lexer.inline(cell) : [],
           header: false,
           align: item.align[i],
         };
@@ -1374,6 +1378,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   url(src: string): Tokens.Link | undefined {
+    const isDefaultUrl = this.rules.inline.url === inline.gfm.url;
+    if (isDefaultUrl && skipGfmEmail(this, src)) {
+      return;
+    }
     let cap;
     if (cap = this.rules.inline.url.exec(src)) {
       let text, href;
@@ -1382,11 +1390,15 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         href = 'mailto:' + text;
       } else {
         // do extended autolink path validation
-        let prevCapZero;
-        do {
-          prevCapZero = cap[0];
-          cap[0] = this.rules.inline._backpedal.exec(cap[0])?.[0] ?? '';
-        } while (prevCapZero !== cap[0]);
+        if (this.rules.inline._backpedal === inline.gfm._backpedal) {
+          cap[0] = backpedalUrl(cap[0]);
+        } else {
+          let prevCapZero;
+          do {
+            prevCapZero = cap[0];
+            cap[0] = this.rules.inline._backpedal.exec(cap[0])?.[0] ?? '';
+          } while (prevCapZero !== cap[0]);
+        }
         text = cap[0];
         if (cap[1] === 'www.') {
           href = 'http://' + cap[0];
@@ -1408,6 +1420,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           },
         ],
       };
+    } else if (isDefaultUrl) {
+      markGfmEmailMiss(this, src);
     }
   }
 
