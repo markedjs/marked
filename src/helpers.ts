@@ -162,6 +162,9 @@ export function trimTrailingBlankLines(str: string) {
  * reach: `ẞ` lowercases to `ß` and so never meets `SS`. Round-tripping
  * through upper case does, as in commonmark.js; the final `toLowerCase()`
  * keeps the folded label lower case, the form `def.tag` has always used.
+ * `ı` (U+0131) is excluded from the upper-case round-trip because Unicode case
+ * folding leaves it unchanged, whereas `'ı'.toUpperCase().toLowerCase()` turns
+ * it into `'i'`.
  */
 export function normalizeLabel(label: string, pedantic = false) {
   // The spec also asks for leading and trailing spaces, tabs and line endings
@@ -171,7 +174,11 @@ export function normalizeLabel(label: string, pedantic = false) {
   // reference have to normalize to the same key.
   // Keep the legacy pedantic whitespace handling unchanged.
   const spaces = pedantic ? other.multipleSpaceGlobal : other.multipleSpaceTabGlobal;
-  return label.trim().replace(spaces, ' ').toLowerCase().toUpperCase().toLowerCase();
+  const lowered = label.trim().replace(spaces, ' ').toLowerCase();
+  if (lowered.includes('\u0131')) {
+    return lowered.split('\u0131').map(part => part.toUpperCase().toLowerCase()).join('\u0131');
+  }
+  return lowered.toUpperCase().toLowerCase();
 }
 
 export function findClosingBracket(str: string, b: string) {
