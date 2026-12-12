@@ -234,3 +234,55 @@ outside
     | x
       >
 outside
+
+- > * a
+  > b
+  > ===
+outside
+
++ > * a
+  > ===
+  > ===
+outside
+
+* > * a
+  >   ===
+  >   ===
+outside
+
+- > [a]:
+  > /url
+  > ===
+outside
+
++ > [a]: /url
+  > (title)
+  > ===
+outside
+
+* [a]:
+===
+  ===
+outside
+
+- * [a]: /u
+    b
+      ===
+outside
+
++ a
+  2. > b
+     > ===
+outside
+
+* > 1.   ===
+     >     ===
+===
+
+- *   - ===
+      2. ```
+outside
+
++ b
+  -	a
+===
