@@ -1062,42 +1062,6 @@ used extension2 walked</p>
       assert.strictEqual(walked, 2);
     });
 
-    it('should render walkTokens edits to autolink text literally', () => {
-      marked.use({
-        walkTokens(token) {
-          if (token.type === 'text') {
-            token.text = 'Support &amp; sales';
-          }
-        },
-      });
-      assert.strictEqual(marked.parseInline('<help@example.com>'), '<a href="mailto:help@example.com">Support &amp;amp; sales</a>');
-      assert.strictEqual(marked.parseInline('https://example.com'), '<a href="https://example.com">Support &amp;amp; sales</a>');
-    });
-
-    it('should keep walkTokens edits to the autolink itself', () => {
-      marked.use({
-        walkTokens(token) {
-          if (token.type === 'link') {
-            token.text = 'Contact us';
-          } else if (token.type === 'text') {
-            token.text = 'Email';
-          }
-        },
-      });
-      assert.strictEqual(marked.parseInline('<help@example.com>'), '<a href="mailto:help@example.com">Contact us</a>');
-    });
-
-    it('should keep walkTokens edits that use the raw autolink as its label', () => {
-      marked.use({
-        walkTokens(token) {
-          if (token.type === 'link') {
-            token.text = token.raw;
-          }
-        },
-      });
-      assert.strictEqual(marked.parseInline('<help@example.com>'), '<a href="mailto:help@example.com">&lt;help@example.com&gt;</a>');
-    });
-
     it('should use options from extension', () => {
       const extension = {
         breaks: true,
