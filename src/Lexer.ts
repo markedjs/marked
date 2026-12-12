@@ -22,6 +22,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
      * Anchored once per run by inlineTokens.
      */
     linkParenPossible: boolean;
+    /**
+     * false while scanning an inline run whose source holds no backtick or no
+     * ']', letting Tokenizer.link and Tokenizer.reflink skip the code-span
+     * label rescan. Anchored once per run by inlineTokens.
+     */
+    labelRescanPossible: boolean;
     top: boolean;
     /** lexing the content of a block quote, whose nested markers the outermost one has expanded */
     inBlockquote: boolean;
@@ -48,6 +54,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       inRawBlock: false,
       linkEmitted: false,
       linkParenPossible: true,
+      labelRescanPossible: true,
       top: true,
       inBlockquote: false,
     };
@@ -382,11 +389,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // nested runs, so each run must check its own source.
     const prevLinkParenPossible = this.state.linkParenPossible;
     this.state.linkParenPossible = src.includes(')');
+    const prevLabelRescanPossible = this.state.labelRescanPossible;
+    this.state.labelRescanPossible = src.includes('`') && src.includes(']');
     try {
       return this.#inlineTokensInner(src, tokens);
     } finally {
       // Restore the outer run's flag for the rest of its loop.
       this.state.linkParenPossible = prevLinkParenPossible;
+      this.state.labelRescanPossible = prevLabelRescanPossible;
     }
   }
 

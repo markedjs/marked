@@ -17,20 +17,115 @@ import type { Links, Tokens, Token } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
 /**
+ * The inline label regex cannot require a code span's closing backtick run to
+ * match its opening run, so a label holding a code span with backticks in its
+ * content can end early and swallow the `](href)` tail into the label. Rescan
+ * with the lexer's own code span rule and bracket depth, and return the index
+ * of the label's real closing bracket (-1 when there is none).
+ *
+ * Code spans are scanned by hand rather than with rules.inline.code: the regex
+ * costs a scan of the whole remainder per backtick position, which goes cubic
+ * when the rescan is re-armed at every unmatched '['. The scan below is
+ * equivalent to the regex - inline.code = /^(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/
+ * matches an opening run of k backticks, content that starts and ends with a
+ * non-backtick, then a closing run of exactly k backticks. Because the content
+ * must end with a non-backtick, the closing run always starts at a maximal
+ * run boundary, and (?!`) rules out any run longer than k, so comparing
+ * maximal run lengths is exact.
+ */
+function matchCodeSpan(src: string, start: number): number {
+  let open = 0;
+  while (src[start + open] === '`') {
+    open++;
+  }
+  let i = start + open;
+  if (i >= src.length) {
+    return 0;
+  }
+  while (i < src.length) {
+    if (src[i] === '`') {
+      let close = 0;
+      while (src[i + close] === '`') {
+        close++;
+      }
+      if (close === open) {
+        return i + close - start;
+      }
+      i += close;
+    } else {
+      i++;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Bracket depth mirrors _inlineLabel, which nests two levels below the label
+ * and no further; deeper nesting keeps the label regex's reading. Code spans
+ * bind tighter than brackets at any depth, so they are matched at every
+ * depth. A backtick run that does not close a matched code span is literal
+ * label text: CommonMark allows unmatched backticks in link text even though
+ * the label regex cannot include them there. Code span opening runs must be
+ * maximal (a backtick string cannot be preceded by a backtick), so a failed
+ * match skips the whole run.
+ */
+function scanLabelEnd(src: string, labelStart: number): number {
+  let depth = 1;
+  for (let i = labelStart; i < src.length; i++) {
+    const ch = src[i];
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (ch === '`') {
+      const codeLength = matchCodeSpan(src, i);
+      if (codeLength > 0) {
+        i += codeLength - 1;
+        continue;
+      }
+      while (src[i + 1] === '`') {
+        i++;
+      }
+      continue;
+    }
+    if (ch === '[') {
+      if (++depth > 3) {
+        return -1;
+      }
+    } else if (ch === ']' && --depth === 0) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/**
  * Remove the bracket escapes that the label match consumed, but leave code
  * spans untouched: their content is literal, so a `\[` or `\]` inside a
  * code span is not an escape.
  */
-function unescapeLinkLabel(label: string, rules: Rules): string {
+function unescapeLinkLabel(label: string): string {
   let result = '';
   for (let i = 0; i < label.length; i++) {
     if (label[i] === '`') {
-      const code = rules.inline.code.exec(label.slice(i));
-      if (code) {
-        result += code[0];
-        i += code[0].length - 1;
+      // matchCodeSpan() reads the same code span as rules.inline.code without
+      // slicing the label and running the regex at every backtick, which is
+      // quadratic on a long backtick run.
+      const codeLength = matchCodeSpan(label, i);
+      if (codeLength > 0) {
+        result += label.slice(i, i + codeLength);
+        i += codeLength - 1;
         continue;
       }
+      // No code span opens here, so the rest of this backtick run is literal
+      // too: skip it whole rather than retry the scan from each backtick.
+      let runEnd = i + 1;
+      while (label[runEnd] === '`') {
+        runEnd++;
+      }
+      result += label.slice(i, runEnd);
+      i = runEnd - 1;
+      continue;
     }
     if (label[i] === '\\' && (label[i + 1] === '[' || label[i + 1] === ']')) {
       result += label[i + 1];
@@ -45,7 +140,7 @@ function unescapeLinkLabel(label: string, rules: Rules): string {
 function outputLink<ParserOutput = string, RendererOutput = string>(cap: string[], link: Pick<Tokens.Link, 'href' | 'title'>, raw: string, lexer: _Lexer<ParserOutput, RendererOutput>, rules: Rules): Tokens.Link | Tokens.Image | undefined {
   const href = link.href;
   const title = link.title || null;
-  const text = unescapeLinkLabel(cap[1], rules);
+  const text = unescapeLinkLabel(cap[1]);
   const isImage = cap[0].charAt(0) === '!';
 
   const outerInLink = lexer.state.inLink;
@@ -142,9 +237,9 @@ function isLabelEndInsideToken(src: string, label: string, labelStart: number, r
     }
 
     if (label[i] === '`') {
-      const code = rules.inline.code.exec(label.slice(i));
-      if (code) {
-        i += code[0].length - 1;
+      const codeLength = matchCodeSpan(label, i);
+      if (codeLength > 0) {
+        i += codeLength - 1;
         continue;
       }
     }
@@ -1040,7 +1135,28 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     }
     const first = src.charCodeAt(0);
     if (first !== 91 && first !== 33) return; // [ or !
-    const cap = this.rules.inline.link.exec(src);
+    let cap = this.rules.inline.link.exec(src);
+    // One backtick-and-bracket scan per inline run, shared with reflink: a run
+    // without both cannot hold a label that ends inside a code span.
+    if (!this.options.pedantic && this.lexer.state.labelRescanPossible !== false) {
+      // A code span's closing backtick run must match its opening run, which
+      // the label regex cannot express, so a label holding a code span with
+      // backticks in its content can end the match early or prevent it
+      // entirely. Rescan with matched runs and bracket depth for the real
+      // label end, and match the link tail again from there.
+      const scanStart = src.charAt(0) === '!' ? 2 : 1;
+      const labelEnd = scanLabelEnd(src, scanStart);
+      if (labelEnd !== scanStart + (cap ? cap[1].length : -1)) {
+        const tail = labelEnd === -1 ? null : this.rules.inline.linkTail.exec(src.slice(labelEnd + 1));
+        if (tail) {
+          cap = [src.slice(0, labelEnd + 1) + tail[0], src.slice(scanStart, labelEnd), tail[1], tail[2]] as unknown as RegExpExecArray;
+        } else if (cap) {
+          // The regex ended the label inside a code span and no link tail
+          // follows the real one, so its match is not a link at all.
+          return;
+        }
+      }
+    }
     if (cap) {
       const labelStart = cap[0].charAt(0) === '!' ? 2 : 1;
       if (!this.options.pedantic && isLabelEndInsideToken(src, cap[1], labelStart, this.rules)) {
@@ -1118,9 +1234,24 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   reflink(src: string, links: Links): Tokens.Link | Tokens.Image | Tokens.Text | undefined {
     const first = src.charCodeAt(0);
     if (first !== 91 && first !== 33) return; // [ or !
-    let cap;
-    if ((cap = this.rules.inline.reflink.exec(src))
-      || (cap = this.rules.inline.nolink.exec(src))) {
+    let cap = this.rules.inline.reflink.exec(src);
+    if (!this.options.pedantic && this.lexer.state.labelRescanPossible !== false) {
+      // Same label limitation as `link`, and the same rescan: the reference
+      // label can end inside a code span, so a regex match is replaced when
+      // the scan disagrees and dropped for the shortcut rule below when no
+      // reference tail follows the real label end.
+      const labelStart = src.charAt(0) === '!' ? 2 : 1;
+      const labelEnd = scanLabelEnd(src, labelStart);
+      if (labelEnd !== labelStart + (cap ? cap[1].length : -1)) {
+        const tail = labelEnd === -1 ? null : this.rules.inline.reflinkTail.exec(src.slice(labelEnd + 1));
+        if (tail) {
+          cap = [src.slice(0, labelEnd + 1) + tail[0], src.slice(labelStart, labelEnd), tail[1]] as unknown as RegExpExecArray;
+        } else {
+          cap = null;
+        }
+      }
+    }
+    if (cap || (cap = this.rules.inline.nolink.exec(src))) {
       const labelStart = cap[0].charAt(0) === '!' ? 2 : 1;
       if (!this.options.pedantic && isLabelEndInsideToken(src, cap[1], labelStart, this.rules)) {
         return;
