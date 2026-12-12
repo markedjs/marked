@@ -1374,8 +1374,15 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   url(src: string): Tokens.Link | undefined {
-    let cap;
-    if (cap = this.rules.inline.url.exec(src)) {
+    const rule = this.rules.inline.url;
+    if (rule.sticky) {
+      rule.lastIndex = 0;
+    }
+    const cap = rule.exec(src);
+    if (cap) {
+      if (rule.sticky) {
+        rule.lastIndex = 0;
+      }
       let text, href;
       if (cap[2] === '@') {
         text = cap[0];

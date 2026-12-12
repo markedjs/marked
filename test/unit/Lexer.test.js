@@ -2294,6 +2294,74 @@ paragraph
             ],
           });
         });
+
+        it('uses a sticky regex and keeps lastIndex reset', () => {
+          assert.strictEqual(Lexer.rules.inline.gfm.url.sticky, true);
+          assert.strictEqual(Lexer.rules.inline.breaks.url.sticky, true);
+
+          Lexer.rules.inline.gfm.url.lastIndex = 5;
+          expectInlineTokens({
+            md: 'https://example.com test@example.com www.example.org',
+            options: { gfm: true },
+            tokens: [
+              {
+                type: 'link',
+                raw: 'https://example.com',
+                text: 'https://example.com',
+                href: 'https://example.com',
+                autolink: true,
+                tokens: [
+                  {
+                    type: 'text',
+                    raw: 'https://example.com',
+                    text: 'https://example.com',
+                  },
+                ],
+              },
+              {
+                type: 'text',
+                raw: ' ',
+                text: ' ',
+                escaped: false,
+              },
+              {
+                type: 'link',
+                raw: 'test@example.com',
+                text: 'test@example.com',
+                href: 'mailto:test@example.com',
+                autolink: true,
+                tokens: [
+                  {
+                    type: 'text',
+                    raw: 'test@example.com',
+                    text: 'test@example.com',
+                  },
+                ],
+              },
+              {
+                type: 'text',
+                raw: ' ',
+                text: ' ',
+                escaped: false,
+              },
+              {
+                type: 'link',
+                raw: 'www.example.org',
+                text: 'www.example.org',
+                href: 'http://www.example.org',
+                autolink: true,
+                tokens: [
+                  {
+                    type: 'text',
+                    raw: 'www.example.org',
+                    text: 'www.example.org',
+                  },
+                ],
+              },
+            ],
+          });
+          assert.strictEqual(Lexer.rules.inline.gfm.url.lastIndex, 0);
+        });
       });
 
       it('text', () => {
