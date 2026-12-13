@@ -662,3 +662,85 @@ describe('Hooks', () => {
     assert.strictEqual(blockFromThis, false);
   });
 });
+
+describe('null input characters in hooks and extensions', () => {
+  it('preserves normalization for arbitrary extension fields and declared child tokens', () => {
+    const scalar = new Marked({
+      extensions: [{
+        name: 'custom',
+        level: 'inline',
+        tokenizer(src) {
+          if (src[0] === '@') return { type: 'custom', raw: src, payload: src.slice(1) };
+        },
+        renderer(token) { return token.payload; },
+      }],
+    });
+    const children = new Marked({
+      extensions: [{
+        name: 'custom',
+        level: 'inline',
+        tokenizer(src) {
+          if (src[0] === '@') return { type: 'custom', raw: src, dt: this.lexer.inlineTokens(src.slice(1)) };
+        },
+        renderer(token) { return this.parser.parseInline(token.dt); },
+        childTokens: ['dt'],
+      }],
+    });
+    assert.equal(scalar.parseInline('@a\0'), 'a\ufffd');
+    assert.equal(children.parseInline('@a\0'), 'a\ufffd');
+  });
+
+  it('preserves source normalization for a custom tokenizer override', () => {
+    let observed;
+    const marked = new Marked({
+      tokenizer: {
+        codespan(src) {
+          observed = src;
+          return false;
+        },
+      },
+    });
+    assert.equal(marked.parseInline('a\0'), 'a\ufffd');
+    assert.equal(observed, 'a\ufffd');
+  });
+
+  it('normalizes preprocessed source before default lexing without changing hook input', () => {
+    const marked = new Marked({
+      hooks: {
+        preprocess(src) {
+          assert.equal(src, 'a\0b');
+          return `${src}\0c`;
+        },
+      },
+    });
+    assert.equal(marked.parse('a\0b'), '<p>a\ufffdb\ufffdc</p>\n');
+    assert.equal(marked.parseInline('a\0b'), 'a\ufffdb\ufffdc');
+  });
+
+  it('also normalizes an asynchronous preprocess result', async() => {
+    const marked = new Marked({
+      async: true,
+      hooks: {
+        async preprocess(src) {
+          return `${src}\0c`;
+        },
+      },
+    });
+    assert.equal(await marked.parse('a\0b'), '<p>a\ufffdb\ufffdc</p>\n');
+    assert.equal(await marked.parseInline('a\0b'), 'a\ufffdb\ufffdc');
+  });
+
+  it('keeps custom lexer ownership of its source', () => {
+    const marked = new Marked({
+      hooks: {
+        provideLexer() {
+          return src => {
+            assert.equal(src, 'a\0b');
+            return [{ type: 'text', raw: src, text: 'custom' }];
+          };
+        },
+      },
+    });
+    assert.equal(marked.parseInline('a\0b'), 'custom');
+  });
+});
