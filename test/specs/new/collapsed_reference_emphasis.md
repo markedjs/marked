@@ -16,6 +16,16 @@ _See ![icon_ [inner][]][icon] here._
 
 *See \[guide*][] here.*
 
+*See \[foo][outer*] here.*
+
+*See \[[guide*][]][outer] here.*
+
+*See \[[guide*][]][unknown] here.*
+
+*a [<1 [inner]> b*][outer] c*
+
+*a [[`code`][] b*][outer] c*
+
 *See [missing*][] here.*
 
 [guide*]: /guide
@@ -23,3 +33,5 @@ _See ![icon_ [inner][]][icon] here._
 [icon]: /icon.png
 [inner]: /inside
 [outer]: /outside
+[outer*]: /outside
+[`code`]: /test

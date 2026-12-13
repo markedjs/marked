@@ -345,19 +345,31 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       return false;
     }
 
-    const { link, blockSkip, reflinkSearch } = this.tokenizer.rules.inline;
+    const { link, blockSkip, tag, autolink, reflinkSearch } = this.tokenizer.rules.inline;
     let visible = '';
     let last = 0;
-    for (const match of text.matchAll(blockSkip)) {
-      // blockSkip also matches code spans and html, and the `!` of an image is
-      // left out of the match, so read the character before it.
-      if (link.test(match[0]) && text.charAt(match.index - 1) !== '!') {
+    let match: RegExpExecArray | null;
+    blockSkip.lastIndex = 0;
+    while ((match = blockSkip.exec(text))) {
+      // Without lookbehind the code span match includes its preceding character.
+      const start = match.index + (match[2] ? match[2].length : 0);
+      if (text.charAt(start) === '<') {
+        // As in #maskBlocks, only real tags and autolinks hide brackets.
+        const rest = text.slice(start);
+        const html = tag.exec(rest) || autolink.exec(rest);
+        if (!html) {
+          blockSkip.lastIndex = start + 1;
+          continue;
+        }
+        blockSkip.lastIndex = start + html[0].length;
+      } else if (text.charAt(start) === '[' && text.charAt(start - 1) !== '!' && link.test(match[0])) {
+        blockSkip.lastIndex = 0;
         return true;
       }
       // Brackets in code, tags and inline images do not start nested links.
-      if (match[0].includes('[')) {
-        visible += text.slice(last, match.index) + ' ';
-        last = match.index + match[0].length;
+      if (text.slice(start, blockSkip.lastIndex).includes('[')) {
+        visible += text.slice(last, start) + ' ';
+        last = blockSkip.lastIndex;
       }
     }
     if (last) text = visible + text.slice(last);
@@ -667,7 +679,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         let start = offset;
         while (source[start - 1] === '\\') start--;
         const image = match0[0] === '!';
-        if (!image && (offset - start) % 2) return match0;
+        const escaped = !image && (offset - start) % 2 !== 0;
+        if (escaped && !label) return match0;
 
         const ref = label || shortcut;
         const defined = Object.hasOwn(this.tokens.links, normalizeLabel(ref, this.options.pedantic));
@@ -675,7 +688,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         // nesting." If the outer reference is undefined or contains a link,
         // only mask the references inside it that actually resolve.
         // Images are exempt: their text is flattened into an alt attribute.
-        if (text.includes('[') && (!defined || (!image && this.linkInText(text)))) {
+        // An escaped opener leaves both the inner references and the trailing
+        // [label] free to resolve independently.
+        if (escaped || (text.includes('[') && (!defined || (!image && this.linkInText(text))))) {
           const opener = image ? '![' : '[';
           return opener + text.replace(reflinkSearch, maskReflink)
             + '][' + (defined ? 'a'.repeat(ref.length) : ref) + ']';
