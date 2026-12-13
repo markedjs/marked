@@ -286,3 +286,19 @@ outside
 + b
   -	a
 ===
+
+- | a |
+  | - |
+      x
+outside
+
+- a | b
+  ---|---
+      x
+===
+
+- | a |
+  | - |
+  | b |
+      x
+outside

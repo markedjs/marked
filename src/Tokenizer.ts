@@ -536,6 +536,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           let endsWithSetextHeading = false;
           // Whether the paragraph text at textCol may start with a link reference definition
           let textMaybeDef = false;
+          // The last line of that paragraph text, which a delimiter row can turn into the header of a GFM table
+          let textLine = '';
+          // Whether the last checked line is in a GFM table, whose rows are not paragraph text
+          let inTable = false;
           // Containers the last checked line is in, inside the item: -1 for a blockquote, otherwise the
           // indent of a nested list item's content from where its container's content starts
           const path: number[] = [];
@@ -599,7 +603,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               }
 
               // Check each line added since the last lazy line once
-              if (textChecked <= itemContents.length) {
+              if (fence !== 0 && textChecked <= itemContents.length) {
                 for (const added of itemContents.slice(textChecked).split('\n')) {
                   // Tabs are expanded from the item's content column so that markers and text keep their columns
                   const expanded = added.includes('\t') ? expandTabs(added, indent) : added;
@@ -629,7 +633,27 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   if (fence >= 0 && matched >= fence) {
                     continue;
                   }
+                  if (inTable) {
+                    // A table row goes on in the same containers until a blank line, indented code or another block
+                    if (matched === path.length && blockIndent >= 0 && blockIndent < 4) {
+                      const row = block.slice(blockIndent);
+                      if (!this.rules.other.listTextInterrupt.test(row) && !this.rules.other.listInterruptsParagraph.test(row)) {
+                        continue;
+                      }
+                    }
+                    inTable = false;
+                  }
                   if (textCol >= 0 && blockIndent >= 0) {
+                    // A delimiter row in all the containers of the paragraph turns its last line into a table header
+                    if (this.options.gfm && matched === path.length && blockIndent < 4) {
+                      const header = this.rules.other.tableHeader.exec(`${textLine}\n${block}`);
+                      if (header && this.rules.other.tableDelimiter.test(header[2])
+                        && splitCells(header[1]).length === header[2].replace(this.rules.other.tableAlignChars, '').split('|').length) {
+                        inTable = true;
+                        textCol = -1;
+                        continue;
+                      }
+                    }
                     // An underline in all the containers of the paragraph makes it a setext heading. If the
                     // paragraph may be a link reference definition, the underline may go on with it instead
                     if (matched === path.length && blockIndent < 4 && this.rules.other.listSetextUnderline.test(block)) {
@@ -642,6 +666,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     const text = block.slice(blockIndent);
                     if (blockIndent > 3 || !(this.rules.other.listTextInterrupt.test(text)
                       || (matched < path.length ? this.rules.other.nestedBlockMarker : this.rules.other.listInterruptsParagraph).test(text))) {
+                      textLine = text;
                       continue;
                     }
                   }
@@ -673,6 +698,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   const text = block.slice(blockIndent);
                   if (!this.rules.other.listTextInterrupt.test(text)) {
                     textCol = pos + blockIndent;
+                    textLine = text;
                     // A link reference definition is not paragraph text, so an underline after it is text too
                     textMaybeDef = text[0] === '[';
                     // A nested block's tokenizer handles the underline as its own lazy line
@@ -758,6 +784,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               itemContents += '\n' + continuation;
               textChecked = itemContents.length + 1;
               lineIsLazy = true;
+              textLine = nextLine.trim();
               // A lazy line that goes on with no paragraph text leaves the blocks after it unknown
               if (textCol < 0) {
                 fence = 0;
