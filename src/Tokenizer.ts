@@ -167,6 +167,32 @@ function isLabelEndInsideToken(src: string, label: string, labelStart: number, r
   return false;
 }
 
+// Whether the last block in tokens, looking into the last item of a list and
+// into a blockquote, is a paragraph that a lazy continuation line can extend
+function endsInParagraph(tokens: Token[] | undefined): boolean {
+  if (!tokens) {
+    return false;
+  }
+  let i = tokens.length - 1;
+  while (i >= 0 && tokens[i].type === 'space') {
+    i--;
+  }
+  const token = tokens[i];
+  if (!token) {
+    return false;
+  }
+  if (token.type === 'paragraph' || token.type === 'text') {
+    return true;
+  }
+  if (token.type === 'list') {
+    return endsInParagraph((token as Tokens.List).items.at(-1)?.tokens);
+  }
+  if (token.type === 'blockquote') {
+    return endsInParagraph((token as Tokens.Blockquote).tokens);
+  }
+  return false;
+}
+
 /**
  * Tokenizer
  */
@@ -395,6 +421,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         } else if (lastToken?.type === 'list') {
           // include continuation in nested list
           const oldToken = lastToken as Tokens.List;
+          // A lazy line only continues a paragraph, so a list whose last block is not a paragraph ends the blockquote.
+          if (!this.options.pedantic && !endsInParagraph(oldToken.items.at(-1)?.tokens)) {
+            break;
+          }
           const newText = oldToken.raw + trailingRaw + '\n' + lines.join('\n');
           // Re-lex within this blockquote, not after the outer block run's lastToken
           this.lexer.state.inBlockquote = true;

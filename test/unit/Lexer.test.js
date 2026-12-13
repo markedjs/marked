@@ -1628,6 +1628,102 @@ paragraph
         ],
       });
     });
+
+    it('keeps a trailing space at the end of input in raw', () => {
+      expectTokens({
+        md: '- item ',
+        tokens: [
+          {
+            type: 'list',
+            raw: '- item ',
+            ordered: false,
+            start: '',
+            loose: false,
+            items: [
+              {
+                type: 'list_item',
+                raw: '- item',
+                task: false,
+                loose: false,
+                text: 'item',
+                tokens: [
+                  {
+                    type: 'text',
+                    raw: 'item',
+                    text: 'item',
+                    tokens: [{ type: 'text', raw: 'item', text: 'item', escaped: false }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+    });
+
+    it('keeps a trailing tab at the end of input in raw', () => {
+      expectTokens({
+        md: '- item\t',
+        tokens: [
+          {
+            type: 'list',
+            raw: '- item\t',
+            ordered: false,
+            start: '',
+            loose: false,
+            items: [
+              {
+                type: 'list_item',
+                raw: '- item',
+                task: false,
+                loose: false,
+                text: 'item',
+                tokens: [
+                  {
+                    type: 'text',
+                    raw: 'item',
+                    text: 'item',
+                    tokens: [{ type: 'text', raw: 'item', text: 'item', escaped: false }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+    });
+
+    it('keeps a trailing space after an ordered item at the end of input in raw', () => {
+      expectTokens({
+        md: '1. item ',
+        tokens: [
+          {
+            type: 'list',
+            raw: '1. item ',
+            ordered: true,
+            start: 1,
+            loose: false,
+            items: [
+              {
+                type: 'list_item',
+                raw: '1. item',
+                task: false,
+                loose: false,
+                text: 'item',
+                tokens: [
+                  {
+                    type: 'text',
+                    raw: 'item',
+                    text: 'item',
+                    tokens: [{ type: 'text', raw: 'item', text: 'item', escaped: false }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+    });
   });
 
   describe('html', () => {
@@ -1681,6 +1777,21 @@ paragraph
             raw: 'next',
             text: 'next',
             tokens: [{ type: 'text', raw: 'next', text: 'next', escaped: false }],
+          },
+        ],
+      });
+    });
+
+    it('html with a trailing space at the end of input', () => {
+      expectTokens({
+        md: '<!-- comment -->\n ',
+        tokens: [
+          {
+            type: 'html',
+            raw: '<!-- comment -->\n ',
+            pre: false,
+            block: true,
+            text: '<!-- comment -->\n',
           },
         ],
       });
