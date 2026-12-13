@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm';
 
 const demo = await readFile(new URL('../../docs/demo/demo.js', import.meta.url), 'utf8');
 
-async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onPost } = {}) {
+async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onPost, replaceState = () => {} } = {}) {
   const elements = {};
   const panes = ['preview', 'html', 'lexer', 'quickref'].map(id => ({ id, style: {} }));
   const workers = [];
@@ -47,7 +47,7 @@ async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onPo
       host: 'marked.js.org',
       search: search ?? '?text=Hello&version=commonmark' + (loadDefaults ? '' : '&options={}'),
     },
-    history: { replaceState() {} },
+    history: { replaceState },
     // Use the built-in versions so these tests don't depend on the release list.
     fetch: customFetch ?? (async() => ({ ok: false, text: async() => '' })),
     Worker: class {
@@ -214,6 +214,39 @@ describe('demo', () => {
         link: elements['#permalink'].href,
       };
     }
+
+    it('opens the editor and parses the initial text when history updates are blocked', async() => {
+      const { elements, workers } = await loadDemo({
+        replaceState() { throw new DOMException('Blocked', 'SecurityError'); },
+      });
+      assert.equal(elements['#main'].style.display, 'block');
+      assert.equal(workers[0].request.markdown, 'Hello');
+      assert.equal(elements['#permalink'].href, '?text=Hello&options=%7B%7D&version=commonmark');
+    });
+
+    it('keeps parsing edits and resumes updating the URL after a failed history update', async(t) => {
+      let url;
+      const replaceState = t.mock.fn((state, title, href) => { url = href; });
+      const { elements, workers: [worker], poll } = await loadDemo({ replaceState });
+      worker.reply({ parsed: 'Hello' });
+      assert.equal(url, elements['#permalink'].href);
+
+      replaceState.mock.mockImplementationOnce(() => { throw new DOMException('Throttled', 'SecurityError'); });
+      elements['#markdown'].value = 'First edit';
+      elements['#markdown'].input();
+      poll();
+      assert.equal(worker.request.markdown, 'First edit');
+      assert.match(elements['#permalink'].href, /text=First%20edit&/);
+      worker.reply({ parsed: 'First result' });
+      assert.equal(elements['#html'].value, 'First result');
+
+      elements['#markdown'].value = 'Second edit';
+      elements['#markdown'].input();
+      poll();
+      assert.equal(worker.request.markdown, 'Second edit');
+      assert.match(url, /text=Second%20edit&/);
+      assert.equal(url, elements['#permalink'].href);
+    });
 
     it('opens a demo link with a stray percent sign and keeps the other parameters', async() => {
       const page = await openLink('?text=100%&options=%7B%7D&outputType=html');

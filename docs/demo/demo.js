@@ -431,7 +431,11 @@ function updateLink() {
     + encodeURIComponent($optionsElem.value)
     + '&version='
     + encodeURIComponent($markedVerElem.value);
-  history.replaceState('', document.title, $permalinkElem.href);
+  try {
+    history.replaceState('', document.title, $permalinkElem.href);
+  } catch {
+    // Browsers can throttle history updates. Keep the permalink and preview usable.
+  }
 }
 
 function updateVersion() {
