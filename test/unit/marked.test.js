@@ -1325,6 +1325,37 @@ br
       ]);
     });
 
+    for (const async of [false, true]) {
+      it(`should walk childTokens from per-call extensions (async: ${async})`, async() => {
+        const custom = new Marked({
+          extensions: [{
+            name: 'mention',
+            level: 'inline',
+            childTokens: ['label'],
+            tokenizer(src) {
+              if (src.startsWith('@user')) {
+                return { type: 'mention', raw: '@user', label: this.lexer.inlineTokens('user') };
+              }
+            },
+            renderer(token) {
+              return this.parser.parseInline(token.label);
+            },
+          }],
+        });
+        const options = {
+          async,
+          extensions: custom.defaults.extensions,
+          walkTokens(token) {
+            if (token.type === 'text') token.text = token.text.toUpperCase();
+          },
+        };
+
+        assert.equal(await marked.parse('**@user**', options), '<p><strong>USER</strong></p>\n');
+        assert.equal(await marked.parseInline('@user', options), 'USER');
+        assert.equal(marked.parseInline('@user'), '@user');
+      });
+    }
+
     it('should return callback values from extension childTokens', () => {
       marked.use({
         extensions: [{
