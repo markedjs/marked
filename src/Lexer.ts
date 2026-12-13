@@ -1,7 +1,7 @@
 import { _Tokenizer } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import { other, block, inline } from './rules.ts';
-import { beginEmStrongDelCloserScan, cachedLastPossibleDelCloserIndex, cachedLastPossibleEmStrongCloserIndex, endEmStrongDelCloserScan, normalizeLabel } from './helpers.ts';
+import { beginEmStrongDelCloserScan, cachedLastPossibleDelCloserIndex, cachedLastPossibleEmStrongCloserIndex, endEmStrongDelCloserScan, normalizeLabel, replaceNulls } from './helpers.ts';
 import type { Token, TokensList, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
@@ -120,7 +120,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const firstToken = this.tokens.length;
     src = src.replace(other.carriageReturn, '\n');
     if (hasNull && this.#normalizeSourceNulls) {
-      src = src.replace(other.nullCharacter, '\uFFFD');
+      src = replaceNulls(src);
     }
 
     // One pass over the finished token tree below normalizes null characters,
@@ -149,10 +149,10 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       // earlier lex call are already normalized and stay untouched.
       for (const link of Object.values(this.tokens.links)) {
         if (link.href.includes('\0')) {
-          link.href = link.href.replace(other.nullCharacter, '\uFFFD');
+          link.href = replaceNulls(link.href);
         }
         if (link.title?.includes('\0')) {
-          link.title = link.title.replace(other.nullCharacter, '\uFFFD');
+          link.title = replaceNulls(link.title);
         }
       }
     }
@@ -417,7 +417,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const firstToken = tokens.length;
     const nulls = !this.#lexing && src.includes('\0');
     if (nulls && this.#normalizeSourceNulls) {
-      src = src.replace(other.nullCharacter, '\uFFFD');
+      src = replaceNulls(src);
     }
     this.tokenizer.lexer = this;
     // One paren scan per inline run, shared with Tokenizer.link: without a
@@ -766,10 +766,10 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 function normalizeTokenNulls(tokens: Token[]) {
   for (const token of tokens) {
     const value = token as Tokens.Generic;
-    for (const field of ['text', 'href', 'title', 'lang', 'tag']) {
+    for (const field of ['text', 'href', 'title', 'lang']) {
       const text = value[field];
       if (typeof text === 'string') {
-        value[field] = text.replace(other.nullCharacter, '\uFFFD');
+        value[field] = replaceNulls(text);
       }
     }
     if (token.type === 'table') {

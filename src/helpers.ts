@@ -171,10 +171,17 @@ export function normalizeLabel(label: string, pedantic = false) {
   // reference have to normalize to the same key.
   // Keep the legacy pedantic whitespace handling unchanged.
   const spaces = pedantic ? other.multipleSpaceGlobal : other.multipleSpaceTabGlobal;
-  if (label.includes('\0')) {
-    label = label.replace(other.nullCharacter, '\uFFFD');
-  }
+  label = replaceNulls(label);
   return label.trim().replace(spaces, ' ').toLowerCase().toUpperCase().toLowerCase();
+}
+
+/**
+ * Replaces the null characters a lexed string carries with U+FFFD, the
+ * replacement the spec asks for. Skips strings without a null so callers can
+ * run it over every field of a token.
+ */
+export function replaceNulls(str: string) {
+  return str.includes('\0') ? str.replace(other.nullCharacter, '\uFFFD') : str;
 }
 
 export function findClosingBracket(str: string, b: string) {
