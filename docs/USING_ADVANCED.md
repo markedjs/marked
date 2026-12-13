@@ -6,12 +6,11 @@ If you don't want to mutate global scope, you can create a new instance of Marke
 
 ```js
 import { Marked } from 'marked';
-const marked = new Marked([options, extension, ...]);
+const marked = new Marked({ breaks: true });
+marked.parse('line one\nline two'); // <p>line one<br>line two</p>
 ```
 
-|Argument |Type    |Notes                                                                  |
-|:--------|:-------|:----------------------------------------------------------------------|
-| options |`object`|The same arguments that can be passed to [`marked.use`](/using_pro#use)|
+Pass each options or extension object as a separate constructor argument, just as with [`marked.use`](/using_pro#use). To pass an array of extensions, use `new Marked(...extensions)`.
 
 Be careful: marked.use(...) should not be used in a loop or function. It should only be used directly after new Marked is created or marked is imported.
 
@@ -29,19 +28,14 @@ marked.parse(markdownString [,options])
 
 ### Alternative using reference
 
+When `async` is enabled, await the result of `marked.parse()` to get the HTML.
+
 ```js
-// Create reference instance
 import { marked } from 'marked';
 
-// Set options
-marked.use({
-  async: true,
-  pedantic: false,
-  gfm: true,
-});
-
-// Compile
-console.log(marked.parse(markdownString));
+marked.use({ async: true });
+const html = await marked.parse('# Hello');
+console.log(html); // <h1>Hello</h1>
 ```
 
 <h2 id="options">Options</h2>
@@ -333,21 +327,25 @@ markedWorker.postMessage(markdownString);
 
 <h2 id="cli-extensions">CLI Extensions</h2>
 
-You can use extensions in the CLI by creating a new CLI that imports marked and the marked binary.
+To use an extension in the CLI, save this wrapper as `my-marked.mjs`. Register the extension before loading the CLI entry point.
 
 ```js
-// file: myMarked
-#!/usr/bin/node
+#!/usr/bin/env node
 
 import { marked } from 'marked';
-import customHeadingId from 'marked-custom-heading-id';
 
-marked.use(customHeadingId());
+marked.use({
+  renderer: {
+    strong({ tokens }) {
+      return '<strong class="highlight">' + this.parser.parseInline(tokens) + '</strong>';
+    },
+  },
+});
 
-import 'marked/bin/marked';
+await import('marked/bin/marked');
 ```
 
 ```sh
-$ ./myMarked -s "# heading {#custom-id}"
-<h1 id="custom-id">heading</h1>
+$ node my-marked.mjs -s '**hello _world_**'
+<p><strong class="highlight">hello <em>world</em></strong></p>
 ```
