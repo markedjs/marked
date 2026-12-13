@@ -58,7 +58,8 @@ function tokenLineBreaks(raw: string) {
 
 /**
  * Content column of a nested list item within its parent's item text, computed from the
- * item's raw text the same way `list` computes it from the item's first line.
+ * item's raw text the same way `list` computes it from the item's first line, including
+ * expanding the tabs a bullet may be followed by.
  */
 function nestedItemIndent(rules: Rules, raw: string) {
   const firstLine = raw.split('\n', 1)[0];
@@ -67,10 +68,11 @@ function nestedItemIndent(rules: Rules, raw: string) {
     return 0;
   }
   const bulletIndent = cap[1].length;
-  const line = cap[2] === undefined ? '' : cap[2];
+  let line = cap[2] === undefined ? '' : cap[2];
   if (!line.trim()) {
     return bulletIndent + 1;
   }
+  line = line.replace(rules.other.leadingSpaceTab, whitespace => expandTabs(whitespace, bulletIndent));
   const offset = line.search(rules.other.nonSpaceChar);
   return bulletIndent + (offset > 4 ? 1 : offset);
 }
@@ -85,15 +87,15 @@ function nestedItemIndent(rules: Rules, raw: string) {
  * `line` is the line `tokens` starts on. Nested lists are walked so their own fenced
  * code blocks are restored too; block quotes handle their tabs themselves.
  */
-function restoreListTabs(rules: Rules, tokens: Tokens.Generic[], lines: (string | null)[], indent: number, line: number, canExpandTabs: boolean) {
+function restoreListTabs(rules: Rules, tokens: Tokens.Generic[], lines: (string | null)[], indent: number, line: number) {
   for (const token of tokens) {
     if (token.type === 'code' && (token as Tokens.Code).codeBlockStyle === undefined && 'lang' in token) {
-      restoreCodeFenceTabs(rules, token as Tokens.Code, lines, indent, line, canExpandTabs);
+      restoreCodeFenceTabs(rules, token as Tokens.Code, lines, indent, line);
     } else if (token.type === 'list') {
       const list = token as unknown as Tokens.List;
       let itemLine = line;
       for (const item of list.items) {
-        restoreListTabs(rules, item.tokens, lines, indent + nestedItemIndent(rules, item.raw), itemLine, canExpandTabs);
+        restoreListTabs(rules, item.tokens, lines, indent + nestedItemIndent(rules, item.raw), itemLine);
         itemLine += tokenLineBreaks(item.raw);
       }
     }
@@ -106,43 +108,28 @@ function restoreListTabs(rules: Rules, tokens: Tokens.Generic[], lines: (string 
  * recomputes the token text the same way `fences` does. `start` is the line the token's
  * raw text starts on in `lines`.
  */
-function restoreCodeFenceTabs(rules: Rules, token: Tokens.Code, lines: (string | null)[], indent: number, start: number, canExpandTabs: boolean) {
-  let trailing = '';
-  let raw = token.raw;
-  while (raw.endsWith('\n')) {
-    // a line break can be moved from a following space token into the raw above
-    trailing = '\n' + trailing;
-    raw = raw.slice(0, -1);
-  }
-  const tokenLines = raw.split('\n');
-  const open = /^ {0,3}(`{3,}|~{3,})/.exec(tokenLines[0]);
-  if (open === null) {
+function restoreCodeFenceTabs(rules: Rules, token: Tokens.Code, lines: (string | null)[], indent: number, start: number) {
+  // The token raw is what `rules.block.fences` matched during `blockTokens`, plus the
+  // single line break `Lexer.blockTokens` can move into it from a following space token,
+  // so matching it again resolves the fence exactly like the block parser did: the
+  // backreference of the closing fence rejects shorter runs than the opener, and the
+  // trailing line breaks of an unclosed fence are part of the match.
+  const cap = rules.block.fences.exec(token.raw);
+  if (cap === null || cap[3] === undefined) {
     return;
   }
-  const fenceIndent = open[0].length - open[1].length;
-  const column = indent + fenceIndent;
-  const fenceChar = open[1][0];
-  const last = tokenLines[tokenLines.length - 1];
-  const closing = last.trimStart().startsWith(fenceChar)
-    && /^ {0,3}(?:`{3,}|~{3,})[ \t]*$/.test(last);
-  const contentCount = tokenLines.length - (closing ? 2 : 1);
-  if (contentCount <= 0) {
-    return;
-  }
-  const content = tokenLines.slice(1, 1 + contentCount);
-  const restored = content.map((line, i) => {
+  const column = indent + cap[0].indexOf(cap[1]);
+  const contentStart = token.raw.indexOf('\n') + 1;
+  const restored = cap[3].split('\n').map((line, i) => {
     const raw = lines[start + 1 + i];
     return raw === null ? line : expandTabsBefore(raw, column).slice(indent);
   });
-  const newRaw = [
-    tokenLines[0],
-    ...restored,
-    ...(closing ? [last] : []),
-  ].join('\n') + trailing;
+  const newRaw = token.raw.slice(0, contentStart) + restored.join('\n')
+    + token.raw.slice(contentStart + cap[3].length);
   // The fence pattern consumes the final content newline outside the capture, so a
   // trailing blank content line leaves the capture ending in a line break.
   const cap3 = restored.join('\n');
-  let text = indentCodeCompensation(newRaw, cap3, rules, canExpandTabs);
+  let text = indentCodeCompensation(newRaw, cap3, rules, false);
   if (text === '' || text.endsWith('\n')) {
     text += '\n';
   }
@@ -872,9 +859,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         const rawItem = itemsRaw?.[itemIndex++];
         if (rawItem !== undefined) {
           // The block parser found the real fenced code blocks, so the tabs the item
-          // expanded to spaces can now be restored inside them
-          restoreListTabs(this.rules, item.tokens, rawItem.lines, rawItem.indent, 0,
-            this.lexer.state.top && !this.lexer.state.inBlockquote);
+          // expanded to spaces can now be restored inside them. `fences` tokenized the
+          // item with state.top false, so it never expanded the tabs cut by the
+          // indentation compensation, and the recomputation below must not either.
+          restoreListTabs(this.rules, item.tokens, rawItem.lines, rawItem.indent, 0);
         }
 
         if (!list.loose) {
