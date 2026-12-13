@@ -1207,9 +1207,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         // the run, so rules 9-10 do not apply to it (`a**b *c* d**`).
         const closesRun = rLength > delimTotal - lLength;
         // A delimiter that rules 9-10 kept from closing this run opened its
-        // own span, and a later closer pairs with it first (`*a**b**` must be
-        // `*a<strong>b</strong>`). A span of the other delimiter character
-        // can remove that opener, so then keep the old pairing.
+        // own span, and a later closer pairs with it first: `*a**b**` must be
+        // `*a<strong>b</strong>`, not `<em>a**b*</em>` (rule 11: emphasis
+        // cannot end with a literal `*`). A span of the other delimiter
+        // character can remove that opener, so then keep the old pairing.
         let closesMid = rLength <= midOpenTotal
           && !!((midOpenLength + rLength) % 3 || !(midOpenLength % 3 || rLength % 3));
         if (closesMid) {
@@ -1243,8 +1244,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         }
 
         // shortcut: where this closer would end the scan, this run stays
-        // unmatched even if a later closer could close it (`*a**b** c*`);
-        // scanning on would make emphasis quadratic.
+        // unmatched even if a later closer could close it. Known gap:
+        // `*a**b** c*` gives `*a<strong>b</strong> c*` where CommonMark gives
+        // `<em>a<strong>b</strong> c</em>`; scanning on would make emphasis
+        // quadratic.
         if (closesMid && delimTotal <= rLength) break;
 
         delimTotal -= rLength;
