@@ -236,16 +236,21 @@ async function setInitialVersion() {
     }
   } else {
     releaseListStatus = 'Release list unavailable.';
+  }
+
+  const hasVersion = Object.hasOwn(markedVersions, search.version);
+  if (search.version && !hasVersion) {
+    const fallback = latestVersion === 'master' ? 'the bundled build' : `version ${latestVersion}`;
     $versionStatusElem.textContent =
-      search.version && !Object.hasOwn(markedVersions, search.version)
-        ? `${releaseListStatus} Opened the bundled build because version ${search.version} could not be selected.`
-        : releaseListStatus;
+      `${releaseListStatus} Opened ${fallback} because version ${search.version} could not be selected.`.trim();
+  } else {
+    $versionStatusElem.textContent = releaseListStatus;
   }
 
   if (location.host !== 'marked.js.org') {
     $markedVerElem.querySelector('option[value="master"]').textContent = 'This Build';
   }
-  $markedVerElem.value = Object.hasOwn(markedVersions, search.version) ? search.version : latestVersion;
+  $markedVerElem.value = hasVersion ? search.version : latestVersion;
   updateVersion();
 }
 
