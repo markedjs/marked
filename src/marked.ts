@@ -117,7 +117,7 @@ marked.use = useExtension;
  * Run callback for every token
  */
 
-marked.walkTokens = function(tokens: Token[] | TokensList, callback: (token: Token) => MaybePromise | MaybePromise[]) {
+marked.walkTokens = function(tokens: Token[] | TokensList, callback: (this: Marked, token: Token) => MaybePromise | MaybePromise[]) {
   return markedInstance.walkTokens(tokens, callback);
 };
 

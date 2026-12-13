@@ -251,6 +251,8 @@ The Tokens.* properties can be found [here](https://github.com/markedjs/marked/b
 
 The walkTokens function gets called with every token. Child tokens are called before moving on to sibling tokens. Each token is passed by reference so updates are persisted when passed to the parser. When [`async`](#async) mode is enabled, the return value is awaited. Otherwise the return value is ignored.
 
+When calling `instance.walkTokens(tokens, callback)` directly, use a regular function to access the `Marked` instance as `this` inside the callback. With `marked.walkTokens(tokens, callback)`, `this` is the default instance. Arrow functions keep their enclosing `this`.
+
 `marked.use()` can be called multiple times with different `walkTokens` functions. Each function will be called in order, starting with the function that was assigned *last*.
 
 **Example:** Overriding heading tokens to start at h2.

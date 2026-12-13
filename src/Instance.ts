@@ -61,7 +61,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
   /**
    * Run callback for every token
    */
-  walkTokens(tokens: Token[] | TokensList, callback: (token: Token) => MaybePromise | MaybePromise[]) {
+  walkTokens(tokens: Token[] | TokensList, callback: (this: this, token: Token) => MaybePromise | MaybePromise[]) {
     const values: MaybePromise[] = [];
     for (const token of tokens) {
       pushValues(values, callback.call(this, token));
