@@ -215,6 +215,15 @@ interface EmStrongDelCloserHintFrame {
   lastPossibleEmStrongCloserIndex: LastPossibleEmStrongCloserIndex;
   /** Last `~` run that can close strikethrough. `-1` if none. */
   lastPossibleDelCloserIndex: number;
+  /** Ascending start indices of `*` / `_` runs that can close. */
+  closerRunStarts: { '*': number[]; _: number[] };
+  /**
+   * Suffix sums aligned to `closerRunStarts`: `closerCharSuffix[c][k]` is the
+   * total number of closing `c` characters in run `k` and every later run.
+   * Lets the lexer bound how many leading delimiters of an opener run cannot
+   * reach a closer and so must be literal text.
+   */
+  closerCharSuffix: { '*': number[]; _: number[] };
 }
 
 /**
@@ -239,6 +248,8 @@ const emStrongDelCloserHintStacks = new WeakMap<object, EmStrongDelCloserHintFra
 function scanLastPossibleEmStrongDelClosers(src: string): EmStrongDelCloserHintFrame {
   const lastPossibleEmStrongCloserIndex: LastPossibleEmStrongCloserIndex = { '*': -1, _: -1 };
   let lastPossibleDelCloserIndex = -1;
+  const closerRunStarts: { '*': number[]; _: number[] } = { '*': [], _: [] };
+  const closerRunLengths: { '*': number[]; _: number[] } = { '*': [], _: [] };
   const len = src.length;
   for (let i = 0; i < len; i++) {
     const ch = src[i];
@@ -256,14 +267,31 @@ function scanLastPossibleEmStrongDelClosers(src: string): EmStrongDelCloserHintF
         lastPossibleDelCloserIndex = i;
       } else {
         lastPossibleEmStrongCloserIndex[ch] = i;
+        closerRunStarts[ch].push(i);
+        closerRunLengths[ch].push(j - i);
       }
     }
     i = j - 1;
+  }
+  // Suffix sums of closing characters, so a lookup can report how many closing
+  // delimiters lie at or after a given index in O(log n).
+  const closerCharSuffix: { '*': number[]; _: number[] } = { '*': [], _: [] };
+  for (const ch of ['*', '_'] as const) {
+    const lengths = closerRunLengths[ch];
+    const suffix = new Array<number>(lengths.length);
+    let acc = 0;
+    for (let k = lengths.length - 1; k >= 0; k--) {
+      acc += lengths[k];
+      suffix[k] = acc;
+    }
+    closerCharSuffix[ch] = suffix;
   }
   return {
     maskedSrc: src,
     lastPossibleEmStrongCloserIndex,
     lastPossibleDelCloserIndex,
+    closerRunStarts,
+    closerCharSuffix,
   };
 }
 
@@ -308,6 +336,34 @@ export function cachedLastPossibleEmStrongCloserIndex(tokenizer: object, maskedS
     return frame.lastPossibleEmStrongCloserIndex[delim];
   }
   return scanLastPossibleEmStrongDelClosers(maskedSrc).lastPossibleEmStrongCloserIndex[delim];
+}
+
+/**
+ * Number of `delim` characters in runs that can close emphasis or strong and
+ * start at or after `index` in `maskedSrc`. A run of `L` openers can be paired
+ * by at most this many closing characters, so its leading `L - count`
+ * delimiters cannot be matched and are literal text. Uses the active
+ * inline-pass scan when `maskedSrc` is that pass's source; otherwise scans this
+ * string and discards the result.
+ */
+export function cachedCloseableEmStrongCharsAfter(tokenizer: object, maskedSrc: string, delim: '*' | '_', index: number): number {
+  let frame = emStrongDelCloserHintStacks.get(tokenizer)?.at(-1);
+  if (!frame || frame.maskedSrc !== maskedSrc) {
+    frame = scanLastPossibleEmStrongDelClosers(maskedSrc);
+  }
+  const starts = frame.closerRunStarts[delim];
+  // First run whose start is >= index (starts are ascending).
+  let lo = 0;
+  let hi = starts.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (starts[mid] < index) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo < starts.length ? frame.closerCharSuffix[delim][lo] : 0;
 }
 
 /**

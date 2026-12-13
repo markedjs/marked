@@ -1,7 +1,7 @@
 import { _Tokenizer } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import { other, block, inline } from './rules.ts';
-import { beginEmStrongDelCloserScan, cachedLastPossibleDelCloserIndex, cachedLastPossibleEmStrongCloserIndex, endEmStrongDelCloserScan, normalizeLabel } from './helpers.ts';
+import { beginEmStrongDelCloserScan, cachedCloseableEmStrongCharsAfter, cachedLastPossibleDelCloserIndex, cachedLastPossibleEmStrongCloserIndex, endEmStrongDelCloserScan, normalizeLabel } from './helpers.ts';
 import type { Token, TokensList, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
@@ -492,6 +492,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         const pos = maskedSrc.length - src.length;
         const lastCloser = cachedLastPossibleEmStrongCloserIndex(this.tokenizer, maskedSrc, firstChar);
         if (lastCloser <= pos) {
+          // No closer lies ahead, so the whole run is literal text.
           let runEnd = 1;
           while (runEnd < src.length && src.charCodeAt(runEnd) === firstChar.charCodeAt(0)) runEnd++;
           const raw = src.substring(0, runEnd);
@@ -506,6 +507,43 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           prevChar = firstChar;
           keepPrevChar = true;
           continue;
+        } else if (pos === 0 || maskedSrc[pos - 1] !== firstChar) {
+          // At the start of a delimiter run with a closer somewhere ahead. A run
+          // of `runEnd` openers can be paired by at most the closing delimiters
+          // that follow it; closers bind to the rightmost openers first, so when
+          // the run is longer than that, its leftmost surplus delimiters cannot
+          // match and are literal text. Emitting them in one step stops the loop
+          // from re-running emStrong — which rescans the whole run per opener —
+          // at each position, which is quadratic for inputs such as
+          // `'*'.repeat(n) + 'a*'`, where a single trailing closer defeats the
+          // #4099 fast path above. The remaining delimiters fall through to
+          // emStrong unchanged. Counting every closer ahead (some may be spent
+          // elsewhere) only ever keeps more delimiters, so output is unchanged.
+          let runEnd = 1;
+          while (runEnd < src.length && src.charCodeAt(runEnd) === firstChar.charCodeAt(0)) runEnd++;
+          if (runEnd > 1) {
+            const closeableAhead = cachedCloseableEmStrongCharsAfter(this.tokenizer, maskedSrc, firstChar, pos + runEnd);
+            const literalLead = runEnd - closeableAhead;
+            if (literalLead > 0) {
+              const raw = src.substring(0, literalLead);
+              const lastToken = tokens.at(-1);
+              if (lastToken?.type === 'text' && Boolean(lastToken.escaped) === this.state.inRawBlock) {
+                lastToken.raw += raw;
+                lastToken.text += raw;
+              } else {
+                tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock } as Tokens.Text);
+              }
+              src = src.substring(literalLead);
+              // Match inlineText's prevChar handling so the delimiters left for
+              // emStrong see the same preceding character: `_` keeps the char
+              // before the run (so a mid-run `_` is not misread as intraword).
+              if (firstChar !== '_') {
+                prevChar = firstChar;
+              }
+              keepPrevChar = true;
+              continue;
+            }
+          }
         }
       } else if (firstChar === '~') {
         const pos = maskedSrc.length - src.length;
