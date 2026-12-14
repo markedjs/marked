@@ -53,7 +53,9 @@ function outputLink<ParserOutput = string, RendererOutput = string>(cap: string[
   const outerInRawBlock = lexer.state.inRawBlock;
   lexer.state.inLink = true;
   lexer.state.linkEmitted = false;
-  const tokens = lexer.inlineTokens(text);
+  // Lex the raw label so escaped brackets stay literal instead of forming
+  // nested links/images, and literal backslashes in escapes/HTML/autolinks survive.
+  const tokens = lexer.inlineTokens(cap[1]);
   const textHasLink = lexer.state.linkEmitted;
   lexer.state.linkEmitted = outerLinkEmitted;
   lexer.state.inLink = outerInLink;
