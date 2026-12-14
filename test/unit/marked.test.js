@@ -180,6 +180,45 @@ describe('marked unit', () => {
   });
 
   describe('use extension', () => {
+    it('should let an inline extension start inside a delimiter run with a closer ahead', () => {
+      // `****a*` does not hit the no-closer fast path because the trailing `*`
+      // can close, so it exercises the surplus-delimiter branch. Collapsing the
+      // leading `*`s in one step must not skip an extension that starts partway
+      // through the run.
+      marked.use({
+        extensions: [{
+          name: 'starpair',
+          level: 'inline',
+          start(src) { return src.indexOf('**a'); },
+          tokenizer(src) {
+            const match = /^\*\*a/.exec(src);
+            if (match) {
+              return { type: 'starpair', raw: '**a', text: 'a' };
+            }
+          },
+          renderer(token) { return `<X>${token.text}</X>`; },
+        }],
+      });
+      assert.strictEqual(marked.parseInline('****a*'), '**<X>a</X>*');
+    });
+
+    it('should honor a custom emStrong tokenizer on a delimiter run with a closer ahead', () => {
+      marked.use({
+        tokenizer: {
+          emStrong(src) {
+            const match = /^\*\*\*\*/.exec(src);
+            if (match) {
+              return { type: 'text', raw: '****', text: 'QUAD' };
+            }
+            return false;
+          },
+        },
+      });
+      // Without the override the default output is `***<em>a</em>`; the override
+      // must see the leading run instead of having it consumed as literal text.
+      assert.strictEqual(marked.parseInline('****a*'), 'QUADa*');
+    });
+
     it('should use custom block tokenizer + renderer extensions', () => {
       const underline = {
         name: 'underline',

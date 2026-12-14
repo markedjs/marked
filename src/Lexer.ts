@@ -395,30 +395,57 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // ~ to start. Skip building it for a run without one, unless a custom
     // tokenizer or an emStrongMask hook may read it.
     const hasDelimiter = src.includes('*') || src.includes('_') || src.includes('~');
-    const maskedSrc = hasDelimiter
-      || this.options.hooks?.emStrongMask
-      || this.tokenizer.emStrong !== _Tokenizer.prototype.emStrong
-      || this.tokenizer.del !== _Tokenizer.prototype.del
+    const hasDefaultDelimiterTokenizers = this.tokenizer.emStrong === _Tokenizer.prototype.emStrong
+      && this.tokenizer.del === _Tokenizer.prototype.del;
+    const maskedSrc = hasDelimiter || this.options.hooks?.emStrongMask || !hasDefaultDelimiterTokenizers
       ? this.#maskSrc(src)
       : src;
 
     // Without a delimiter no opener can match, so nothing reads the closer scan.
     if (!hasDelimiter) {
-      return this.#tokenizeInlines(src, maskedSrc, tokens);
+      return this.#tokenizeInlines(src, maskedSrc, tokens, false);
     }
+
+    // Collapsing an unmatched delimiter run skips the later tokenizers at its
+    // first character and every inline tokenizer at the rest, so only take the
+    // fast paths when no extension or override could match inside the run.
+    const canSkipUnmatchedDelimiters = hasDefaultDelimiterTokenizers
+      && !this.options.extensions?.inline?.length
+      && this.tokenizer.escape === _Tokenizer.prototype.escape
+      && this.tokenizer.tag === _Tokenizer.prototype.tag
+      && this.tokenizer.link === _Tokenizer.prototype.link
+      && this.tokenizer.reflink === _Tokenizer.prototype.reflink
+      && this.tokenizer.codespan === _Tokenizer.prototype.codespan
+      && this.tokenizer.br === _Tokenizer.prototype.br
+      && this.tokenizer.autolink === _Tokenizer.prototype.autolink
+      && this.tokenizer.url === _Tokenizer.prototype.url
+      && this.tokenizer.inlineText === _Tokenizer.prototype.inlineText;
 
     // One scan of this maskedSrc for the last emphasis, strong, and
     // strikethrough closers, shared by every opener in the pass. Popped
     // when the pass ends so the source is not retained (#4099).
     beginEmStrongDelCloserScan(this.tokenizer, maskedSrc);
     try {
-      return this.#tokenizeInlines(src, maskedSrc, tokens);
+      return this.#tokenizeInlines(src, maskedSrc, tokens, canSkipUnmatchedDelimiters);
     } finally {
       endEmStrongDelCloserScan(this.tokenizer);
     }
   }
 
-  #tokenizeInlines(src: string, maskedSrc: string, tokens: Token[]): Token[] {
+  // Append a collapsed, unmatched delimiter run as literal text, merging into
+  // the previous text token when it carries the same `escaped` state so the
+  // delimiter fast paths do not each repeat this.
+  #pushLiteralText(tokens: Token[], raw: string): void {
+    const lastToken = tokens.at(-1);
+    if (lastToken?.type === 'text' && Boolean(lastToken.escaped) === this.state.inRawBlock) {
+      lastToken.raw += raw;
+      lastToken.text += raw;
+    } else {
+      tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock } as Tokens.Text);
+    }
+  }
+
+  #tokenizeInlines(src: string, maskedSrc: string, tokens: Token[], skipUnmatchedDelimiters: boolean): Token[] {
     let keepPrevChar = false;
     let prevChar = '';
     let srcLength = Infinity;
@@ -486,8 +513,10 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       // #4099 follow-up: for a run of `*` or `_` with no possible closer
       // anywhere ahead in maskedSrc, every opener position fails identically
       // and the outer loop walks the run char-by-char, giving O(n^2) time.
-      // Consume the whole run as literal text in one step.
-      const firstChar = src[0];
+      // Consume the whole run as literal text in one step — but only when no
+      // extension or override could match inside it, since collapsing the run
+      // skips those tokenizers at the delimiters it consumes.
+      const firstChar = skipUnmatchedDelimiters ? src[0] : '';
       if (firstChar === '*' || firstChar === '_') {
         const pos = maskedSrc.length - src.length;
         const lastCloser = cachedLastPossibleEmStrongCloserIndex(this.tokenizer, maskedSrc, firstChar);
@@ -495,14 +524,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           // No closer lies ahead, so the whole run is literal text.
           let runEnd = 1;
           while (runEnd < src.length && src.charCodeAt(runEnd) === firstChar.charCodeAt(0)) runEnd++;
-          const raw = src.substring(0, runEnd);
-          const lastToken = tokens.at(-1);
-          if (lastToken?.type === 'text' && Boolean(lastToken.escaped) === this.state.inRawBlock) {
-            lastToken.raw += raw;
-            lastToken.text += raw;
-          } else {
-            tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock } as Tokens.Text);
-          }
+          this.#pushLiteralText(tokens, src.substring(0, runEnd));
           src = src.substring(runEnd);
           prevChar = firstChar;
           keepPrevChar = true;
@@ -521,18 +543,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           // elsewhere) only ever keeps more delimiters, so output is unchanged.
           let runEnd = 1;
           while (runEnd < src.length && src.charCodeAt(runEnd) === firstChar.charCodeAt(0)) runEnd++;
-          if (runEnd > 1) {
+          // A run of 1 can never surplus, and a run of 2 (`**strong**`) already
+          // retries emStrong at most twice, so it is O(1); only runs longer
+          // than 2 can regress to quadratic and are worth the closer lookup.
+          if (runEnd > 2) {
             const closeableAhead = cachedCloseableEmStrongCharsAfter(this.tokenizer, maskedSrc, firstChar, pos + runEnd);
             const literalLead = runEnd - closeableAhead;
             if (literalLead > 0) {
-              const raw = src.substring(0, literalLead);
-              const lastToken = tokens.at(-1);
-              if (lastToken?.type === 'text' && Boolean(lastToken.escaped) === this.state.inRawBlock) {
-                lastToken.raw += raw;
-                lastToken.text += raw;
-              } else {
-                tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock } as Tokens.Text);
-              }
+              this.#pushLiteralText(tokens, src.substring(0, literalLead));
               src = src.substring(literalLead);
               // Match inlineText's prevChar handling so the delimiters left for
               // emStrong see the same preceding character: `_` keeps the char
@@ -551,14 +569,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         if (lastCloser <= pos) {
           let runEnd = 1;
           while (runEnd < src.length && src.charCodeAt(runEnd) === 126 /* ~ */) runEnd++;
-          const raw = src.substring(0, runEnd);
-          const lastToken = tokens.at(-1);
-          if (lastToken?.type === 'text' && Boolean(lastToken.escaped) === this.state.inRawBlock) {
-            lastToken.raw += raw;
-            lastToken.text += raw;
-          } else {
-            tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock } as Tokens.Text);
-          }
+          this.#pushLiteralText(tokens, src.substring(0, runEnd));
           src = src.substring(runEnd);
           prevChar = firstChar;
           keepPrevChar = true;

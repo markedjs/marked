@@ -208,13 +208,12 @@ interface LastPossibleEmStrongCloserIndex {
 }
 
 /**
- * Closer hints for one inline `maskedSrc`. Held only while that pass runs.
+ * A `*` / `_` closer-run index for one `maskedSrc`. Only the surplus-delimiter
+ * fast path reads it, so it is built on demand (see `buildCloserRunIndex`):
+ * most inline passes carry delimiters that never reach that path and so never
+ * pay for the index.
  */
-interface EmStrongDelCloserHintFrame {
-  maskedSrc: string;
-  lastPossibleEmStrongCloserIndex: LastPossibleEmStrongCloserIndex;
-  /** Last `~` run that can close strikethrough. `-1` if none. */
-  lastPossibleDelCloserIndex: number;
+interface CloserRunIndex {
   /** Ascending start indices of `*` / `_` runs that can close. */
   closerRunStarts: { '*': number[]; _: number[] };
   /**
@@ -224,6 +223,18 @@ interface EmStrongDelCloserHintFrame {
    * reach a closer and so must be literal text.
    */
   closerCharSuffix: { '*': number[]; _: number[] };
+}
+
+/**
+ * Closer hints for one inline `maskedSrc`. Held only while that pass runs.
+ */
+interface EmStrongDelCloserHintFrame {
+  maskedSrc: string;
+  lastPossibleEmStrongCloserIndex: LastPossibleEmStrongCloserIndex;
+  /** Last `~` run that can close strikethrough. `-1` if none. */
+  lastPossibleDelCloserIndex: number;
+  /** `*` / `_` closer-run index, built on the first surplus-run lookup. */
+  closerRunIndex?: CloserRunIndex;
 }
 
 /**
@@ -248,8 +259,6 @@ const emStrongDelCloserHintStacks = new WeakMap<object, EmStrongDelCloserHintFra
 function scanLastPossibleEmStrongDelClosers(src: string): EmStrongDelCloserHintFrame {
   const lastPossibleEmStrongCloserIndex: LastPossibleEmStrongCloserIndex = { '*': -1, _: -1 };
   let lastPossibleDelCloserIndex = -1;
-  const closerRunStarts: { '*': number[]; _: number[] } = { '*': [], _: [] };
-  const closerRunLengths: { '*': number[]; _: number[] } = { '*': [], _: [] };
   const len = src.length;
   for (let i = 0; i < len; i++) {
     const ch = src[i];
@@ -267,9 +276,42 @@ function scanLastPossibleEmStrongDelClosers(src: string): EmStrongDelCloserHintF
         lastPossibleDelCloserIndex = i;
       } else {
         lastPossibleEmStrongCloserIndex[ch] = i;
-        closerRunStarts[ch].push(i);
-        closerRunLengths[ch].push(j - i);
       }
+    }
+    i = j - 1;
+  }
+  return {
+    maskedSrc: src,
+    lastPossibleEmStrongCloserIndex,
+    lastPossibleDelCloserIndex,
+  };
+}
+
+/**
+ * Build the `*` / `_` closer-run index for `src`: for each delimiter, the
+ * ascending start indices of runs that can close and the suffix sums of their
+ * lengths. Only `cachedCloseableEmStrongCharsAfter` needs this, and only for a
+ * surplus run with a reachable closer, so it is built on demand rather than in
+ * the per-pass scan above.
+ */
+function buildCloserRunIndex(src: string): CloserRunIndex {
+  const closerRunStarts: { '*': number[]; _: number[] } = { '*': [], _: [] };
+  const closerRunLengths: { '*': number[]; _: number[] } = { '*': [], _: [] };
+  const len = src.length;
+  for (let i = 0; i < len; i++) {
+    const ch = src[i];
+    if (ch !== '*' && ch !== '_') {
+      continue;
+    }
+    // A leading run has no predecessor, same as one after a line break.
+    const prev = i === 0 ? '\n' : src[i - 1];
+    let j = i + 1;
+    while (j < len && src[j] === ch) {
+      j++;
+    }
+    if (prev !== ' ' && prev !== '\t' && prev !== '\n' && prev !== '\r' && prev !== '\f') {
+      closerRunStarts[ch].push(i);
+      closerRunLengths[ch].push(j - i);
     }
     i = j - 1;
   }
@@ -286,13 +328,7 @@ function scanLastPossibleEmStrongDelClosers(src: string): EmStrongDelCloserHintF
     }
     closerCharSuffix[ch] = suffix;
   }
-  return {
-    maskedSrc: src,
-    lastPossibleEmStrongCloserIndex,
-    lastPossibleDelCloserIndex,
-    closerRunStarts,
-    closerCharSuffix,
-  };
+  return { closerRunStarts, closerCharSuffix };
 }
 
 /**
@@ -347,11 +383,19 @@ export function cachedLastPossibleEmStrongCloserIndex(tokenizer: object, maskedS
  * string and discards the result.
  */
 export function cachedCloseableEmStrongCharsAfter(tokenizer: object, maskedSrc: string, delim: '*' | '_', index: number): number {
-  let frame = emStrongDelCloserHintStacks.get(tokenizer)?.at(-1);
-  if (!frame || frame.maskedSrc !== maskedSrc) {
-    frame = scanLastPossibleEmStrongDelClosers(maskedSrc);
+  const frame = emStrongDelCloserHintStacks.get(tokenizer)?.at(-1);
+  let runIndex: CloserRunIndex;
+  if (frame && frame.maskedSrc === maskedSrc) {
+    // Build once per active pass, on the first surplus-run lookup, and cache it
+    // on the frame so later lookups in the same pass reuse it.
+    if (!frame.closerRunIndex) {
+      frame.closerRunIndex = buildCloserRunIndex(maskedSrc);
+    }
+    runIndex = frame.closerRunIndex;
+  } else {
+    runIndex = buildCloserRunIndex(maskedSrc);
   }
-  const starts = frame.closerRunStarts[delim];
+  const starts = runIndex.closerRunStarts[delim];
   // First run whose start is >= index (starts are ascending).
   let lo = 0;
   let hi = starts.length;
@@ -363,7 +407,7 @@ export function cachedCloseableEmStrongCharsAfter(tokenizer: object, maskedSrc: 
       hi = mid;
     }
   }
-  return lo < starts.length ? frame.closerCharSuffix[delim][lo] : 0;
+  return lo < starts.length ? runIndex.closerCharSuffix[delim][lo] : 0;
 }
 
 /**
