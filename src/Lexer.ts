@@ -138,9 +138,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
     const useLheadingSkip = !this.options.pedantic
       && this.tokenizer.lheading === _Tokenizer.prototype.lheading
+      && this.tokenizer.space === _Tokenizer.prototype.space
+      && this.tokenizer.code === _Tokenizer.prototype.code
       && this.tokenizer.hr === _Tokenizer.prototype.hr
-      && this.tokenizer.html === _Tokenizer.prototype.html
       && this.tokenizer.list === _Tokenizer.prototype.list
+      && this.tokenizer.html === _Tokenizer.prototype.html
+      && this.tokenizer.def === _Tokenizer.prototype.def
       && this.tokenizer.text === _Tokenizer.prototype.text;
     const lineInterrupt = this.options.gfm ? other.lheadingLineInterruptGfm : other.lheadingLineInterrupt;
     const contInterrupt = this.options.gfm ? other.lheadingContInterruptGfm : other.lheadingContInterrupt;
@@ -195,7 +198,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           lastToken.raw += (lastToken.raw.endsWith('\n') ? '' : '\n') + token.raw;
           lastToken.text += '\n' + token.text;
           this.inlineQueue.at(-1)!.src = lastToken.text;
-          if (lheadingBlocked && token.raw.includes('\n') && contInterrupt.test(token.raw)) {
+          if (lheadingBlocked && contInterrupt.test('\n' + token.raw)) {
             lheadingBlocked = false;
           }
         } else {
@@ -333,7 +336,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (token = this.tokenizer.text(src)) {
         src = src.substring(token.raw.length);
         if (useLheadingSkip && src) {
-          if (lineInterrupt.test(token.raw)) {
+          if (lineInterrupt.test(token.raw) || (this.options.gfm && token.raw.includes('\n') && contInterrupt.test(token.raw))) {
             lheadingBlocked = false;
           } else if (lheadingFailed) {
             lheadingBlocked = true;

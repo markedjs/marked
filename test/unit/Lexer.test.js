@@ -57,6 +57,8 @@ describe('Lexer', () => {
       ['a multiline definition label', '  [foo\n  # bar]: /url\n'],
       ['a multiline definition title', '  [foo]: /url "\n  > q"\n'],
       ['indented code', '  [foo]: /url\n      code1\n\n      code2\n'],
+      ['a GFM indented pipe continuation in text', '  x\n      |\n'],
+      ['a GFM indented pipe continuation in code', '  [foo]: /url\n      |\n'],
     ]) {
       it(`recognizes a heading after merging ${name} into text`, () => {
         const [list] = Lexer.lex(`- a\n${continuation}  b\n  ===\n`);

@@ -44,7 +44,7 @@ describe('marked unit', () => {
     });
   });
 
-  describe('custom list tokenizer and setext headings', () => {
+  describe('custom tokenizers and setext headings', () => {
     for (const marker of ['-', '1.']) {
       it(`keeps a tab-delimited ${marker} marker in a heading when the list tokenizer declines it`, () => {
         marked.use({
@@ -61,6 +61,51 @@ describe('marked unit', () => {
         assert.strictEqual(marked.parse(`- a\n  ${marker}\tx\n  b\n  ===\n`), `<ul>\n<li>a<h1>${marker}\tx\nb</h1>\n</li>\n</ul>\n`);
       });
     }
+
+    it('preserves a heading after a custom space tokenizer splits blank lines', () => {
+      marked.use({
+        tokenizer: {
+          space(src) {
+            if (src.startsWith('\n')) {
+              return { type: 'space', raw: '\n' };
+            }
+            return false;
+          },
+        },
+      });
+
+      assert.strictEqual(marked.parse('- a\n\n  b\n  ===\n'), '<ul>\n<li>a<h1>b</h1>\n</li>\n</ul>\n');
+    });
+
+    it('preserves a heading after a custom code tokenizer merges a single-line interrupt', () => {
+      marked.use({
+        tokenizer: {
+          code(src) {
+            if (src.startsWith('> q\n')) {
+              return { type: 'code', raw: '> q\n', text: '> q' };
+            }
+            return false;
+          },
+        },
+      });
+
+      assert.strictEqual(marked.parse('- a\n  > q\n  b\n  ===\n'), '<ul>\n<li>a\n&gt; q<h1>b</h1>\n</li>\n</ul>\n');
+    });
+
+    it('preserves a heading after a custom def tokenizer consumes a trailing newline before a blank line', () => {
+      marked.use({
+        tokenizer: {
+          def(src) {
+            if (src.startsWith('[foo]: /url\n')) {
+              return { type: 'def', raw: '[foo]: /url\n', tag: 'foo', href: '/url', title: '' };
+            }
+            return false;
+          },
+        },
+      });
+
+      assert.strictEqual(marked.parse('- a\n  [foo]: /url\n\n  b\n  ===\n'), '<ul>\n<li>a\n[foo]: /url\n<h1>b</h1>\n</li>\n</ul>\n');
+    });
   });
 
   describe('fenced code info string whitespace', () => {
