@@ -52,6 +52,23 @@ describe('Lexer', () => {
     });
   });
 
+  describe('setext heading scans inside list items', () => {
+    for (const [name, continuation] of [
+      ['a multiline definition label', '  [foo\n  # bar]: /url\n'],
+      ['a multiline definition title', '  [foo]: /url "\n  > q"\n'],
+      ['indented code', '  [foo]: /url\n      code1\n\n      code2\n'],
+    ]) {
+      it(`recognizes a heading after merging ${name} into text`, () => {
+        const [list] = Lexer.lex(`- a\n${continuation}  b\n  ===\n`);
+        const [text, heading] = list.items[0].tokens;
+        assert.strictEqual(text.type, 'text');
+        assert.strictEqual(heading.type, 'heading');
+        assert.strictEqual(heading.depth, 1);
+        assert.strictEqual(heading.text, 'b');
+      });
+    }
+  });
+
   describe('paragraph', () => {
     it('space between paragraphs', () => {
       expectTokens({

@@ -140,6 +140,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       && this.tokenizer.lheading === _Tokenizer.prototype.lheading
       && this.tokenizer.hr === _Tokenizer.prototype.hr
       && this.tokenizer.html === _Tokenizer.prototype.html
+      && this.tokenizer.list === _Tokenizer.prototype.list
       && this.tokenizer.text === _Tokenizer.prototype.text;
     const lineInterrupt = this.options.gfm ? other.lheadingLineInterruptGfm : other.lheadingLineInterrupt;
     const contInterrupt = this.options.gfm ? other.lheadingContInterruptGfm : other.lheadingContInterrupt;

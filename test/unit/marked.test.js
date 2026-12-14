@@ -44,6 +44,25 @@ describe('marked unit', () => {
     });
   });
 
+  describe('custom list tokenizer and setext headings', () => {
+    for (const marker of ['-', '1.']) {
+      it(`keeps a tab-delimited ${marker} marker in a heading when the list tokenizer declines it`, () => {
+        marked.use({
+          tokenizer: {
+            list(src) {
+              if (src.startsWith(`${marker}\t`)) {
+                return undefined;
+              }
+              return false;
+            },
+          },
+        });
+
+        assert.strictEqual(marked.parse(`- a\n  ${marker}\tx\n  b\n  ===\n`), `<ul>\n<li>a<h1>${marker}\tx\nb</h1>\n</li>\n</ul>\n`);
+      });
+    }
+  });
+
   describe('fenced code info string whitespace', () => {
     it('preserves metadata while trimming only ASCII spaces and tabs', () => {
       const token = marked.lexer('~~~ \t\u00a0js meta\u00a0 \t\nx\n~~~')[0];
