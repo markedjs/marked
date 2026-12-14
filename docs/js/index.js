@@ -149,10 +149,10 @@ document.addEventListener('DOMContentLoaded', function() {
   });
 
   // --- LEGACY URL Redirect ---
-  const match = /#\/(.+)\\.md(.*)/g.exec(window.location.hash);
-  if (match && match[1]) {
+  const match = /^#\/([\w-]+)\.md(#.*)?$/.exec(window.location.hash);
+  if (match) {
     const pageName = match[1].toLowerCase();
-    const sectionName = match[2];
+    const sectionName = match[2] || '';
     window.location.href = '/' + pageName + sectionName;
   }
 
