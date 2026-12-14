@@ -1137,8 +1137,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     if (first !== 91 && first !== 33) return; // [ or !
     let cap = this.rules.inline.link.exec(src);
     // One backtick-and-bracket scan per inline run, shared with reflink: a run
-    // without both cannot hold a label that ends inside a code span.
-    if (!this.options.pedantic && this.lexer.state.labelRescanPossible !== false) {
+    // without both cannot hold a label that ends inside a code span. A matched
+    // label without a backtick cannot have ended inside one either, so only a
+    // failed match or a label holding a backtick needs the scan.
+    if (!this.options.pedantic && this.lexer.state.labelRescanPossible !== false
+        && (!cap || cap[1].includes('`'))) {
       // A code span's closing backtick run must match its opening run, which
       // the label regex cannot express, so a label holding a code span with
       // backticks in its content can end the match early or prevent it
@@ -1235,7 +1238,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const first = src.charCodeAt(0);
     if (first !== 91 && first !== 33) return; // [ or !
     let cap = this.rules.inline.reflink.exec(src);
-    if (!this.options.pedantic && this.lexer.state.labelRescanPossible !== false) {
+    if (!this.options.pedantic && this.lexer.state.labelRescanPossible !== false
+        && (!cap || cap[1].includes('`'))) {
       // Same label limitation as `link`, and the same rescan: the reference
       // label can end inside a code span, so a regex match is replaced when
       // the scan disagrees and dropped for the shortcut rule below when no
