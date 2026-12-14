@@ -1,4 +1,5 @@
 const noopTest = { exec: () => null } as unknown as RegExp;
+const caret = /(^|[^\[])\^/g;
 
 function cachedIndentRegex(createRegex: (indent: number) => RegExp) {
   const cache: RegExp[] = [];
@@ -18,7 +19,7 @@ function edit(regex: string | RegExp, opt = '') {
   const obj = {
     replace: (name: string | RegExp, val: string | RegExp) => {
       let valSource = typeof val === 'string' ? val : val.source;
-      valSource = valSource.replace(other.caret, '$1');
+      valSource = valSource.replace(caret, '$1');
       source = source.replace(name, valSource);
       return obj;
     },
@@ -77,8 +78,8 @@ export const other = {
   nestedBlockMarker: /^ {0,3}(?:(?:[*+-]|\d{1,9}[.)])(?: |$)|> ?)/,
   listSetextUnderline: /^ {0,3}(?:=+|-+)[ \t]*$/,
   listReplaceNesting: /^ {1,4}(?=( {4})*[^ ])/g,
-  listIsTask: new RegExp('^' + gfmTaskMarker.source + '[ \\t]+\\S', 'u'),
-  listReplaceTask: new RegExp('^' + gfmTaskMarker.source + '[ \\t]+', 'u'),
+  listIsTask: edit(/^marker[ \t]+\S/, 'u').replace('marker', gfmTaskMarker).getRegex(),
+  listReplaceTask: edit(/^marker[ \t]+/, 'u').replace('marker', gfmTaskMarker).getRegex(),
   listTaskCheckbox: gfmTaskMarker,
   anyLine: /\n.*\n/,
   hrefBrackets: /^<(.*)>$/,
@@ -104,7 +105,7 @@ export const other = {
   escapeReplace: /[&<>"']/g,
   escapeTestNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/,
   escapeReplaceNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g,
-  caret: /(^|[^\[])\^/g,
+  caret,
   percentDecode: /%25/g,
   findPipe: /\|/g,
   splitPipe: / \|/,
