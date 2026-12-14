@@ -3,7 +3,11 @@ name: review-pr
 description: >-
   Review pull requests in the marked repository for overlapping approved open
   (unmerged) PRs covering the same fix, code bugs, regex placement in
-  src/rules.ts and recheck ReDoS safety, breaking changes (rule capture group
+  src/rules.ts and recheck ReDoS safety, tokens representing Markdown rather
+  than output HTML (character replacement and output transformations in
+  renderers, not tokenizers), Lexer not editing tokenizer output and Parser not
+  editing renderer output so extension outputs are not overwritten, breaking
+  changes (rule capture group
   changes and extension compatibility), CLI checks (bin/ flags, I/O, security,
   cross-platform compatibility, breaking changes, and man/marked.1.md or CLI
   docs sync), test quality and passing status, proper test format (paired
@@ -83,7 +87,10 @@ Read the PR description, linked issue(s), and full diff (`git diff <base>...HEAD
   - **All regexes in `src/rules.ts`**: inspect the full `src/` diff for any regex literals (`/.../`) or `new RegExp(...)` added outside `src/rules.ts` (e.g., `src/Tokenizer.ts`, `src/Lexer.ts`, `src/Renderer.ts`, `src/helpers.ts`). Flag any regex outside `src/rules.ts` and request moving it into `src/rules.ts` (under exported `block`, `inline`, or `other`) so it is centralized, compiled once, and covered by `recheck`.
   - **Lookbehind browser compatibility**: flag any raw lookbehind (`(?<=...)` or `(?<!...)`) in `src/rules.ts` that is not guarded with a `supportsLookbehind` fallback.
   - **Pass `recheck` test**: build first with `npm run build:esbuild` (since `test/rules.js` imports `lib/marked.esm.js`), then for every added or modified rule in `src/rules.ts`, inspect the compiled pattern with `npm run rules -- <rule.path>` and verify it passes `recheck` by running `node test/recheck.ts --safe <rule.path>` directly (avoids writing a stray `vuln.js`). **Important**: `test/recheck.ts` always exits with code `0` even when vulnerabilities are found, so always inspect stdout to confirm `// safe` with no `vulnerable` backtracking or `error` entries. Note that `test/recheck.ts` currently skips function-valued rules in `src/rules.ts`, so if a PR adds/edits a regex factory function, check its generated `RegExp` directly with `recheck`. Flag any regex that fails `recheck`.
-- **Architecture (`Tokenizer.ts` / `Renderer.ts` over `Lexer.ts` / `Parser.ts`)**: prefer putting tokenizing and rendering changes in `src/Tokenizer.ts` and `src/Renderer.ts` rather than `src/Lexer.ts` and `src/Parser.ts`. If the PR modifies `src/Lexer.ts` or `src/Parser.ts`, check whether the logic can instead be implemented in `src/Tokenizer.ts` or `src/Renderer.ts` to keep `Lexer`/`Parser` lean and preserve `marked.use({ tokenizer, renderer })` extensibility; flag unnecessary changes in `src/Lexer.ts` or `src/Parser.ts`.
+- **Architecture (`Tokenizer.ts` / `Renderer.ts` over `Lexer.ts` / `Parser.ts`)**:
+  - **Prefer `Tokenizer.ts` / `Renderer.ts`**: prefer putting tokenizing and rendering changes in `src/Tokenizer.ts` and `src/Renderer.ts` rather than `src/Lexer.ts` and `src/Parser.ts`. If the PR modifies `src/Lexer.ts` or `src/Parser.ts`, check whether the logic can instead be implemented in `src/Tokenizer.ts` or `src/Renderer.ts` to keep `Lexer`/`Parser` lean and preserve `marked.use({ tokenizer, renderer })` extensibility; flag unnecessary changes in `src/Lexer.ts` or `src/Parser.ts`.
+  - **`Lexer` must not edit tokenizer output; `Parser` must not edit renderer output**: verify `src/Lexer.ts` does not mutate, rewrite, or post-process tokens returned by `src/Tokenizer.ts` (or custom tokenizer extensions), and `src/Parser.ts` does not mutate, rewrite, or post-process strings returned by `src/Renderer.ts` / `src/TextRenderer.ts` (or custom renderer extensions). Post-processing in `Lexer` or `Parser` can silently alter or overwrite custom extension outputs — flag it and request moving the logic into `src/Tokenizer.ts` or `src/Renderer.ts` instead.
+- **Tokens Represent Markdown, Not Output HTML**: tokens produced by `src/Tokenizer.ts` (and `src/Lexer.ts`) should represent the parsed Markdown source and structure, not the rendered output HTML. Output transformations — such as replacing or escaping characters, encoding/cleaning values for HTML, or editing rendered output — belong in the renderers (`src/Renderer.ts`, `src/TextRenderer.ts`), not in tokenizers. Flag any tokenizer change that rewrites characters or mutates token text to shape output HTML instead of keeping tokens faithful to the Markdown and applying the transformation in the renderer(s) (which also keeps AST tokens accurate for `marked.lexer()`, `walkTokens`, and custom/non-HTML renderers).
 - **Breaking Changes & Extension Compatibility**:
   - **Rules capture groups & `rules` shape (`src/rules.ts`)**: `Lexer.rules` / `this.rules` (`block`, `inline`, `other`) are used directly by custom tokenizers and extensions. After running `npm run build:esbuild` in both `<base-wt>` and `<pr-dir>`, run the automated rule diff:
 
@@ -258,6 +265,8 @@ Present a concise Markdown report in chat with these sections (do **not** post t
    - Browser & runtime compatibility (`supportsLookbehind` guard for lookbehinds; no Node-only APIs in `src/`)
    - All new/modified regexes are defined in `src/rules.ts` and pass `recheck`
    - Changes prefer `src/Tokenizer.ts` & `src/Renderer.ts` over `src/Lexer.ts` & `src/Parser.ts`
+   - `Lexer` does not edit tokenizer output and `Parser` does not edit renderer output (extension outputs are not overwritten)
+   - Tokens represent Markdown, not output HTML (character replacement and output edits happen in renderers, not tokenizers)
    - Breaking changes & extension compatibility (rule capture groups, token shapes, public APIs, `marked.use(...)` extensions)
    - CLI review (arg parsing, I/O & exit codes, security/cross-platform, breaking changes, `man/marked.1.md` & docs sync, `test/unit/bin.test.js`)
    - No runtime dependencies added; any new `devDependencies` are necessary for the fix
