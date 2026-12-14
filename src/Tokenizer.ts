@@ -168,21 +168,28 @@ function isLabelEndInsideToken(src: string, label: string, labelStart: number, r
 }
 
 // Whether the last block in tokens, looking into the last item of a list and
-// into a blockquote, is a paragraph that a lazy continuation line can extend
+// into a blockquote, is a paragraph that a lazy continuation line can extend.
+// A link reference definition with no blank line after it leaves the paragraph open.
 function endsInParagraph(tokens: Token[] | undefined): boolean {
   if (!tokens) {
     return false;
   }
   let i = tokens.length - 1;
   while (i >= 0 && tokens[i].type === 'space') {
+    // a blank line has already closed the paragraph
+    if (tokens[i].raw.includes('\n')) {
+      return false;
+    }
     i--;
   }
   const token = tokens[i];
   if (!token) {
     return false;
   }
-  if (token.type === 'paragraph' || token.type === 'text') {
-    return true;
+  if (token.type === 'paragraph' || token.type === 'text' || token.type === 'def') {
+    // nested src has no trailing newline, so a trailing '\n' in raw is a single
+    // blank line that the lexer or the def rule merged into this token
+    return !token.raw.endsWith('\n');
   }
   if (token.type === 'list') {
     return endsInParagraph((token as Tokens.List).items.at(-1)?.tokens);
