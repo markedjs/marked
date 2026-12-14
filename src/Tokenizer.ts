@@ -183,13 +183,13 @@ function endsInParagraph(tokens: Token[] | undefined): boolean {
     i--;
   }
   const token = tokens[i];
-  if (!token) {
+  // nested src has no trailing newline, so a trailing '\n' in raw is a single
+  // blank line that the lexer or the def rule merged into this token
+  if (!token || token.raw.endsWith('\n')) {
     return false;
   }
   if (token.type === 'paragraph' || token.type === 'text' || token.type === 'def') {
-    // nested src has no trailing newline, so a trailing '\n' in raw is a single
-    // blank line that the lexer or the def rule merged into this token
-    return !token.raw.endsWith('\n');
+    return true;
   }
   if (token.type === 'list') {
     return endsInParagraph((token as Tokens.List).items.at(-1)?.tokens);
