@@ -1,4 +1,4 @@
-import { Lexer, Parser, Tokenizer } from '../../lib/marked.esm.js';
+import { Lexer, Parser } from '../../lib/marked.esm.js';
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 
@@ -2337,29 +2337,34 @@ paragraph
 });
 
 describe('literal null input characters', () => {
-  it('normalizes both block and inline lexer entry points', () => {
+  it('keeps the null in the tokens and replaces it in the html', () => {
     for (const options of [{ gfm: false }, { gfm: true }, { pedantic: true }]) {
-      assert.equal(Parser.parse(Lexer.lex('a\0b', options), options), '<p>a\ufffdb</p>\n');
+      const [block] = Lexer.lex('a\0b', options);
+      assert.equal(block.raw, 'a\0b');
+      assert.equal(block.text, 'a\0b');
+      assert.equal(block.tokens[0].text, 'a\0b');
+      assert.equal(Parser.parse([block], options), '<p>a\ufffdb</p>\n');
       assert.equal(Parser.parseInline(Lexer.lexInline('a\0b', options), options), 'a\ufffdb');
       assert.equal(Parser.parseInline(new Lexer(options).inlineTokens('a\0b'), options), 'a\ufffdb');
     }
   });
 });
 
-describe('null replacement preserves token source', () => {
-  it('keeps literal nulls distinct from replacement characters in raw', () => {
+describe('null characters stay in the token tree', () => {
+  it('keeps literal nulls distinct from replacement characters', () => {
     for (const options of [{ gfm: false }, { gfm: true }, { pedantic: true }]) {
       const src = 'a\0\ufffdb';
       const [block] = Lexer.lex(src, options);
       assert.equal(block.raw, src);
-      assert.equal(block.text, 'a\ufffd\ufffdb');
+      assert.equal(block.text, src);
       assert.equal(block.tokens[0].raw, src);
-      assert.equal(block.tokens[0].text, 'a\ufffd\ufffdb');
+      assert.equal(block.tokens[0].text, src);
       assert.equal(Lexer.lexInline(src, options)[0].raw, src);
+      assert.equal(Lexer.lexInline(src, options)[0].text, src);
     }
   });
 
-  it('keeps nested container and inline raw source before normalizing text', () => {
+  it('keeps nested container and inline text as the markdown wrote it', () => {
     const src = '> - **a\0\ufffdb**\n';
     const [quote] = Lexer.lex(src);
     assert.equal(quote.raw, src);
@@ -2370,79 +2375,42 @@ describe('null replacement preserves token source', () => {
     assert.equal(text.raw, '**a\0\ufffdb**');
     assert.equal(text.tokens[0].raw, '**a\0\ufffdb**');
     assert.equal(text.tokens[0].tokens[0].raw, 'a\0\ufffdb');
-    assert.equal(text.tokens[0].tokens[0].text, 'a\ufffd\ufffdb');
+    assert.equal(text.tokens[0].tokens[0].text, 'a\0\ufffdb');
   });
 
-  it('keeps code, HTML, and link raw while replacing semantic fields', () => {
+  it('keeps code, HTML and link fields as written and replaces them in the html', () => {
     for (const src of ['`a\0b`', '    a\0b', '```a\0b\na\0b\n```', '<i title="\0">a</i>', '[a](/u\0 "t\0")']) {
       const [token] = Lexer.lex(src);
       assert.equal(token.raw, src);
-      assert.ok(token.text === undefined || !token.text.includes('\0'));
+      assert.equal(Parser.parse([token]).includes('\0'), false, src);
     }
     const [link] = Lexer.lexInline('[a](/u\0 "t\0")');
     assert.equal(link.raw, '[a](/u\0 "t\0")');
-    assert.equal(link.href, '/u\ufffd');
-    assert.equal(link.title, 't\ufffd');
+    assert.equal(link.href, '/u\0');
+    assert.equal(link.title, 't\0');
+    assert.equal(Parser.parseInline([link]), '<a href="/u%EF%BF%BD" title="t\ufffd">a</a>');
   });
 });
 
-describe('null replacement compatibility boundaries', () => {
+describe('null characters and caller ownership', () => {
   it('does not rewrite caller-owned tokens when appending an inline run', () => {
     const existing = Object.freeze({ type: 'codespan', raw: '`prior\0`', text: 'prior\0' });
     const tokens = [existing];
     new Lexer().inlineTokens('new\0', tokens);
     assert.equal(tokens[0], existing);
     assert.equal(existing.text, 'prior\0');
-    assert.equal(tokens[1].text, 'new\ufffd');
+    assert.equal(tokens[1].text, 'new\0');
   });
 
-  it('retains raw when one default options object is reused', () => {
+  it('keeps the raw source when one default options object is reused', () => {
     const options = { gfm: true };
     assert.equal(Lexer.lex('first\0', options)[0].raw, 'first\0');
     assert.equal(Lexer.lex('second\0', options)[0].raw, 'second\0');
   });
 });
 
-describe('custom tokenizer detection', () => {
-  it('recognizes overrides added after default options reuse', () => {
-    const options = {};
-    Lexer.lex('first', options);
-    let observed;
-    options.tokenizer.codespan = function(src) {
-      observed = src;
-      return undefined;
-    };
-    Lexer.lexInline('second\0', options);
-    assert.equal(observed, 'second\ufffd');
-  });
-
-  it('recognizes non-enumerable tokenizer overrides', () => {
-    const tokenizer = new Tokenizer();
-    let observed;
-    Object.defineProperty(tokenizer, 'codespan', {
-      value(src) {
-        observed = src;
-      },
-    });
-    Lexer.lexInline('a\0', { tokenizer });
-    assert.equal(observed, 'a\ufffd');
-  });
-
-  it('recognizes subclass tokenizers', () => {
-    let observed;
-    class CustomTokenizer extends Tokenizer {
-      codespan(src) {
-        observed = src;
-        return super.codespan(src);
-      }
-    }
-    Lexer.lexInline('a\0', { tokenizer: new CustomTokenizer() });
-    assert.equal(observed, 'a\ufffd');
-  });
-});
-
 describe('reused block lexer ownership', () => {
-  it('does not normalize frozen tokens returned by an earlier lex call', () => {
+  it('does not touch frozen tokens returned by an earlier lex call', () => {
     const lexer = new Lexer();
     const first = lexer.lex('```\nprior\n```\n');
     const previous = first[0];
@@ -2450,10 +2418,10 @@ describe('reused block lexer ownership', () => {
     lexer.lex('new\0');
     assert.equal(first[0], previous);
     assert.equal(previous.text, 'prior');
-    assert.equal(first.at(-1).text, 'new\ufffd');
+    assert.equal(first.at(-1).text, 'new\0');
   });
 
-  it('does not rewrite frozen prior definitions while normalizing new links', () => {
+  it('keeps a frozen prior definition as it was', () => {
     const lexer = new Lexer();
     lexer.lex('[old]: /prior "old title"\n\n');
     const previous = lexer.tokens.links.old;
@@ -2461,7 +2429,7 @@ describe('reused block lexer ownership', () => {
     lexer.lex('[new]: /new\0 "new\0"\n\n[new]');
     assert.equal(lexer.tokens.links.old, previous);
     assert.equal(previous.href, '/prior');
-    assert.equal(lexer.tokens.links.new.href, '/new\ufffd');
-    assert.equal(lexer.tokens.links.new.title, 'new\ufffd');
+    assert.equal(lexer.tokens.links.new.href, '/new\0');
+    assert.equal(lexer.tokens.links.new.title, 'new\0');
   });
 });

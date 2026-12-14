@@ -12,6 +12,15 @@ const escapeReplacements: { [index: string]: string } = {
 };
 const getEscapeReplacement = (ch: string) => escapeReplacements[ch];
 
+/**
+ * Replaces the null characters of the html with U+FFFD, the replacement the
+ * spec asks for. The tokens keep the markdown as it was written, so this runs
+ * once on the finished output. Skips an output without a null.
+ */
+export function replaceNulls(str: string) {
+  return str.includes('\0') ? str.replace(other.nullCharacter, '\uFFFD') : str;
+}
+
 export function escapeHtmlEntities(html: string, encode?: boolean) {
   if (encode) {
     if (other.escapeTest.test(html)) {
@@ -50,6 +59,9 @@ export function decodeNumericCharacterReferences(text: string) {
 }
 
 export function cleanUrl(href: string) {
+  // The url is encoded below, which would turn a null into %00 before the
+  // output replacement sees it, so the null becomes U+FFFD here instead.
+  href = replaceNulls(href);
   try {
     href = encodeURI(href).replace(other.percentDecode, '%');
   } catch {
@@ -171,17 +183,10 @@ export function normalizeLabel(label: string, pedantic = false) {
   // reference have to normalize to the same key.
   // Keep the legacy pedantic whitespace handling unchanged.
   const spaces = pedantic ? other.multipleSpaceGlobal : other.multipleSpaceTabGlobal;
-  label = replaceNulls(label);
+  if (label.includes('\0')) {
+    label = label.replace(other.nullCharacter, '\uFFFD');
+  }
   return label.trim().replace(spaces, ' ').toLowerCase().toUpperCase().toLowerCase();
-}
-
-/**
- * Replaces the null characters a lexed string carries with U+FFFD, the
- * replacement the spec asks for. Skips strings without a null so callers can
- * run it over every field of a token.
- */
-export function replaceNulls(str: string) {
-  return str.includes('\0') ? str.replace(other.nullCharacter, '\uFFFD') : str;
 }
 
 export function findClosingBracket(str: string, b: string) {

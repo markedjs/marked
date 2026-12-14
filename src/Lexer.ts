@@ -1,7 +1,7 @@
 import { _Tokenizer } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import { other, block, inline } from './rules.ts';
-import { beginEmStrongDelCloserScan, cachedLastPossibleDelCloserIndex, cachedLastPossibleEmStrongCloserIndex, endEmStrongDelCloserScan, normalizeLabel, replaceNulls } from './helpers.ts';
+import { beginEmStrongDelCloserScan, cachedLastPossibleDelCloserIndex, cachedLastPossibleEmStrongCloserIndex, endEmStrongDelCloserScan, normalizeLabel } from './helpers.ts';
 import type { Token, TokensList, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
@@ -29,10 +29,6 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     lastToken?: Token;
   };
 
-  #normalizeSourceNulls: boolean;
-  /** lex() is running, so its single document pass owns null normalization */
-  #lexing = false;
-
   public inlineQueue: { src: string, tokens: Token[] }[];
 
   private tokenizer: _Tokenizer<ParserOutput, RendererOutput>;
@@ -43,12 +39,6 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     this.tokens.links = Object.create(null);
     this.options = options || _defaults;
     const tokenizer = this.options.tokenizer;
-    // Extensions keep receiving normalized source, including custom fields and
-    // child-token layouts the built-in semantic-field walk cannot know about.
-    this.#normalizeSourceNulls = !!this.options.extensions || (!!tokenizer && (
-      Object.getPrototypeOf(tokenizer) !== _Tokenizer.prototype
-      || Object.getOwnPropertyNames(tokenizer).some(key => key !== 'options' && key !== 'rules' && key !== 'lexer')
-    ));
     this.options.tokenizer = tokenizer || new _Tokenizer<ParserOutput, RendererOutput>();
     this.tokenizer = this.options.tokenizer;
     this.tokenizer.options = this.options;
@@ -116,46 +106,19 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * Preprocessing
    */
   lex(src: string) {
-    const hasNull = src.includes('\0');
-    const firstToken = this.tokens.length;
     src = src.replace(other.carriageReturn, '\n');
-    if (hasNull && this.#normalizeSourceNulls) {
-      src = replaceNulls(src);
-    }
 
-    // One pass over the finished token tree below normalizes null characters,
-    // so the inline runs of this document skip that work.
-    this.#lexing = true;
-    try {
-      this.blockTokens(src, this.tokens);
+    this.blockTokens(src, this.tokens);
 
-      for (let i = 0; i < this.inlineQueue.length; i++) {
-        const next = this.inlineQueue[i];
-        // an inline <pre>, <code>, <kbd> or <script> left open ends with the block
-        // holding it; carried over, it would stop every later block's text from
-        // being escaped
-        this.state.inRawBlock = false;
-        this.inlineTokens(next.src, next.tokens);
-      }
-      this.inlineQueue = [];
-    } finally {
-      this.#lexing = false;
+    for (let i = 0; i < this.inlineQueue.length; i++) {
+      const next = this.inlineQueue[i];
+      // an inline <pre>, <code>, <kbd> or <script> left open ends with the block
+      // holding it; carried over, it would stop every later block's text from
+      // being escaped
+      this.state.inRawBlock = false;
+      this.inlineTokens(next.src, next.tokens);
     }
-
-    if (hasNull && !this.#normalizeSourceNulls) {
-      normalizeTokenNulls(this.tokens.slice(firstToken));
-      // A definition keeps the markdown that produced it in `raw` only, so
-      // only fields still holding a null are rewritten. Definitions from an
-      // earlier lex call are already normalized and stay untouched.
-      for (const link of Object.values(this.tokens.links)) {
-        if (link.href.includes('\0')) {
-          link.href = replaceNulls(link.href);
-        }
-        if (link.title?.includes('\0')) {
-          link.title = replaceNulls(link.title);
-        }
-      }
-    }
+    this.inlineQueue = [];
     return this.tokens;
   }
 
@@ -411,14 +374,6 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * Lexing/Compiling
    */
   inlineTokens(src: string, tokens: Token[] = []): Token[] {
-    // Only a standalone run (lexInline or a direct call) normalizes its own
-    // tokens; inside lex() the document pass above covers them, so a parse pays
-    // nothing here unless the whole input holds a null character.
-    const firstToken = tokens.length;
-    const nulls = !this.#lexing && src.includes('\0');
-    if (nulls && this.#normalizeSourceNulls) {
-      src = replaceNulls(src);
-    }
     this.tokenizer.lexer = this;
     // One paren scan per inline run, shared with Tokenizer.link: without a
     // ')' ahead the link regex cannot match, and skipping it avoids its
@@ -432,9 +387,6 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     } finally {
       // Restore the outer run's flag for the rest of its loop.
       this.state.linkParenPossible = prevLinkParenPossible;
-      if (nulls && !this.#normalizeSourceNulls) {
-        normalizeTokenNulls(tokens.slice(firstToken));
-      }
     }
   }
 
@@ -757,27 +709,6 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       console.error(errMsg);
     } else {
       throw new Error(errMsg);
-    }
-  }
-}
-
-// Replace the null characters of the semantic fields, leaving every `raw` as
-// the markdown that produced it. Only runs for input that holds a null.
-function normalizeTokenNulls(tokens: Token[]) {
-  for (const token of tokens) {
-    const value = token as Tokens.Generic;
-    for (const field of ['text', 'href', 'title', 'lang']) {
-      const text = value[field];
-      if (typeof text === 'string') {
-        value[field] = replaceNulls(text);
-      }
-    }
-    if (token.type === 'table') {
-      normalizeTokenNulls([...token.header, ...token.rows.flat()]);
-    } else if (token.type === 'list') {
-      normalizeTokenNulls(token.items);
-    } else if (Array.isArray(value.tokens)) {
-      normalizeTokenNulls(value.tokens);
     }
   }
 }
