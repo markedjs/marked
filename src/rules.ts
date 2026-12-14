@@ -43,6 +43,8 @@ try {
 const gfmTableHeader = '^ *([^\\n ].*)\\n' // Header
   + ' {0,3}((?:\\| *)?:?-+:? *(?:\\| *:?-+:? *)*(?:\\| *)?)'; // Align
 
+const gfmTaskMarker = /\[[\t\fxX\p{Z}]\]/u;
+
 export const other = {
   codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm,
   listInterruptsParagraph: /^ {0,3}(?:[*+-]|0{0,8}1[.)])[ \t]+[^ \t\n]/,
@@ -75,9 +77,9 @@ export const other = {
   nestedBlockMarker: /^ {0,3}(?:(?:[*+-]|\d{1,9}[.)])(?: |$)|> ?)/,
   listSetextUnderline: /^ {0,3}(?:=+|-+)[ \t]*$/,
   listReplaceNesting: /^ {1,4}(?=( {4})*[^ ])/g,
-  listIsTask: /^\[[ xX]\][ \t]+\S/,
-  listReplaceTask: /^\[[ xX]\][ \t]+/,
-  listTaskCheckbox: /\[[ xX]\]/,
+  listIsTask: new RegExp('^' + gfmTaskMarker.source + '[ \\t]+\\S', 'u'),
+  listReplaceTask: new RegExp('^' + gfmTaskMarker.source + '[ \\t]+', 'u'),
+  listTaskCheckbox: gfmTaskMarker,
   anyLine: /\n.*\n/,
   hrefBrackets: /^<(.*)>$/,
   tableHeader: new RegExp(gfmTableHeader + '(?:\\n|$)'),

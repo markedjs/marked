@@ -774,7 +774,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
             const checkboxToken: Tokens.Checkbox = {
               type: 'checkbox',
               raw: taskRaw[0] + ' ',
-              checked: taskRaw[0] !== '[ ]',
+              checked: taskRaw[0][1] === 'x' || taskRaw[0][1] === 'X',
             };
             item.checked = checkboxToken.checked;
             if (list.loose) {
