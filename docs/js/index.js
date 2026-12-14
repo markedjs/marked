@@ -122,29 +122,39 @@ document.addEventListener('DOMContentLoaded', function() {
   const allPres = document.querySelectorAll('pre');
   allPres.forEach(function(pre) {
     let timeout = null;
+    let copying = false;
 
     const copyButton = document.createElement('button');
     copyButton.className =
-      'absolute top-2 right-2 p-2 rounded-md bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300 opacity-0 group-hover:opacity-100 transition-opacity';
-    copyButton.innerHTML =
-      '<span class="material-icons text-sm">content_copy</span>';
-    copyButton.setAttribute('aria-label', 'Copy to clipboard');
+      'absolute top-2 right-2 p-2 rounded-md bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity';
+    copyButton.setAttribute('aria-live', 'polite');
 
+    function setCopyStatus(icon = 'content_copy', label = 'Copy to clipboard') {
+      copyButton.innerHTML = `<span class="material-icons text-sm" aria-hidden="true">${icon}</span>`;
+      copyButton.setAttribute('aria-label', label);
+      copyButton.title = label;
+    }
+
+    setCopyStatus();
     pre.classList.add('group', 'relative'); // Add group for hover effect
     pre.appendChild(copyButton);
 
-    copyButton.onclick = function() {
-      // Exclude the button's own text from being copied
-      const code = pre.querySelector('code').innerText;
-      navigator.clipboard.writeText(code);
-
-      copyButton.innerHTML = '<span class="material-icons text-sm">done</span>';
-
+    copyButton.onclick = async function() {
+      if (copying) {
+        return;
+      }
+      copying = true;
       clearTimeout(timeout);
-      timeout = setTimeout(function() {
-        copyButton.innerHTML =
-          '<span class="material-icons text-sm">content_copy</span>';
-      }, 2000);
+      setCopyStatus('hourglass_empty', 'Copying');
+      try {
+        // Exclude the button's own text from being copied
+        await navigator.clipboard.writeText(pre.querySelector('code').innerText);
+        setCopyStatus('done', 'Copied to clipboard');
+      } catch {
+        setCopyStatus('error_outline', 'Copy failed. Try again.');
+      }
+      copying = false;
+      timeout = setTimeout(setCopyStatus, 2000);
     };
   });
 
