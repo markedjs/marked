@@ -41,7 +41,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
    * To configure hooks, a renderer, or a tokenizer, create a separate `Marked`
    * instance and use `Marked#use` instead of passing them on each call.
    */
-  parse = this.parseMarkdown(true);
+  parse = this.#parseMarkdown(true);
 
   /**
    * Compiles inline markdown to HTML.
@@ -49,7 +49,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
    * To configure hooks, a renderer, or a tokenizer, create a separate `Marked`
    * instance and use `Marked#use` instead of passing them on each call.
    */
-  parseInline = this.parseMarkdown(false);
+  parseInline = this.#parseMarkdown(false);
 
   Parser = _Parser<ParserOutput, RendererOutput>;
   Renderer = _Renderer<ParserOutput, RendererOutput>;
@@ -331,7 +331,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
     return _Parser.parse<ParserOutput, RendererOutput>(tokens, options ?? this.defaults);
   }
 
-  private parseMarkdown(blockType: boolean) {
+  #parseMarkdown(blockType: boolean) {
     type OverloadedParse = {
       (src: string, options: MarkedOptions<ParserOutput, RendererOutput> & { async: true }): Promise<ParserOutput>;
       (src: string, options: MarkedOptions<ParserOutput, RendererOutput> & { async: false }): ParserOutput;
@@ -343,7 +343,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
       const origOpt = { ...options };
       const opt = { ...this.defaults, ...origOpt };
 
-      const throwError = this.onError(!!opt.silent, !!opt.async);
+      const throwError = this.#onError(!!opt.silent, !!opt.async);
 
       // throw error if an extension set async to true but parse was called with async: false
       if (this.defaults.async === true && origOpt.async === false) {
@@ -410,7 +410,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
     return parse;
   }
 
-  private onError(silent: boolean, async: boolean) {
+  #onError(silent: boolean, async: boolean) {
     return (error: unknown): string | Promise<string> => {
       const e = error instanceof Error ? error : new Error(String(error));
       const message = e.message + '\nPlease report this to https://github.com/markedjs/marked.';

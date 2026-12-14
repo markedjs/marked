@@ -31,7 +31,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
   inlineQueue: { src: string, tokens: Token[] }[];
 
-  private tokenizer: _Tokenizer<ParserOutput, RendererOutput>;
+  tokenizer: _Tokenizer<ParserOutput, RendererOutput>;
 
   constructor(options?: MarkedOptions<ParserOutput, RendererOutput>) {
     // TokensList cannot be created in one go
@@ -144,7 +144,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (src.length < srcLength) {
         srcLength = src.length;
       } else {
-        this.infiniteLoopError(src.charCodeAt(0));
+        this.#infiniteLoopError(src.charCodeAt(0));
         break;
       }
 
@@ -321,7 +321,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       if (src) {
-        this.infiniteLoopError(src.charCodeAt(0));
+        this.#infiniteLoopError(src.charCodeAt(0));
         break;
       }
     }
@@ -340,7 +340,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * Does this link text hold a link already? An image does not count: an image
    * may hold a link, a link may not.
    */
-  private linkInText(text: string): boolean {
+  #linkInText(text: string): boolean {
     if (!text.includes('[')) {
       return false;
     }
@@ -361,7 +361,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         continue;
       }
       // a candidate holding a link is not a link either, so it does not count
-      if (refStart > 1 && this.linkInText(match0.slice(1, refStart - 1))) {
+      if (refStart > 1 && this.#linkInText(match0.slice(1, refStart - 1))) {
         continue;
       }
       return true;
@@ -383,14 +383,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const prevLinkParenPossible = this.state.linkParenPossible;
     this.state.linkParenPossible = src.includes(')');
     try {
-      return this.inlineTokensInner(src, tokens);
+      return this.#inlineTokensInner(src, tokens);
     } finally {
       // Restore the outer run's flag for the rest of its loop.
       this.state.linkParenPossible = prevLinkParenPossible;
     }
   }
 
-  private inlineTokensInner(src: string, tokens: Token[]): Token[] {
+  #inlineTokensInner(src: string, tokens: Token[]): Token[] {
     // The masked source is only read by emStrong and del, which need a *, _ or
     // ~ to start. Skip building it for a run without one, unless a custom
     // tokenizer or an emStrongMask hook may read it.
@@ -399,12 +399,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       || this.options.hooks?.emStrongMask
       || this.tokenizer.emStrong !== _Tokenizer.prototype.emStrong
       || this.tokenizer.del !== _Tokenizer.prototype.del
-      ? this.maskSrc(src)
+      ? this.#maskSrc(src)
       : src;
 
     // Without a delimiter no opener can match, so nothing reads the closer scan.
     if (!hasDelimiter) {
-      return this.tokenizeInlines(src, maskedSrc, tokens);
+      return this.#tokenizeInlines(src, maskedSrc, tokens);
     }
 
     // One scan of this maskedSrc for the last emphasis, strong, and
@@ -412,13 +412,13 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // when the pass ends so the source is not retained (#4099).
     beginEmStrongDelCloserScan(this.tokenizer, maskedSrc);
     try {
-      return this.tokenizeInlines(src, maskedSrc, tokens);
+      return this.#tokenizeInlines(src, maskedSrc, tokens);
     } finally {
       endEmStrongDelCloserScan(this.tokenizer);
     }
   }
 
-  private tokenizeInlines(src: string, maskedSrc: string, tokens: Token[]): Token[] {
+  #tokenizeInlines(src: string, maskedSrc: string, tokens: Token[]): Token[] {
     let keepPrevChar = false;
     let prevChar = '';
     let srcLength = Infinity;
@@ -426,7 +426,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (src.length < srcLength) {
         srcLength = src.length;
       } else {
-        this.infiniteLoopError(src.charCodeAt(0));
+        this.#infiniteLoopError(src.charCodeAt(0));
         break;
       }
 
@@ -604,7 +604,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       if (src) {
-        this.infiniteLoopError(src.charCodeAt(0));
+        this.#infiniteLoopError(src.charCodeAt(0));
         break;
       }
     }
@@ -619,7 +619,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * emphasis can open and close in it. A tag may also run past the first `>`,
    * as in `<a title=">">`, so mask the whole tag.
    */
-  private maskBlocks(src: string, originalSrc: string): string {
+  #maskBlocks(src: string, originalSrc: string): string {
     const { blockSkip, tag, autolink } = this.tokenizer.rules.inline;
     let masked = '';
     let last = 0;
@@ -649,7 +649,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * Mask links, code, html and escapes so emStrong and del do not see their
    * delimiters inside them.
    */
-  private maskSrc(src: string): string {
+  #maskSrc(src: string): string {
     // String with links masked to avoid interference with em and strong
     let maskedSrc = src;
 
@@ -668,7 +668,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         // Images are exempt: their text is flattened into an alt attribute.
         if (refStart > 1 && match0.charAt(0) !== '!') {
           const text = match0.slice(1, refStart - 1);
-          if (this.linkInText(text)) {
+          if (this.#linkInText(text)) {
             return '[' + text.replace(reflinkSearch, maskReflink)
               + '][' + 'a'.repeat(match0.length - refStart - 2) + ']';
           }
@@ -695,7 +695,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     });
 
     // Mask out other blocks
-    maskedSrc = this.maskBlocks(maskedSrc, src);
+    maskedSrc = this.#maskBlocks(maskedSrc, src);
 
     // Mask out blocks from extensions
     maskedSrc = this.options.hooks?.emStrongMask?.call({ lexer: this }, maskedSrc) ?? maskedSrc;
@@ -703,7 +703,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     return maskedSrc;
   }
 
-  private infiniteLoopError(byte: number) {
+  #infiniteLoopError(byte: number) {
     const errMsg = 'Infinite loop on byte: ' + byte;
     if (this.options.silent) {
       console.error(errMsg);
