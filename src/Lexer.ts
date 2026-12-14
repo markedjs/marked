@@ -29,12 +29,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     lastToken?: Token;
   };
 
-  public inlineQueue: { src: string, tokens: Token[] }[];
+  inlineQueue: { src: string, tokens: Token[] }[];
 
   private tokenizer: _Tokenizer<ParserOutput, RendererOutput>;
 
   constructor(options?: MarkedOptions<ParserOutput, RendererOutput>) {
-    // TokenList cannot be created in one go
+    // TokensList cannot be created in one go
     this.tokens = [] as unknown as TokensList;
     this.tokens.links = Object.create(null);
     this.options = options || _defaults;
@@ -383,14 +383,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const prevLinkParenPossible = this.state.linkParenPossible;
     this.state.linkParenPossible = src.includes(')');
     try {
-      return this.#inlineTokensInner(src, tokens);
+      return this.inlineTokensInner(src, tokens);
     } finally {
       // Restore the outer run's flag for the rest of its loop.
       this.state.linkParenPossible = prevLinkParenPossible;
     }
   }
 
-  #inlineTokensInner(src: string, tokens: Token[]): Token[] {
+  private inlineTokensInner(src: string, tokens: Token[]): Token[] {
     // The masked source is only read by emStrong and del, which need a *, _ or
     // ~ to start. Skip building it for a run without one, unless a custom
     // tokenizer or an emStrongMask hook may read it.
@@ -399,12 +399,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       || this.options.hooks?.emStrongMask
       || this.tokenizer.emStrong !== _Tokenizer.prototype.emStrong
       || this.tokenizer.del !== _Tokenizer.prototype.del
-      ? this.#maskSrc(src)
+      ? this.maskSrc(src)
       : src;
 
     // Without a delimiter no opener can match, so nothing reads the closer scan.
     if (!hasDelimiter) {
-      return this.#tokenizeInlines(src, maskedSrc, tokens);
+      return this.tokenizeInlines(src, maskedSrc, tokens);
     }
 
     // One scan of this maskedSrc for the last emphasis, strong, and
@@ -412,13 +412,13 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // when the pass ends so the source is not retained (#4099).
     beginEmStrongDelCloserScan(this.tokenizer, maskedSrc);
     try {
-      return this.#tokenizeInlines(src, maskedSrc, tokens);
+      return this.tokenizeInlines(src, maskedSrc, tokens);
     } finally {
       endEmStrongDelCloserScan(this.tokenizer);
     }
   }
 
-  #tokenizeInlines(src: string, maskedSrc: string, tokens: Token[]): Token[] {
+  private tokenizeInlines(src: string, maskedSrc: string, tokens: Token[]): Token[] {
     let keepPrevChar = false;
     let prevChar = '';
     let srcLength = Infinity;
@@ -500,7 +500,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             lastToken.raw += raw;
             lastToken.text += raw;
           } else {
-            tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock } as Tokens.Text);
+            tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock });
           }
           src = src.substring(runEnd);
           prevChar = firstChar;
@@ -519,7 +519,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             lastToken.raw += raw;
             lastToken.text += raw;
           } else {
-            tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock } as Tokens.Text);
+            tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock });
           }
           src = src.substring(runEnd);
           prevChar = firstChar;
@@ -619,7 +619,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * emphasis can open and close in it. A tag may also run past the first `>`,
    * as in `<a title=">">`, so mask the whole tag.
    */
-  #maskBlocks(src: string, originalSrc: string): string {
+  private maskBlocks(src: string, originalSrc: string): string {
     const { blockSkip, tag, autolink } = this.tokenizer.rules.inline;
     let masked = '';
     let last = 0;
@@ -649,7 +649,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * Mask links, code, html and escapes so emStrong and del do not see their
    * delimiters inside them.
    */
-  #maskSrc(src: string): string {
+  private maskSrc(src: string): string {
     // String with links masked to avoid interference with em and strong
     let maskedSrc = src;
 
@@ -689,13 +689,13 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         return '+'.repeat(match0.length);
       }
       if (code) {
-        return code + match0.slice(code.length, -code.length).replace(/`/g, '+') + code;
+        return code + match0.slice(code.length, -code.length).replaceAll('`', '+') + code;
       }
       return match0;
     });
 
     // Mask out other blocks
-    maskedSrc = this.#maskBlocks(maskedSrc, src);
+    maskedSrc = this.maskBlocks(maskedSrc, src);
 
     // Mask out blocks from extensions
     maskedSrc = this.options.hooks?.emStrongMask?.call({ lexer: this }, maskedSrc) ?? maskedSrc;
