@@ -130,6 +130,45 @@ describe('demo', () => {
       assert.equal(elements['#html'].value, 'New result');
     });
 
+    it('loads defaults before parsing on startup without replacing the Worker', async() => {
+      const requests = [];
+      const { workers } = await loadDemo({
+        search: '?text=Hello&version=master',
+        onPost: worker => requests.push(worker.request),
+      });
+      const [worker] = workers;
+      assert.deepEqual(requests.map(request => request.task), ['defaults']);
+      worker.reply({ defaults: { gfm: true } });
+      await nextTurn();
+
+      assert.equal(workers.length, 1);
+      assert.ok(!worker.terminated);
+      assert.deepEqual(requests.map(request => request.task), ['defaults', 'parse']);
+      assert.equal(requests[1].options.gfm, true);
+    });
+
+    it('parses Clear defaults once when the Worker replies before polling', async() => {
+      const requests = [];
+      const { elements, workers, poll } = await loadDemo({
+        search: '?text=Hello&version=master&options={"gfm":false}',
+        onPost: worker => requests.push(worker.request),
+      });
+      const [worker] = workers;
+      worker.reply({ parsed: 'Initial preview' });
+      elements['#clear'].click();
+      assert.deepEqual(requests.map(request => request.task), ['parse', 'defaults']);
+
+      worker.reply({ defaults: { gfm: true } });
+      await nextTurn();
+      poll();
+
+      assert.equal(workers.length, 1);
+      assert.ok(!worker.terminated);
+      assert.deepEqual(requests.map(request => request.task), ['parse', 'defaults', 'parse']);
+      assert.equal(requests[2].markdown, '');
+      assert.equal(requests[2].options.gfm, true);
+    });
+
     it('keeps options edited while Clear is loading defaults', async() => {
       const { elements, workers: [worker], poll } = await loadDemo();
       worker.reply({ parsed: 'Initial preview' });

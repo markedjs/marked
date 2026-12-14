@@ -21,7 +21,7 @@ const $panes = document.querySelectorAll('.pane');
 const $inputPanes = document.querySelectorAll('.inputPane');
 let lastInput = '';
 let inputDirty = true;
-let optionsRevision = 0;
+let activeDefaultsId = 0;
 let $activeOutputElem = null;
 let latestVersion = 'master';
 let releaseListStatus = '';
@@ -46,7 +46,7 @@ $markedVerElem.addEventListener('change', handleVersionChange, false);
 $markdownElem.addEventListener('input', handleInput, false);
 
 $optionsElem.addEventListener('input', () => {
-  optionsRevision++;
+  activeDefaultsId = 0;
   handleInput();
 }, false);
 
@@ -303,7 +303,7 @@ function handleInput() {
 }
 
 function handleVersionChange() {
-  optionsRevision++;
+  activeDefaultsId = 0;
   $versionStatusElem.textContent = releaseListStatus;
   updateVersion();
 }
@@ -338,16 +338,9 @@ function handleChange(panes, visiblePane) {
 }
 
 function setDefaultOptions() {
-  const revision = ++optionsRevision;
   const defaults = messageWorker({
     task: 'defaults',
     version: markedVersions[$markedVerElem.value],
-  }).then(({ defaults }) => {
-    // A later edit, version choice, or Clear supersedes this reset.
-    if (revision === optionsRevision) {
-      setOptions(defaults);
-      handleInput();
-    }
   });
   // The Clear button leaves this request in the background. Startup awaits it.
   defaults.catch(() => {});
@@ -519,6 +512,7 @@ let workerMessageId = 0;
 function stopWorker(error) {
   const worker = markedWorker;
   markedWorker = undefined;
+  activeDefaultsId = 0;
   clearTimeout(worker.timeout);
   worker.terminate();
   for (const { reject } of workerPromises.values()) {
@@ -552,6 +546,14 @@ async function messageWorker(message) {
       }
       workerPromises.delete(e.data.id);
       switch (e.data.task) {
+        case 'defaults': {
+          if (e.data.id === activeDefaultsId) {
+            activeDefaultsId = 0;
+            setOptions(e.data.defaults);
+            handleInput();
+          }
+          break;
+        }
         case 'parse': {
           clearTimeout(worker.timeout);
           worker.working = false;
@@ -587,7 +589,9 @@ async function messageWorker(message) {
   }
   const worker = markedWorker;
   const id = ++workerMessageId;
-  if (message.task !== 'defaults') {
+  if (message.task === 'defaults') {
+    activeDefaultsId = id;
+  } else {
     worker.working = true;
     workerTimeout(0);
   }
