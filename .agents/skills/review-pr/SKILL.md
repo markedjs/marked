@@ -2,7 +2,11 @@
 name: review-pr
 description: >-
   Review pull requests in the marked repository for overlapping approved open
-  (unmerged) PRs covering the same fix, code bugs, regex placement in
+  (unmerged) PRs covering the same fix, code bugs, code readability and
+  consistency (avoiding duplicated rule/helper logic, dead code, unnecessary
+  match allocations, inconsistent visibility/string/slice idioms, unguarded
+  lexer.state mutations, overly nested functions, and module-level helpers for
+  Tokenizer/Renderer/Hooks), regex placement in
   src/rules.ts, using edit() instead of string concatenation to compose regexes,
   and recheck ReDoS safety, tokens representing Markdown rather
   than output HTML (character replacement and output transformations in
@@ -114,6 +118,19 @@ Read the PR description, linked issue(s), and full diff (`git diff <base>...HEAD
   - **Cross-platform & runtime compatibility**: verify Windows & POSIX path handling (`node:path`, `~` home expansion), `--help` fallback to `man/marked.1.md` when `man` is unavailable, `#!/usr/bin/env node` shebang on `bin/marked.js`, and compatibility with `package.json` `engines.node` (`>= 20`).
   - **CLI breaking changes**: flag removing or renaming CLI flags/aliases, changing option defaults/precedence, altering `stdout`/`stderr`/exit-code contracts, or breaking the `marked/bin/marked` package export (used by CLI extensions). Prominently label as a **Breaking Change** in the review report and note the `fix!:` / `feat!:` requirement.
   - **Man page & CLI docs sync**: whenever CLI flags, config discovery, or behavior change, confirm `man/marked.1.md` (which generates `man/marked.1` and serves as `--help` fallback) and CLI docs (`docs/INDEX.md`, `docs/USING_ADVANCED.md`) are updated in sync — while still rejecting manual edits to generated `man/marked.1`.
+  - **CLI code style consistency**: verify all static and dynamic Node built-in imports use the `node:` protocol, errors are thrown with `new Error(...)`, prefix checks and callbacks prefer `.startsWith(...)` and arrow functions over `.indexOf(...) === 0` and anonymous `function(...)`, empty `else` branches and unnecessary `async` keywords are avoided, and pure helpers live at module scope.
+- **Readability, Consistency & Maintainability**:
+  - **Avoid duplicated logic & regex builders**: flag copy-pasted `.replace(...)` chains in `src/rules.ts` (prefer parameterizing shared builders like `createLheading` / `createParagraph` and reusing shared sub-patterns; watch replacement order when `_tag` inside `_htmlInterrupt` contains tag names like `table`), and flag duplicated blocks across `src/Lexer.ts`, `src/Parser.ts`, `src/Tokenizer.ts`, and `src/helpers.ts` that can share a helper without hot-path overhead.
+  - **Module-level helpers for extension-overridable classes**: keep internal helpers for `_Tokenizer`, `_Renderer`, and `_Hooks` as module-level functions (not extra methods on those classes), because `TokenizerApi` / `RendererApi` / `HooksApi` derive from their prototypes and `Marked#use` validates override names with `prop in instance`.
+  - **No dead code, no-op replacements, or redundant guards/types**: flag unused rules in `src/rules.ts`, no-op `.replace(...)` calls, redundant type casts (`as Tokens.Text` when already assignable), redundant `Omit` + re-declarations in `src/MarkedOptions.ts`, redundant checks after type narrowing, and stale/misleading comments. Retain exposed `Lexer.rules` keys for backwards compatibility with an explicit comment unless making a planned breaking change.
+  - **Consistent, allocation-lean idioms**:
+    - Use `regex.test(str)` rather than `!!regex.exec(str)` or `str.match(regex)` for boolean checks (avoids match-array allocation), and prefer `regex.exec(str)` over `str.match(regex)` in `src/`.
+    - Hoist loop-invariant lookups (`this.options.extensions?.renderers`) and constant membership checks (module-level `Set`s instead of inline array literals inside loops).
+    - Prefer `.slice()` over `.substring()` in `src/`, `.startsWith()` over `.indexOf(...) === 0`, consistent template literals and destructured token parameters in `src/Renderer.ts`, named `CHAR_*` ASCII constants over raw char-code magic numbers, and `Record<string, T>` over `{ [index: string]: T }`.
+  - **Control flow, `lexer.state` safety & class visibility**:
+    - Prefer early-return guard clauses (`if (!cap) return;`) over wrapping long method bodies in `if (cap) { ... }`, keep `let` declarations one per line, and decompose overly long or deeply nested functions into cohesive module-level helpers.
+    - Wrap temporary `lexer.state` mutations (`top`, `inLink`, `linkEmitted`, `inBlockquote`, `lastToken`, `linkParenPossible`) around nested lexing calls in `try ... finally` so thrown errors cannot leak state.
+    - Keep class member visibility consistent: omit redundant `public`, and use native JavaScript private fields/methods (`#name`) rather than TypeScript `private` so encapsulation is enforced at runtime in JavaScript too (avoid converting properties already accessed by JS callers/tests, such as `lexer.tokenizer`, without a breaking-change review).
 - **Scope & Core Hygiene**:
   - No non-spec features or new core configuration options (direct non-spec requests to extensions via `marked.use(...)`).
   - No HTML sanitization logic in core.
@@ -264,6 +281,7 @@ Present a concise Markdown report in chat with these sections (do **not** post t
 2. **Checklist**: table covering all checks (`Pass` / `Fail` / `Warn` / `N/A` + concise evidence):
    - No approved open (unmerged) PR already covers the same fix
    - Code review (bugs, security, Marked standards)
+   - Readability & consistency (no duplicated rules/logic or dead code, allocation-lean regex/loop idioms, guard clauses & try/finally state restoration, consistent `#private` visibility/style, module-level helpers for Tokenizer/Renderer/Hooks)
    - Browser & runtime compatibility (`supportsLookbehind` guard for lookbehinds; no Node-only APIs in `src/`)
    - All new/modified regexes are defined in `src/rules.ts`, composed with `edit()` (not string concatenation), and pass `recheck`
    - Changes prefer `src/Tokenizer.ts` & `src/Renderer.ts` over `src/Lexer.ts` & `src/Parser.ts`
