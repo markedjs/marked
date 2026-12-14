@@ -13,12 +13,14 @@ function cachedIndentRegex(createRegex: (indent: number) => RegExp) {
   };
 }
 
+const caret = /(^|[^\[])\^/g;
+
 function edit(regex: string | RegExp, opt = '') {
   let source = typeof regex === 'string' ? regex : regex.source;
   const obj = {
     replace: (name: string | RegExp, val: string | RegExp) => {
       let valSource = typeof val === 'string' ? val : val.source;
-      valSource = valSource.replace(other.caret, '$1');
+      valSource = valSource.replace(caret, '$1');
       source = source.replace(name, valSource);
       return obj;
     },
@@ -40,8 +42,14 @@ try {
 }
 })();
 
-const gfmTableHeader = '^ *([^\\n ].*)\\n' // Header
-  + ' {0,3}((?:\\|[ \\t]*)?:?-+:?[ \\t]*(?:\\|[ \\t]*:?-+:?[ \\t]*)*(?:\\|[ \\t]*)?)'; // Align
+// A delimiter row starting with a single dash and whitespace is a list item.
+const gfmTableDelimiter = /(?!-[ \t])(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?/;
+const gfmTableHeader = edit(/^ *([^\n ].*)\n {0,3}(delimiter)/)
+  .replace('delimiter', gfmTableDelimiter)
+  .getRegex();
+export const gfmTableDelimiterRow = edit(/^ {0,3}(?=[- \t]*[:|])delimiter$/)
+  .replace('delimiter', gfmTableDelimiter)
+  .getRegex();
 
 export const other = {
   codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm,
@@ -80,7 +88,7 @@ export const other = {
   listTaskCheckbox: /\[[ xX]\]/,
   anyLine: /\n.*\n/,
   hrefBrackets: /^<(.*)>$/,
-  tableHeader: new RegExp(gfmTableHeader + '(?:\\n|$)'),
+  tableHeader: edit(/^header(?:\n|$)/).replace('header', gfmTableHeader).getRegex(),
   tableDelimiter: /[:|]/,
   tableContent: /[^ \t\r\n]/,
   tableAlignChars: /^\||\|[ \t]*$/g,
@@ -102,7 +110,7 @@ export const other = {
   escapeReplace: /[&<>"']/g,
   escapeTestNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/,
   escapeReplaceNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g,
-  caret: /(^|[^\[])\^/g,
+  caret,
   percentDecode: /%25/g,
   findPipe: /\|/g,
   splitPipe: / \|/,
@@ -155,7 +163,7 @@ const _htmlInterrupt = edit(' {0,3}(?:</?(?:tag)(?:[ \\t]+|\\n|/?>)|<(?:(?:scrip
 // The underline may end with spaces or tabs (CommonMark §4.3). Internal
 // spaces or tabs still fail to match, and more than three spaces of indent
 // still do not.
-const lheadingCore = /^(?!bull |blockCode|fences|blockquote|heading|html|table)((?:.|\n(?![ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html|table))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
+const lheadingCore = /^(?!bull |blockCode|fences|blockquote|heading|html)((?:.|\n(?![ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
 const createLheading = (headingInterruptRegex: RegExp, listInterrupt: RegExp = other.listInterruptsParagraph) => edit(lheadingCore)
   .replace('listInterrupt', listInterrupt) // a list interrupts only where its marker can start a list
   .replace(/bull/g, bullet) // a list can start a block with any number
@@ -164,21 +172,9 @@ const createLheading = (headingInterruptRegex: RegExp, listInterrupt: RegExp = o
   .replace(/blockquote/g, / {0,3}>/) // blockquote can interrupt
   .replace(/heading/g, headingInterruptRegex) // ATX heading can interrupt
   .replace(/hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/) // thematic break can interrupt
-  .replace(/\|table/g, '') // table not in commonmark
   .replace(/html/g, _htmlInterrupt) // block html of types (1) to (6) can interrupt
   .getRegex();
 const lheading = createLheading(headingInterrupt);
-const lheadingGfm = edit(lheadingCore)
-  .replace('listInterrupt', other.listInterruptsParagraph) // a list interrupts only where its marker can start a list
-  .replace(/bull/g, bullet) // a list can start a block with any number
-  .replace(/blockCode/g, /(?: {4}| {0,3}\t)/) // indented code can start a block but cannot interrupt a paragraph
-  .replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/) // fenced code blocks can interrupt
-  .replace(/blockquote/g, / {0,3}>/) // blockquote can interrupt
-  .replace(/heading/g, headingInterrupt) // ATX heading can interrupt
-  .replace(/hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/) // thematic break can interrupt
-  .replace(/table/g, / {0,3}\|?(?:[:\- \t]*\|)+[\:\- \t]*\n/) // table can interrupt
-  .replace(/html/g, _htmlInterrupt) // block html of types (1) to (6) can interrupt
-  .getRegex();
 const _paragraph = /^([^\n]+(?:\n(?!hr|heading|lheading|blockquote|fences|list|html|table|[ \t]+\n)[^\n]+)*)/;
 const blockText = /^[^\n]+/;
 const _blockLabel = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\\n]|\n(?![ \t]*\n))+/;
@@ -270,8 +266,8 @@ type BlockKeys = keyof typeof blockNormal;
  * GFM Block Grammar
  */
 
-const gfmTable = edit(gfmTableHeader
-+ '(?:\\n((?:(?! *\\n|hr|heading|blockquote|code|fences|list|html).*(?:\\n|$))*)\\n*|$)') // Cells
+const gfmTable = edit(/^header(?:\n((?:(?! *\n|hr|heading|blockquote|code|fences|list|html).*(?:\n|$))*)\n*|$)/)
+  .replace('header', gfmTableHeader)
   .replace('hr', hr)
   .replace('heading', headingInterrupt)
   .replace('blockquote', ' {0,3}>')
@@ -283,8 +279,6 @@ const gfmTable = edit(gfmTableHeader
 
 const blockGfm: Record<BlockKeys, RegExp> = {
   ...blockNormal,
-  lheading: lheadingGfm,
-  lheadingAfterDef: edit(lheadingGfm).replace('(?: {4}| {0,3}\\t)|', '').getRegex(),
   table: gfmTable,
   paragraph: edit(_paragraph)
     .replace('hr', hr)

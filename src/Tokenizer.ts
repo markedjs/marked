@@ -11,7 +11,7 @@ import {
   cachedLastPossibleEmStrongCloserIndex,
   cachedLastPossibleDelCloserIndex,
 } from './helpers.ts';
-import type { Rules } from './rules.ts';
+import { block, gfmTableDelimiterRow, type Rules } from './rules.ts';
 import type { _Lexer } from './Lexer.ts';
 import type { Links, Tokens, Token } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
@@ -164,6 +164,36 @@ function isLabelEndInsideToken(src: string, label: string, labelStart: number, r
     }
     i += token[0].length - 1;
   }
+  return false;
+}
+
+function tableColumns(header: RegExpExecArray | null, rules: Rules) {
+  // A plain row of dashes is a Setext underline.
+  if (!header || !rules.other.tableDelimiter.test(header[2])) {
+    return;
+  }
+  const headers = splitCells(header[1]);
+  const aligns = header[2].replace(rules.other.tableAlignChars, '').split('|');
+  if (headers.length === aligns.length) {
+    return { headers, aligns };
+  }
+}
+
+// A delimiter can only interrupt a Setext heading if the preceding line is a matching header.
+function containsTableHeader(text: string, rules: Rules) {
+  let end = text.indexOf('\n');
+  if (end === -1 || !rules.other.tableDelimiter.test(text)) {
+    return false;
+  }
+  let start = 0;
+  do {
+    const header = rules.other.tableHeader.exec(text.slice(start));
+    if (header) {
+      return !!tableColumns(header, rules);
+    }
+    start = end + 1;
+    end = text.indexOf('\n', start);
+  } while (end !== -1);
   return false;
 }
 
@@ -663,9 +693,13 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               const setextContinuation = !this.options.pedantic
                 && this.rules.other.listSetextUnderline.test(nextLine)
                 && (indented || lineIsLazy || (!nextLine.includes('\t') && this.rules.block.lheading.test(`${line}\n${nextLine}`)));
+              // A lazy continuation cannot start a table. Nested containers check their own indentation.
+              const tableContinuation = this.options.gfm && !this.options.pedantic
+                && gfmTableDelimiterRow.test(nextLine)
+                && !this.rules.other.nestedBlockMarker.test(line);
               // After indented paragraph text, indent it past where a block could start.
               // A nested block (textPad 0) handles the underline as its own lazy line, so it is not padded
-              let continuation = setextContinuation
+              let continuation = setextContinuation || tableContinuation
                 ? ' '.repeat(indented ? textPad : (textCol >= 0 && !textPad ? 0 : 4)) + nextLine.trimStart()
                 : nextLine;
               const nestedItem = !this.options.pedantic && !lineIsLazy && nextLineWithoutTabs.startsWith('    ')
@@ -860,31 +894,20 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   table(src: string): Tokens.Table | undefined {
-    let headers: string[] | undefined;
-    let aligns: string[] | undefined;
-    if (this.options.gfm && !this.options.pedantic) {
-      const header = this.rules.other.tableHeader.exec(src);
-      if (!header || !this.rules.other.tableDelimiter.test(header[2])) {
-        return;
-      }
-      headers = splitCells(header[1]);
-      aligns = header[2].replace(this.rules.other.tableAlignChars, '').split('|');
-      if (headers.length !== aligns.length) {
-        return;
-      }
+    const gfm = this.options.gfm && !this.options.pedantic;
+    const header = gfm ? tableColumns(this.rules.other.tableHeader.exec(src), this.rules) : undefined;
+    if (gfm && !header) {
+      return;
     }
     const cap = this.rules.block.table.exec(src);
     if (!cap) {
       return;
     }
-
-    if (!this.rules.other.tableDelimiter.test(cap[2])) {
-      // delimiter row must have a pipe (|) or colon (:) otherwise it is a setext heading
+    const columns = header ?? tableColumns(cap, this.rules);
+    if (!columns) {
       return;
     }
-
-    headers ??= splitCells(cap[1]);
-    aligns ??= cap[2].replace(this.rules.other.tableAlignChars, '').split('|');
+    const { headers, aligns } = columns;
     const rows = this.rules.other.tableContent.test(cap[3] ?? '')
       ? cap[3].replace(this.rules.other.tableRowBlankLine, '').split('\n')
       : [];
@@ -896,11 +919,6 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       align: [],
       rows: [],
     };
-
-    if (headers.length !== aligns.length) {
-      // header and align columns must be equal, rows can be different.
-      return;
-    }
 
     for (const align of aligns) {
       if (this.rules.other.tableAlignRight.test(align)) {
@@ -943,6 +961,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       : this.rules.block.lheading;
     const cap = rule.exec(src);
     if (cap) {
+      if (this.options.gfm && !this.options.pedantic && containsTableHeader(cap[1], this.rules)) {
+        return;
+      }
       const text = cap[1].trim();
       return {
         type: 'heading',
@@ -955,7 +976,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   paragraph(src: string): Tokens.Paragraph | undefined {
-    const cap = this.rules.block.paragraph.exec(src);
+    // Once a delimiter row fails the column check, the rest of this paragraph
+    // cannot start a table, even if another delimiter follows.
+    const rule = this.options.gfm && !this.options.pedantic && this.rules.other.tableHeader.test(src)
+      ? block.normal.paragraph
+      : this.rules.block.paragraph;
+    const cap = rule.exec(src);
     if (cap) {
       const text = cap[1].charAt(cap[1].length - 1) === '\n'
         ? cap[1].slice(0, -1)
