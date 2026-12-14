@@ -5,6 +5,12 @@ import { beginEmStrongDelCloserScan, cachedLastPossibleDelCloserIndex, cachedLas
 import type { Token, TokensList, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
+function isEscaped(source: string, offset: number): boolean {
+  let start = offset;
+  while (source[start - 1] === '\\') start--;
+  return (offset - start) % 2 !== 0;
+}
+
 /**
  * Block Lexer
  */
@@ -357,18 +363,26 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         // As in #maskBlocks, only real tags and autolinks hide brackets.
         const rest = text.slice(start);
         const html = tag.exec(rest) || autolink.exec(rest);
-        if (!html) {
+        if (!html || isEscaped(text, start)) {
           blockSkip.lastIndex = start + 1;
           continue;
         }
         blockSkip.lastIndex = start + html[0].length;
-      } else if (text.charAt(start) === '[' && text.charAt(start - 1) !== '!' && link.test(match[0])) {
-        blockSkip.lastIndex = 0;
-        return true;
+      } else if (text.charAt(start) === '[') {
+        // An invalid destination can still contain a reference link.
+        if (!link.test(match[0])) {
+          blockSkip.lastIndex = start + 1;
+          continue;
+        }
+        if (text.charAt(start - 1) !== '!') {
+          blockSkip.lastIndex = 0;
+          return true;
+        }
       }
       // Brackets in code, tags and inline images do not start nested links.
       if (text.slice(start, blockSkip.lastIndex).includes('[')) {
-        visible += text.slice(last, start) + ' ';
+        // A space could turn a label containing code into a defined shortcut.
+        visible += text.slice(last, start) + '[]';
         last = blockSkip.lastIndex;
       }
     }
@@ -676,10 +690,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     if (this.tokens.links && src.includes('[')) {
       const reflinkSearch = this.tokenizer.rules.inline.reflinkSearch;
       const maskReflink = (match0: string, text = '', label = '', shortcut = '', offset: number, source: string): string => {
-        let start = offset;
-        while (source[start - 1] === '\\') start--;
         const image = match0[0] === '!';
-        const escaped = !image && (offset - start) % 2 !== 0;
+        const escaped = !image && isEscaped(source, offset);
         if (escaped && !label) return match0;
 
         const ref = label || shortcut;

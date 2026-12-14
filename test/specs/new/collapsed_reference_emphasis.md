@@ -24,6 +24,16 @@ _See ![icon_ [inner][]][icon] here._
 
 *a [<1 [inner]> b*][outer] c*
 
+*a [[x](bad [inner] url) b*][outer] c*
+
+*a [![x](bad [inner] url) b*][outer] c*
+
+*a [[x](bad [inner](/in) url) b*][outer] c*
+
+*a [\<b x=[inner]> b*][outer] c*
+
+*a [[inner `[x]`] b*][outer] c*
+
 *a [[`code`][] b*][outer] c*
 
 *See [missing*][] here.*
