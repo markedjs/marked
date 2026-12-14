@@ -1177,7 +1177,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     if (!nextChar || !prevChar || prevPunct) {
       // unicode Regex counts emoji as 1 char; spread into array for proper count (used multiple times below)
       const lLength = [...match[0]].length - 1;
-      let rDelim, rLength, delimTotal = lLength, midDelimTotal = 0;
+      let rDelim, rLength, delimTotal = lLength, midDelimTotal = 0, midOpenTotal = 0, midOpenLength = 0, otherDelimIndex = 0;
+      const otherDelim = delimChar === '*' ? '_' : '*';
 
       // Rules 9-10 count the whole run, and also apply when the opener could
       // close as well (`a*b**`, where `*` is both left- and right-flanking).
@@ -1205,6 +1206,17 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         // A closer used up by spans opened inside this run does not pair with
         // the run, so rules 9-10 do not apply to it (`a**b *c* d**`).
         const closesRun = rLength > delimTotal - lLength;
+        // A delimiter that rules 9-10 kept from closing this run opened its
+        // own span, and a later closer pairs with it first: `*a**b**` must be
+        // `*a<strong>b</strong>`, not `<em>a**b*</em>` (rule 11: emphasis
+        // cannot end with a literal `*`). A span of the other delimiter
+        // character can remove that opener, so then keep the old pairing.
+        let closesMid = rLength <= midOpenTotal
+          && !!((midOpenLength + rLength) % 3 || !(midOpenLength % 3 || rLength % 3));
+        if (closesMid) {
+          while (otherDelimIndex < match.index && maskedSrc[otherDelimIndex] !== otherDelim) otherDelimIndex++;
+          closesMid = otherDelimIndex >= match.index;
+        }
 
         if (match[3] || match[4]) { // found another Left Delim
           delimTotal += rLength;
@@ -1217,12 +1229,30 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               // mid-run opener (`**a*a*` must be `**a<em>a</em>`).
               break;
             }
-            midDelimTotal += rLength;
+            if (closesMid) {
+              midDelimTotal -= rLength;
+              midOpenTotal -= rLength;
+            } else {
+              midDelimTotal += rLength;
+              if (!this.options.pedantic && (match[5] || match[6])) {
+                midOpenTotal += rLength;
+                midOpenLength = rLength;
+              }
+            }
             continue;
           }
         }
 
+        // shortcut: where this closer would end the scan, this run stays
+        // unmatched even if a later closer could close it. Known gap:
+        // `*a**b** c*` gives `*a<strong>b</strong> c*` where CommonMark gives
+        // `<em>a<strong>b</strong> c</em>`; scanning on would make emphasis
+        // quadratic.
+        if (closesMid && delimTotal <= rLength) break;
+
         delimTotal -= rLength;
+        // Closing part of this run also closes the openers inside it
+        if (closesRun) midOpenTotal = 0;
 
         if (delimTotal > 0) continue; // Haven't found enough closing delimiters
 
