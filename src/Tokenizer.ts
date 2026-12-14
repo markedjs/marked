@@ -534,8 +534,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           let textChecked = 0;
           // Whether the item's last line is the underline of a setext heading
           let endsWithSetextHeading = false;
-          // Whether the paragraph text at textCol may start with a link reference definition
-          let textMaybeDef = false;
+          // The paragraph text at textCol, whose leading link reference definitions an underline does not make a heading
+          let textPara = '';
           // The last line of that paragraph text, which a delimiter row can turn into the header of a GFM table
           let textLine = '';
           // Whether the last checked line is in a GFM table, whose rows are not paragraph text
@@ -657,9 +657,18 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     // An underline in all the containers of the paragraph makes it a setext heading. If the
                     // paragraph may be a link reference definition, the underline may go on with it instead
                     if (matched === path.length && blockIndent < 4 && this.rules.other.listSetextUnderline.test(block)) {
-                      endsWithSetextHeading = !textMaybeDef;
-                      textCol = -1;
-                      continue;
+                      let para = textPara;
+                      let def;
+                      while (para && (def = this.rules.block.def.exec(para))) {
+                        para = para.slice(def[0].length);
+                      }
+                      if (para) {
+                        endsWithSetextHeading = true;
+                        textCol = -1;
+                        continue;
+                      }
+                      // After only definitions the underline starts paragraph text
+                      textPara = '';
                     }
                     // Indented code and plain text cannot interrupt a paragraph, so the line goes on with it, lazily if it
                     // skips some containers. Only a list that could interrupt the paragraph itself starts after all of them
@@ -667,6 +676,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     if (blockIndent > 3 || !(this.rules.other.listTextInterrupt.test(text)
                       || (matched < path.length ? this.rules.other.nestedBlockMarker : this.rules.other.listInterruptsParagraph).test(text))) {
                       textLine = text;
+                      textPara = textPara ? `${textPara}\n${text}` : text;
                       continue;
                     }
                   }
@@ -699,8 +709,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   if (!this.rules.other.listTextInterrupt.test(text)) {
                     textCol = pos + blockIndent;
                     textLine = text;
-                    // A link reference definition is not paragraph text, so an underline after it is text too
-                    textMaybeDef = text[0] === '[';
+                    textPara = text;
                     // A nested block's tokenizer handles the underline as its own lazy line
                     textPad = path.length ? 0 : textCol + 4;
                   } else if ('`~<'.includes(text[0])) { // a fence or html block may hold every later line
@@ -742,7 +751,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 if (hrRegex.test(lastBlock)) {
                   break;
                 }
-                if (endsWithSetextHeading) {
+                // A lazy line cannot go on with a setext heading or a table
+                if (endsWithSetextHeading || inTable) {
                   break;
                 }
                 if (!this.options.pedantic) {
@@ -785,6 +795,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               textChecked = itemContents.length + 1;
               lineIsLazy = true;
               textLine = nextLine.trim();
+              textPara += '\n' + textLine;
               // A lazy line that goes on with no paragraph text leaves the blocks after it unknown
               if (textCol < 0) {
                 fence = 0;

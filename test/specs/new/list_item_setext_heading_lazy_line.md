@@ -302,3 +302,27 @@ outside
   | b |
       x
 outside
+
+- a | b
+  ---|---
+  c | d
+outside
+
+- > a | b
+  > --|--
+outside
+
+- [a]: /url
+  text
+  ===
+outside
+
+- [a]
+  ===
+outside
+
+- [a]: /url
+  ===
+    ===
+  ===
+b
