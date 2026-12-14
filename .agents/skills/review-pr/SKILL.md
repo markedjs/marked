@@ -3,7 +3,8 @@ name: review-pr
 description: >-
   Review pull requests in the marked repository for overlapping approved open
   (unmerged) PRs covering the same fix, code bugs, regex placement in
-  src/rules.ts and recheck ReDoS safety, tokens representing Markdown rather
+  src/rules.ts, using edit() instead of string concatenation to compose regexes,
+  and recheck ReDoS safety, tokens representing Markdown rather
   than output HTML (character replacement and output transformations in
   renderers, not tokenizers), Lexer not editing tokenizer output and Parser not
   editing renderer output so extension outputs are not overwritten, breaking
@@ -85,6 +86,7 @@ Read the PR description, linked issue(s), and full diff (`git diff <base>...HEAD
 - **Performance (Speed is #1)**: watch for unnecessary object allocations, closures, regex recompilation, or quadratic scans inside hot loops (`src/Lexer.ts`, `src/Tokenizer.ts`).
 - **ReDoS & Regexes**:
   - **All regexes in `src/rules.ts`**: inspect the full `src/` diff for any regex literals (`/.../`) or `new RegExp(...)` added outside `src/rules.ts` (e.g., `src/Tokenizer.ts`, `src/Lexer.ts`, `src/Renderer.ts`, `src/helpers.ts`). Flag any regex outside `src/rules.ts` and request moving it into `src/rules.ts` (under exported `block`, `inline`, or `other`) so it is centralized, compiled once, and covered by `recheck`.
+  - **Use `edit()` instead of string concatenation in `src/rules.ts`**: inspect added or modified rules in `src/rules.ts` for regexes built by concatenating strings (`+` or template literals, e.g., `new RegExp(a + b)`, ``new RegExp(`${a}...`)``, or `edit(a + b)`). Flag string concatenation used to create or compose regexes and request defining base patterns as regex literals and composing them with `edit(...).replace(...).getRegex()` instead (which avoids double-escaping backslashes, strips leading `^` anchors on substituted sub-patterns via `other.caret`, and keeps rules consistent and readable).
   - **Lookbehind browser compatibility**: flag any raw lookbehind (`(?<=...)` or `(?<!...)`) in `src/rules.ts` that is not guarded with a `supportsLookbehind` fallback.
   - **Pass `recheck` test**: build first with `npm run build:esbuild` (since `test/rules.js` imports `lib/marked.esm.js`), then for every added or modified rule in `src/rules.ts`, inspect the compiled pattern with `npm run rules -- <rule.path>` and verify it passes `recheck` by running `node test/recheck.ts --safe <rule.path>` directly (avoids writing a stray `vuln.js`). **Important**: `test/recheck.ts` always exits with code `0` even when vulnerabilities are found, so always inspect stdout to confirm `// safe` with no `vulnerable` backtracking or `error` entries. Note that `test/recheck.ts` currently skips function-valued rules in `src/rules.ts`, so if a PR adds/edits a regex factory function, check its generated `RegExp` directly with `recheck`. Flag any regex that fails `recheck`.
 - **Architecture (`Tokenizer.ts` / `Renderer.ts` over `Lexer.ts` / `Parser.ts`)**:
@@ -263,7 +265,7 @@ Present a concise Markdown report in chat with these sections (do **not** post t
    - No approved open (unmerged) PR already covers the same fix
    - Code review (bugs, security, Marked standards)
    - Browser & runtime compatibility (`supportsLookbehind` guard for lookbehinds; no Node-only APIs in `src/`)
-   - All new/modified regexes are defined in `src/rules.ts` and pass `recheck`
+   - All new/modified regexes are defined in `src/rules.ts`, composed with `edit()` (not string concatenation), and pass `recheck`
    - Changes prefer `src/Tokenizer.ts` & `src/Renderer.ts` over `src/Lexer.ts` & `src/Parser.ts`
    - `Lexer` does not edit tokenizer output and `Parser` does not edit renderer output (extension outputs are not overwritten)
    - Tokens represent Markdown, not output HTML (character replacement and output edits happen in renderers, not tokenizers)
