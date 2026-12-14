@@ -35,6 +35,7 @@ async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onPo
     return elements[selector];
   }
   element('#outputType').value = 'preview';
+  element('#markedVersion').add = () => {};
 
   runInNewContext(demo, {
     document: {
@@ -48,6 +49,7 @@ async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onPo
       search: search ?? '?text=Hello&version=commonmark' + (loadDefaults ? '' : '&options={}'),
     },
     history: { replaceState },
+    Option: class {},
     // Use the built-in versions so these tests don't depend on the release list.
     fetch: customFetch ?? (async() => ({ ok: false, text: async() => '' })),
     Worker: class {
@@ -260,6 +262,18 @@ describe('demo', () => {
       const page = await openLink('?bad%key=x&text=C++%20%3D%20%E4%B8%AD%E6%96%87&options={}&outputType=lexer');
       assert.equal(page.text, 'C++ = 中文');
       assert.deepEqual(page.output, ['lexer']);
+    });
+
+    it('explains a missing permalink release even when the catalog loads', async() => {
+      const { elements } = await loadDemo({
+        search: '?text=Hello&options={}&version=18.0.0',
+        fetch: async() => Response.json({ versions: ['18.1.0'], tags: { latest: '18.1.0' } }),
+      });
+      assert.equal(elements['#markedVersion'].value, '18.1.0');
+      assert.match(elements['#versionStatus'].textContent, /18\.0\.0/);
+      elements['#markedVersion'].value = 'master';
+      elements['#markedVersion'].change();
+      assert.equal(elements['#versionStatus'].textContent, '');
     });
 
     it('falls back to Preview for an unknown output pane', async() => {
