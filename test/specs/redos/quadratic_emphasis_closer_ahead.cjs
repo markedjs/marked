@@ -15,4 +15,15 @@ module.exports = [
     markdown: '**'.repeat(10000) + 'a**',
     html: `<p>${'*'.repeat(19998)}<strong>a</strong></p>`,
   },
+  // A short emphasis span can close on the first delimiter of a long run, so the
+  // run is entered partway through. A previous-character guard treated that as
+  // mid-run and skipped the surplus check, leaving the rest of the run quadratic.
+  {
+    markdown: '*a' + '*'.repeat(20000) + 'b*',
+    html: `<p><em>a${'*'.repeat(20000)}b</em></p>`,
+  },
+  {
+    markdown: '*a' + '*'.repeat(20000) + 'b**',
+    html: `<p>*a${'*'.repeat(19998)}<strong>b</strong></p>`,
+  },
 ];

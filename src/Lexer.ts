@@ -458,6 +458,10 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     let keepPrevChar = false;
     let prevChar = '';
     let srcLength = Infinity;
+    // Furthest maskedSrc index the surplus fast path has already examined, so a
+    // delimiter run is checked at most once even when it is entered partway
+    // through (an earlier span can close on the run's first delimiter).
+    let surplusCheckedUntil = -1;
     while (src) {
       if (src.length < srcLength) {
         srcLength = src.length;
@@ -538,37 +542,55 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           prevChar = firstChar;
           keepPrevChar = true;
           continue;
-        } else if (pos === 0 || maskedSrc[pos - 1] !== firstChar) {
-          // At the start of a delimiter run with a closer somewhere ahead. A run
-          // of `runEnd` openers can be paired by at most the closing delimiters
-          // that follow it; closers bind to the rightmost openers first, so when
-          // the run is longer than that, its leftmost surplus delimiters cannot
-          // match and are literal text. Emitting them in one step stops the loop
-          // from re-running emStrong — which rescans the whole run per opener —
-          // at each position, which is quadratic for inputs such as
+        } else if (pos >= surplusCheckedUntil) {
+          // A delimiter run with a closer somewhere ahead. A run of `runEnd`
+          // openers can be paired by at most the closing delimiters that follow
+          // it; closers bind to the rightmost openers first, so when the run is
+          // longer than that, its leftmost surplus delimiters cannot match and
+          // are literal text. Emitting them in one step stops the loop from
+          // re-running emStrong — which rescans the whole run per opener — at
+          // each position, which is quadratic for inputs such as
           // `'*'.repeat(n) + 'a*'`, where a single trailing closer defeats the
-          // #4099 fast path above. The remaining delimiters fall through to
-          // emStrong unchanged. Counting every closer ahead (some may be spent
-          // elsewhere) only ever keeps more delimiters, so output is unchanged.
-          let runEnd = 1;
-          while (runEnd < src.length && src.charCodeAt(runEnd) === firstChar.charCodeAt(0)) runEnd++;
-          // A run of 1 can never surplus, and a run of 2 (`**strong**`) already
-          // retries emStrong at most twice, so it is O(1); only runs longer
-          // than 2 can regress to quadratic and are worth the closer lookup.
-          if (runEnd > 2) {
-            const closeableAhead = cachedCloseableEmStrongCharsAfter(this.tokenizer, maskedSrc, firstChar, pos + runEnd);
-            const literalLead = runEnd - closeableAhead;
-            if (literalLead > 0) {
-              this.#pushLiteralText(tokens, src.substring(0, literalLead));
-              src = src.substring(literalLead);
-              // Match inlineText's prevChar handling so the delimiters left for
-              // emStrong see the same preceding character: `_` keeps the char
-              // before the run (so a mid-run `_` is not misread as intraword).
-              if (firstChar !== '_') {
-                prevChar = firstChar;
+          // #4099 fast path above. The high-water mark runs this check at most
+          // once per run, yet still fires when the run is entered partway
+          // through because an earlier span closed on its first delimiter
+          // (`'*a' + '*'.repeat(n) + 'b*'`), which a previous-character guard
+          // missed. The remaining delimiters fall through to emStrong unchanged.
+          // Counting every closer ahead (some may be spent elsewhere) only ever
+          // keeps more delimiters, so output is unchanged.
+          let emailCoversPos = false;
+          if (firstChar === '_' && emails && !this.state.inLink) {
+            // A bare email autolink can begin with `_`, and tokenizer.url
+            // consumes the whole address linearly, so collapsing surplus `_`
+            // here would truncate it. Advance the shared email iterator to the
+            // first match reaching pos and leave such a run to url().
+            while (email && email.index + email[0].length <= pos) {
+              email = emails.next().value;
+            }
+            emailCoversPos = !!email && email.index + email[1].length <= pos;
+          }
+          if (!emailCoversPos) {
+            let runEnd = 1;
+            while (runEnd < src.length && src.charCodeAt(runEnd) === firstChar.charCodeAt(0)) runEnd++;
+            surplusCheckedUntil = pos + runEnd;
+            // A run of 1 can never surplus, and a run of 2 (`**strong**`)
+            // already retries emStrong at most twice, so it is O(1); only runs
+            // longer than 2 can regress to quadratic and are worth the lookup.
+            if (runEnd > 2) {
+              const closeableAhead = cachedCloseableEmStrongCharsAfter(this.tokenizer, maskedSrc, firstChar, pos + runEnd);
+              const literalLead = runEnd - closeableAhead;
+              if (literalLead > 0) {
+                this.#pushLiteralText(tokens, src.slice(0, literalLead));
+                src = src.slice(literalLead);
+                // Match inlineText's prevChar handling so the delimiters left for
+                // emStrong see the same preceding character: `_` keeps the char
+                // before the run (so a mid-run `_` is not misread as intraword).
+                if (firstChar !== '_') {
+                  prevChar = firstChar;
+                }
+                keepPrevChar = true;
+                continue;
               }
-              keepPrevChar = true;
-              continue;
             }
           }
         }
