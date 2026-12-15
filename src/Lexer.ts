@@ -1,7 +1,7 @@
 import { _Tokenizer, tokenizeText } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import { other, block, inline, getEmailRules } from './rules.ts';
-import { beginEmStrongDelCloserScan, cachedLastPossibleDelCloserIndex, cachedLastPossibleEmStrongCloserIndex, endEmStrongDelCloserScan, normalizeLabel } from './helpers.ts';
+import { beginEmStrongDelCloserScan, cachedLastPossibleDelCloserIndex, cachedLastPossibleEmStrongCloserIndex, endEmStrongDelCloserScan, normalizeLabel, rtrim } from './helpers.ts';
 import type { Token, TokensList, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
@@ -183,7 +183,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         // An indented code block cannot interrupt a paragraph.
         if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
           lastToken.raw += (lastToken.raw.endsWith('\n') ? '' : '\n') + token.raw;
-          lastToken.text += '\n' + token.text;
+          // The code text keeps the newline that ends its last line; paragraph text does not
+          lastToken.text += '\n' + rtrim(token.text, '\n');
           this.inlineQueue.at(-1)!.src = lastToken.text;
         } else {
           tokens.push(token);
@@ -239,7 +240,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         const lastToken = tokens.at(-1);
         if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
           lastToken.raw += (lastToken.raw.endsWith('\n') ? '' : '\n') + token.raw;
-          lastToken.text += '\n' + token.raw;
+          lastToken.text += '\n' + token.raw.replace(other.leadingSpaceTabGlobal, '');
           this.inlineQueue.at(-1)!.src = lastToken.text;
         } else {
           // The first definition of a label wins, but a later one still consumes its text

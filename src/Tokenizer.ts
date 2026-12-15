@@ -156,6 +156,34 @@ function skipNestedMarkers(line: string, hr: RegExp, rules: Rules) {
   return block;
 }
 
+// Columns the nested list items opened on a line take off a later line before it reaches the text at textCol.
+// A block quote passes its lazy lines on unchanged, so its marker and the indent after it are not counted.
+// Spaces before a block quote may be the indent of list items opened on earlier lines, so the result is -1 then
+function nestedListIndent(line: string, textCol: number, hr: RegExp, rules: Rules) {
+  const lineIndent = line.search(rules.other.nonSpaceChar);
+  if (lineIndent > 0 && line[lineIndent] === '>') {
+    return -1;
+  }
+  let block = line;
+  let indent = 0;
+  let start = 0;
+  let inList = false;
+  let marker;
+  while (!hr.test(block) && (marker = rules.other.nestedBlockMarker.exec(block))) {
+    const markerCol = line.length - block.length + marker[0].search(rules.other.nonSpaceChar);
+    if (inList) {
+      indent += markerCol - start;
+      start = markerCol;
+    }
+    inList = !marker[0].includes('>');
+    block = block.slice(marker[0].length);
+    if (!inList) {
+      start = line.length - block.length;
+    }
+  }
+  return inList ? indent + textCol - start : indent;
+}
+
 function isLabelEndInsideToken(src: string, label: string, labelStart: number, rules: Rules) {
   if (!label.includes('<')) {
     return false;
@@ -584,6 +612,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           let textCol = this.options.pedantic ? -2 : -1;
           // Indent that keeps a lazy setext underline after indented text in that paragraph
           let textPad = 0;
+          // Columns the nested list items take off a line before it reaches the paragraph at textCol; -1 if unsure
+          let textListIndent = 0;
+          // Whether no paragraph is open before the lines not yet checked, as at the start of the item or after a blank line
+          let textClosed = true;
           // Where the lines of itemContents not yet checked for textCol start
           let textChecked = 0;
           // Code fence the item's lines leave open (see trackFence), and where its unchecked lines start
@@ -659,9 +691,14 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               if (textCol > -2 && textChecked <= itemContents.length) {
                 for (const added of itemContents.slice(textChecked).split('\n')) {
                   const addedIndent = added.search(this.rules.other.nonSpaceChar);
-                  // Indented code and plain text cannot interrupt a paragraph
+                  const addedText = added.slice(addedIndent);
+                  const textUnsure = textCol === -1 && !textClosed;
+                  textClosed = addedIndent < 0;
+                  // Indented code, plain text and an ordered list not starting at 1 cannot interrupt a paragraph
                   if (textCol >= 0 && addedIndent >= 0
-                    && (addedIndent >= textCol + 4 || !this.rules.other.listTextInterrupt.test(added.slice(addedIndent)))) {
+                    && (addedIndent >= (textListIndent >= 0 ? textListIndent : textCol) + 4 || !this.rules.other.listTextInterrupt.test(addedText)
+                      || (addedIndent >= textCol && this.rules.other.orderedListText.test(addedText)
+                        && !this.rules.other.listInterruptsParagraph.test(addedText)))) {
                     continue;
                   }
                   textCol = -1;
@@ -676,6 +713,17 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     textCol = added.length - text.length;
                     // A nested block's tokenizer handles the underline as its own lazy line
                     textPad = block === added ? textCol + 4 : 0;
+                    // Spaces before text with no markers may be the indent of list items opened on earlier lines.
+                    // With no block quote marker, the list items take off every column before the text
+                    textListIndent = added.slice(0, added.length - block.length).includes('>')
+                      ? nestedListIndent(added, textCol, hrRegex, this.rules)
+                      : textCol;
+                    // After a line that may leave a paragraph open, a line that does not surely start a block may be
+                    // its text instead. A link definition is not paragraph text that a lazy line continues here
+                    if ((textUnsure && addedText[0] !== '>' && !this.rules.other.listInterruptsParagraph.test(addedText))
+                      || this.rules.block.def.test(text)) {
+                      textListIndent = -1;
+                    }
                   } else if ('`~<'.includes(text[0])) { // a fence or html block may hold every later line
                     textCol = -2;
                     break;
@@ -738,25 +786,26 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 ? ' '.repeat(indented ? textPad : (textCol >= 0 && !textPad ? 0 : 4)) + nextLine.trimStart()
                 : nextLine;
               // A line indented 4+ columns cannot start a block, so it continues the nested block's
-              // paragraph at textCol. Keep it 4 columns past that paragraph, where the nested block's
-              // tokenizer cannot read it as the start of a block either. Every nesting level copies
+              // paragraph at textCol. Give it 4 columns past what the nested list items take off, so their
+              // tokenizers cannot read it as the start of a block either. Every nesting level copies
               // the line, so it is not made more than the item indent wider than in the source
-              if (textCol >= 0 && !textPad && nextLineIndent >= 4 && textCol + 4 <= nextLineIndent + indent) {
-                continuation = ' '.repeat(textCol + 4) + nextLineWithoutTabs.slice(nextLineIndent);
-              }
-              const nestedItem = !this.options.pedantic && !lineIsLazy && nextLineWithoutTabs.startsWith('    ')
-                ? this.rules.block.list.exec(line)
-                : null;
-              if (nestedItem?.[2]) {
-                const markerWidth = nestedItem[1].length;
-                const content = nestedItem[2].replace(this.rules.other.leadingSpaceTab, whitespace => expandTabs(whitespace, markerWidth));
-                const padding = content.search(this.rules.other.nonSpaceChar);
-                if (padding > 0 && padding <= 4
-                  && !this.rules.other.nestedBlockMarker.test(content.slice(padding))
-                  && nextLineIndent >= markerWidth + padding
-                  && this.rules.other.listInterruptsParagraph.test(nextLineWithoutTabs.slice(markerWidth + padding))) {
-                  // Removing the nested item's indent must not turn lazy text into another list.
-                  continuation = `    ${nextLineWithoutTabs}`;
+              if (textCol >= 0 && !textPad && textListIndent >= 0 && nextLineIndent >= 4 && textListIndent + 4 <= nextLineIndent + indent) {
+                continuation = ' '.repeat(textListIndent + 4) + nextLineWithoutTabs.slice(nextLineIndent);
+              } else {
+                const nestedItem = !this.options.pedantic && !lineIsLazy && nextLineWithoutTabs.startsWith('    ')
+                  ? this.rules.block.list.exec(line)
+                  : null;
+                if (nestedItem?.[2]) {
+                  const markerWidth = nestedItem[1].length;
+                  const content = nestedItem[2].replace(this.rules.other.leadingSpaceTab, whitespace => expandTabs(whitespace, markerWidth));
+                  const padding = content.search(this.rules.other.nonSpaceChar);
+                  if (padding > 0 && padding <= 4
+                    && !this.rules.other.nestedBlockMarker.test(content.slice(padding))
+                    && nextLineIndent >= markerWidth + padding
+                    && this.rules.other.listInterruptsParagraph.test(nextLineWithoutTabs.slice(markerWidth + padding))) {
+                    // Removing the nested item's indent must not turn lazy text into another list.
+                    continuation = `    ${nextLineWithoutTabs}`;
+                  }
                 }
               }
               itemContents += '\n' + continuation;
