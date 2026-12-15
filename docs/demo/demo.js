@@ -21,6 +21,7 @@ const $panes = document.querySelectorAll('.pane');
 const $inputPanes = document.querySelectorAll('.inputPane');
 let lastInput = '';
 let inputDirty = true;
+let activeDefaultsId = 0;
 let $activeOutputElem = null;
 let latestVersion = 'master';
 let releaseListStatus = '';
@@ -44,7 +45,10 @@ $markedVerElem.addEventListener('change', handleVersionChange, false);
 
 $markdownElem.addEventListener('input', handleInput, false);
 
-$optionsElem.addEventListener('input', handleInput, false);
+$optionsElem.addEventListener('input', () => {
+  activeDefaultsId = 0;
+  handleInput();
+}, false);
 
 $clearElem.addEventListener('click', handleClearClick, false);
 
@@ -179,8 +183,8 @@ if (systemMatcher) {
   }
 }
 
+setInitialQuickref();
 Promise.all([
-  setInitialQuickref(),
   setInitialOutputType(),
   setInitialText(),
   setInitialVersion().then(setInitialOptions),
@@ -199,26 +203,26 @@ Promise.all([
       'Failed to load marked. Refresh the page to try again.';
   });
 
-function setInitialText() {
+function fetchDemoText(path) {
+  return fetch(path)
+    .then(res => res.ok ? res.text() : null)
+    .catch(() => null);
+}
+
+async function setInitialText() {
   if ('text' in search) {
     $markdownElem.value = search.text;
   } else {
-    return fetch('./initial.md')
-      .then((res) => res.text())
-      .then((text) => {
-        if ($markdownElem.value === '') {
-          $markdownElem.value = text;
-        }
-      });
+    const text = await fetchDemoText('./initial.md');
+    if (text !== null && $markdownElem.value === '') {
+      $markdownElem.value = text;
+    }
   }
 }
 
-function setInitialQuickref() {
-  return fetch('./quickref.md')
-    .then((res) => res.text())
-    .then((text) => {
-      document.querySelector('#quickref').value = text;
-    });
+async function setInitialQuickref() {
+  const text = await fetchDemoText('./quickref.md');
+  document.querySelector('#quickref').value = text ?? 'Quick reference unavailable.';
 }
 
 async function setInitialVersion() {
@@ -236,16 +240,21 @@ async function setInitialVersion() {
     }
   } else {
     releaseListStatus = 'Release list unavailable.';
+  }
+
+  const hasVersion = Object.hasOwn(markedVersions, search.version);
+  if (search.version && !hasVersion) {
+    const fallback = latestVersion === 'master' ? 'the bundled build' : `version ${latestVersion}`;
     $versionStatusElem.textContent =
-      search.version && !Object.hasOwn(markedVersions, search.version)
-        ? `${releaseListStatus} Opened the bundled build because version ${search.version} could not be selected.`
-        : releaseListStatus;
+      `${releaseListStatus} Opened ${fallback} because version ${search.version} could not be selected.`.trim();
+  } else {
+    $versionStatusElem.textContent = releaseListStatus;
   }
 
   if (location.host !== 'marked.js.org') {
     $markedVerElem.querySelector('option[value="master"]').textContent = 'This Build';
   }
-  $markedVerElem.value = Object.hasOwn(markedVersions, search.version) ? search.version : latestVersion;
+  $markedVerElem.value = hasVersion ? search.version : latestVersion;
   updateVersion();
 }
 
@@ -258,7 +267,7 @@ function setInitialOptions() {
 }
 
 function setInitialOutputType() {
-  if (search.outputType) {
+  if (Array.from($panes).some(pane => pane.id === search.outputType)) {
     $outputTypeElem.value = search.outputType;
   }
 }
@@ -299,6 +308,7 @@ function handleInput() {
 }
 
 function handleVersionChange() {
+  activeDefaultsId = 0;
   $versionStatusElem.textContent = releaseListStatus;
   updateVersion();
 }
@@ -333,10 +343,13 @@ function handleChange(panes, visiblePane) {
 }
 
 function setDefaultOptions() {
-  return messageWorker({
+  const defaults = messageWorker({
     task: 'defaults',
     version: markedVersions[$markedVerElem.value],
   });
+  // The Clear button leaves this request in the background. Startup awaits it.
+  defaults.catch(() => {});
+  return defaults;
 }
 
 function setOptions(opts) {
@@ -355,6 +368,15 @@ function setOptions(opts) {
   );
 }
 
+function decodeParameter(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    // Keep malformed input editable without losing the other permalink fields.
+    return value;
+  }
+}
+
 function searchToObject() {
   // modified from https://stackoverflow.com/a/7090123/806777
   const pairs = location.search.slice(1).split('&');
@@ -367,7 +389,7 @@ function searchToObject() {
 
     const pair = pairs[i].split('=');
 
-    obj[decodeURIComponent(pair.shift())] = decodeURIComponent(pair.join('='));
+    obj[decodeParameter(pair.shift())] = decodeParameter(pair.join('='));
   }
 
   return obj;
@@ -419,7 +441,11 @@ function updateLink() {
     + encodeURIComponent($optionsElem.value)
     + '&version='
     + encodeURIComponent($markedVerElem.value);
-  history.replaceState('', document.title, $permalinkElem.href);
+  try {
+    history.replaceState('', document.title, $permalinkElem.href);
+  } catch {
+    // Browsers can throttle history updates. Keep the permalink and preview usable.
+  }
 }
 
 function updateVersion() {
@@ -453,7 +479,7 @@ function checkForChanges() {
         version,
         markdown,
         options: options ?? {},
-      });
+      }).catch(() => {});
     }
   }
   checkChangeTimeout = window.setTimeout(checkForChanges, delayTime);
@@ -489,23 +515,57 @@ function setParsed(parsed, lexed) {
   $lexerElem.value = lexed;
 }
 
-const workerPromises = {};
-function messageWorker(message) {
-  if (!markedWorker || markedWorker.working) {
-    if (markedWorker) {
-      clearTimeout(markedWorker.timeout);
-      markedWorker.terminate();
-    }
-    markedWorker = new Worker('worker.js');
-    markedWorker.onmessage = (e) => {
-      clearTimeout(markedWorker.timeout);
-      markedWorker.working = false;
+const workerPromises = new Map();
+let workerMessageId = 0;
+
+function stopWorker(error) {
+  const worker = markedWorker;
+  markedWorker = undefined;
+  activeDefaultsId = 0;
+  clearTimeout(worker.timeout);
+  worker.terminate();
+  for (const { reject } of workerPromises.values()) {
+    reject(error);
+  }
+  workerPromises.clear();
+}
+
+function showWorkerError(error) {
+  $previewElem.classList.add('error');
+  $htmlElem.classList.add('error');
+  $lexerElem.classList.add('error');
+  setParsed(error, error);
+  setScrollPercent(0);
+}
+
+async function messageWorker(message) {
+  if (markedWorker?.working) {
+    stopWorker(new Error('Worker request superseded'));
+  }
+  if (!markedWorker) {
+    const worker = new Worker('worker.js');
+    markedWorker = worker;
+    worker.onmessage = (e) => {
+      if (markedWorker !== worker) {
+        return;
+      }
+      const pending = workerPromises.get(e.data.id);
+      if (!pending) {
+        return;
+      }
+      workerPromises.delete(e.data.id);
       switch (e.data.task) {
         case 'defaults': {
-          setOptions(e.data.defaults);
+          if (e.data.id === activeDefaultsId) {
+            activeDefaultsId = 0;
+            setOptions(e.data.defaults);
+            handleInput();
+          }
           break;
         }
         case 'parse': {
+          clearTimeout(worker.timeout);
+          worker.working = false;
           if (e.data.error) {
             $previewElem.classList.add('error');
             $htmlElem.classList.add('error');
@@ -524,51 +584,40 @@ function messageWorker(message) {
       }
       clearTimeout(checkChangeTimeout);
       delayTime = 10;
+      pending.resolve(e.data);
       checkForChanges();
-      workerPromises[e.data.id](e.data);
-      delete workerPromises[e.data.id];
     };
-    markedWorker.onerror = markedWorker.onmessageerror = (err) => {
-      clearTimeout(markedWorker.timeout);
-      let error = 'There was an error in the Worker';
-      if (err) {
-        if (err.message) {
-          error = err.message;
-        } else {
-          error = err;
-        }
+    worker.onerror = worker.onmessageerror = (err) => {
+      if (markedWorker !== worker) {
+        return;
       }
-      error = error.replace(/^Uncaught Error: /, '');
-      $previewElem.classList.add('error');
-      $htmlElem.classList.add('error');
-      $lexerElem.classList.add('error');
-      setParsed(error, error);
-      setScrollPercent(0);
+      const error = (err?.message || 'There was an error in the Worker').replace(/^Uncaught Error: /, '');
+      stopWorker(new Error(error));
+      showWorkerError(error);
     };
   }
-  if (message.task !== 'defaults') {
-    markedWorker.working = true;
+  const worker = markedWorker;
+  const id = ++workerMessageId;
+  if (message.task === 'defaults') {
+    activeDefaultsId = id;
+  } else {
+    worker.working = true;
     workerTimeout(0);
   }
-  return new Promise((resolve) => {
-    message.id = uniqueWorkerMessageId();
-    workerPromises[message.id] = resolve;
-    markedWorker.postMessage(message);
+  return new Promise((resolve, reject) => {
+    workerPromises.set(id, { resolve, reject });
+    try {
+      worker.postMessage({ ...message, id });
+    } catch(err) {
+      worker.onerror(err);
+    }
   });
-}
-
-function uniqueWorkerMessageId() {
-  let id;
-  do {
-    id = Math.random().toString(36);
-  } while (id in workerPromises);
-  return id;
 }
 
 function workerTimeout(seconds) {
   markedWorker.timeout = setTimeout(() => {
     seconds++;
-    markedWorker.onerror(
+    showWorkerError(
       'Marked has taken longer than '
         + seconds
         + ' second'
