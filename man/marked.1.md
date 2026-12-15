@@ -46,7 +46,8 @@ Specify string input instead of a file.
 Specify config file to use instead of the default `~/.marked.json` or `~/.marked.js` or `~/.marked/index.js`.
 
 * -t, --tokens
-Output a token list instead of html.
+Output a token list instead of html. The configured preprocess hook runs
+before tokenization.
 
 * -n, --no-clobber
 Do not overwrite `output` if it exists.
