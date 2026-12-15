@@ -29,7 +29,7 @@ function edit(regex: string | RegExp, opt = '') {
   return obj;
 }
 
-// use a default variable to ensure the regex is evaluated on client an not removed by minifiers
+// use a default variable to ensure the regex is evaluated on client and not removed by minifiers
 const supportsLookbehind = ((a = '') => {
 try {
   return !!new RegExp('(?<=1)(?<!1)' + a);
@@ -46,7 +46,6 @@ const gfmTableHeader = '^ *([^\\n ].*)\\n' // Header
 export const other = {
   codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm,
   listInterruptsParagraph: /^ {0,3}(?:[*+-]|0{0,8}1[.)])[ \t]+[^ \t\n]/,
-  outputLinkReplace: /\\([\[\]])/g,
   indentCodeCompensation: /^( {1,3})(?:`{3}|~{3})/,
   beginningSpace: /^[ \t]{1,3}/,
   endingHash: /#$/,
@@ -330,7 +329,6 @@ const blockPedantic: Record<BlockKeys, RegExp> = {
     .replace('|fences', '')
     .replace('|list', '')
     .replace('|html', '')
-    .replace('|tag', '')
     .replace('lheading', legacyLheading) // last, so the replacements above do not match inside it
     .getRegex(),
 };
@@ -503,7 +501,7 @@ const autolink = edit(/^<(scheme:[^ \x00-\x1f<>]*|email)>/)
 const _inlineComment = edit(_comment).replace('(?:-->|$)', '-->').getRegex();
 const tag = edit(
   '^comment'
-    + '|^</[a-zA-Z][a-zA-Z0-9-]*\\s*>' // self-closing tag
+    + '|^</[a-zA-Z][a-zA-Z0-9-]*\\s*>' // closing tag
     + '|^<[a-zA-Z][a-zA-Z0-9-]*(?:attribute)*?\\s*/?>' // open tag
     + '|^<\\?[\\s\\S]*?\\?>' // processing instruction, e.g. <?php ?>
     + '|^<![a-zA-Z]+\\s[\\s\\S]*?>' // declaration, e.g. <!DOCTYPE html>
@@ -604,6 +602,7 @@ const inlineNormal = {
   blockSkip,
   br,
   code: inlineCode,
+  // Retained for Lexer.rules backwards compatibility; Tokenizer.del uses delLDelim/delRDelim.
   del: noopTest,
   delLDelim: noopTest,
   delRDelim: noopTest,
@@ -656,6 +655,7 @@ const inlineGfm: Record<InlineKeys, RegExp> = {
     .replace('email', /[A-Za-z0-9._+-]+(@)[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])/)
     .getRegex(),
   _backpedal: /(?:[^?!.,:;*_'"~()&]+|\([^)]*\)|&(?![a-zA-Z0-9]+;$)|[?!.,:;*_'"~)]+(?!$))+/,
+  // Retained for Lexer.rules backwards compatibility; Tokenizer.del uses delLDelim/delRDelim.
   del: /^(~~?)(?=[^\s~])((?:\\[\s\S]|[^\\])*?(?:\\[\s\S]|[^\s~\\]))\1(?=[^~]|$)/,
   text: edit(/^(?:[A-Za-z0-9.+-]+(?=@)|[^a-zA-Z0-9](?=emailProtocol)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|(?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)|[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|protocolStart(?:protocol):\/\/|wwwStart|$)|[^ ](?= {2,}\n)|[^a-zA-Z0-9](?=emailProtocol)|[^a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-](?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@))))/)
     // GFM: a protocol autolink does not start right after a letter, which would make that letter part of

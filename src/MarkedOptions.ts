@@ -114,7 +114,7 @@ export interface MarkedExtension<ParserOutput = string, RendererOutput = string>
   walkTokens?: ((token: Token) => void | Promise<void> | (void | Promise<void>)[]) | null;
 }
 
-export interface MarkedOptions<ParserOutput = string, RendererOutput = string> extends Omit<MarkedExtension<ParserOutput, RendererOutput>, 'hooks' | 'renderer' | 'tokenizer' | 'extensions' | 'walkTokens'> {
+export interface MarkedOptions<ParserOutput = string, RendererOutput = string> extends Omit<MarkedExtension<ParserOutput, RendererOutput>, 'hooks' | 'renderer' | 'tokenizer' | 'extensions'> {
   /**
    * Hooks are methods that hook into some part of marked.
    */
@@ -147,9 +147,4 @@ export interface MarkedOptions<ParserOutput = string, RendererOutput = string> e
     startInline?: TokenizerStartFunction<ParserOutput, RendererOutput>[];
     startBlock?: TokenizerStartFunction<ParserOutput, RendererOutput>[];
   };
-
-  /**
-   * walkTokens function returns array of values for Promise.all
-   */
-  walkTokens?: null | ((token: Token) => void | Promise<void> | (void | Promise<void>)[]);
 }
