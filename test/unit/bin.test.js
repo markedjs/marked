@@ -3,11 +3,16 @@ import { htmlIsEqual } from '@markedjs/testutils';
 import { resolve } from 'node:path';
 import { describe, it, mock } from 'node:test';
 import assert from 'node:assert';
-import { execFile } from 'node:child_process';
+import childProcess, { exec, execFile } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { syncBuiltinESMExports } from 'node:module';
 import { promisify } from 'node:util';
 import { mkdtemp, readFile, rm, symlink, writeFile, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { once } from 'node:events';
+import { Writable } from 'node:stream';
 
+const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
 
 function createMocks() {
@@ -24,12 +29,13 @@ function createMocks() {
       cwd: mock.fn(() => '/cwd'),
       env: [],
       argv: [],
-      stdout: {
-        write: mock.fn((str, callback) => {
+      stdout: new Writable({
+        decodeStrings: false,
+        write(str, encoding, callback) {
           mocks.stdout += str;
-          callback?.();
-        }),
-      },
+          callback();
+        },
+      }),
       stderr: {
         write: mock.fn((str, callback) => {
           mocks.stderr += str;
@@ -85,12 +91,19 @@ async function execMarkedString(args, markdown) {
   return stdout;
 }
 
-function execMarked({ args = [], stdin = '', stdout = '', stderr = '' }) {
+function execMarked({ args = '', stdin = '', stdout = '', stderr = '' }) {
   const execPath = resolve(import.meta.dirname, '../../bin/marked.js');
   return async() => {
-    const result = execFileAsync(process.execPath, [execPath, ...args]);
-    result.child.stdin.end(stdin);
-    const res = await result;
+    let command = '';
+
+    if (stdin) {
+      command += `node -e "process.stdout.write('${stdin}')" | `;
+    }
+    command += `node "${execPath}"`;
+    if (args) {
+      command += ` ${args}`;
+    }
+    const res = await execAsync(command);
 
     assert.ok(await htmlIsEqual(res.stdout, stdout));
     assert.strictEqual(res.stderr, stderr);
@@ -98,6 +111,46 @@ function execMarked({ args = [], stdin = '', stdout = '', stderr = '' }) {
 }
 
 describe('bin/marked', () => {
+  describe('help', () => {
+    function testMan({ code, signal = null, cannotSpawn = false, interrupt = false, fallback = false }) {
+      return async(t) => {
+        const mocks = createMocks();
+        const process = Object.assign(new EventEmitter(), mocks.process, {
+          argv: ['node', 'marked', '--help'],
+        });
+        const man = new EventEmitter();
+        man.kill = t.mock.fn();
+        const spawn = t.mock.method(childProcess, 'spawn', () => {
+          queueMicrotask(() => {
+            if (interrupt) process.emit('SIGINT');
+            if (cannotSpawn) man.emit('error', new Error('man not found'));
+            man.emit('close', code, signal);
+          });
+          return man;
+        });
+        syncBuiltinESMExports();
+        t.after(() => {
+          spawn.mock.restore();
+          syncBuiltinESMExports();
+        });
+        const log = t.mock.method(console, 'log', () => {});
+
+        await main(process);
+
+        const helpText = fallback ? await readFile(new URL('../../man/marked.1.md', import.meta.url), 'utf8') : '';
+        assert.deepStrictEqual(log.mock.calls.map(call => call.arguments), fallback ? [[helpText]] : []);
+        assert.deepStrictEqual(man.kill.mock.calls.map(call => call.arguments), interrupt ? [['SIGINT']] : []);
+        assert.strictEqual(mocks.code, 0);
+      };
+    }
+
+    it('lets man display help when it succeeds', testMan({ code: 0 }));
+    it('prints bundled help once when man cannot start', testMan({ code: -2, cannotSpawn: true, fallback: true }));
+    it('prints bundled help when man exits unsuccessfully', testMan({ code: 2, fallback: true }));
+    it('does not print help on a signal exit', testMan({ code: null, signal: 'SIGINT' }));
+    it('forwards Ctrl+C without printing help after a nonzero exit', testMan({ code: 1, interrupt: true }));
+  });
+
   describe('required option values', () => {
     for (const option of ['-o', '--output', '-i', '--input', '-s', '--string', '-c', '--config']) {
       it(`rejects ${option} without a value`, testInput({
@@ -163,6 +216,35 @@ describe('bin/marked', () => {
       } finally {
         await rm(dir, { recursive: true, force: true });
       }
+    });
+
+    it('exits quietly when the stdout reader closes early', { timeout: 10000 }, async(t) => {
+      const result = execFileAsync(process.execPath, [
+        resolve(import.meta.dirname, '../../bin/marked.js'),
+      ], { signal: t.signal });
+      const { stdin, stdout } = result.child;
+      const readerClosed = once(stdout, 'close');
+      stdout.destroy();
+      await readerClosed;
+      stdin.end('# test');
+
+      const { stderr } = await result;
+      assert.strictEqual(stderr, '');
+    });
+
+    it('reports other stdout write errors', async() => {
+      const mocks = createMocks();
+      mocks.process.argv = ['node', 'marked', '--string', '# test'];
+      mocks.process.stdout = new Writable({
+        write(chunk, encoding, callback) {
+          callback(Object.assign(new Error('no space left on device'), { code: 'ENOSPC' }));
+        },
+      });
+
+      await main(mocks.process);
+
+      assert.strictEqual(mocks.code, 1);
+      assert.strictEqual(mocks.stderr, 'no space left on device');
     });
 
     it('does not follow an existing dangling symlink with --no-clobber', { skip: process.platform === 'win32' }, async() => {
@@ -317,6 +399,26 @@ describe('bin/marked', () => {
       });
     });
 
+    for (const [description, configSource, message] of [
+      ['a config function that throws a string', 'module.exports = () => { throw "Invalid configuration"; };', 'Invalid configuration'],
+      ['a config function that rejects without a reason', 'module.exports = () => Promise.reject();', 'marked: command failed without an error message'],
+      ['a config module that throws null', 'throw null;', 'marked: command failed without an error message'],
+    ]) {
+      it(`reports ${description}`, async() => {
+        const dir = await mkdtemp(resolve(tmpdir(), 'marked-config-error-'));
+        try {
+          const config = resolve(dir, 'config.cjs');
+          await writeFile(config, configSource);
+          await assert.rejects(execFileAsync(process.execPath, [
+            resolve(import.meta.dirname, '../../bin/marked.js'),
+            '--config', config, '--string', '# test',
+          ]), { code: 1, stdout: '', stderr: message });
+        } finally {
+          await rm(dir, { recursive: true, force: true });
+        }
+      });
+    }
+
     it('config not found', testInput({
       args: ['--config', fixturePath('does-not-exist.js'), '-s', 'line1\nline2'],
       stderr: `Cannot load config file '${fixturePath('does-not-exist.js')}'`,
@@ -424,22 +526,22 @@ describe('exec', () => {
   }));
 
   it('string', execMarked({
-    args: ['-s', '# test'],
+    args: '-s "# test"',
     stdout: '<h1>test</h1>',
   }));
 
   it('input', execMarked({
-    args: ['-i', fixturePath('bin-input.md')],
+    args: `-i "${fixturePath('bin-input.md')}"`,
     stdout: '<h1>file</h1>',
   }));
 
   it('input file positional', execMarked({
-    args: [fixturePath('bin-input.md')],
+    args: `"${fixturePath('bin-input.md')}"`,
     stdout: '<h1>file</h1>',
   }));
 
   it('input last file positional', execMarked({
-    args: [fixturePath('does-not-exist.md'), fixturePath('bin-input.md')],
+    args: `"${fixturePath('does-not-exist.md')}" "${fixturePath('bin-input.md')}"`,
     stdout: '<h1>file</h1>',
   }));
 });
