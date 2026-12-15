@@ -336,6 +336,18 @@ lheading 2
   });
 
   describe('rejected table headers', () => {
+    it('respects a custom paragraph rule after a header-column mismatch', () => {
+      const lexer = new Lexer({ gfm: true });
+      const src = 'a|b\n-|-|-\n1|2|3';
+      const rules = lexer.tokenizer.rules;
+      lexer.tokenizer.rules = {
+        ...rules,
+        block: { ...rules.block, paragraph: /^([^\n]+)/ },
+      };
+      assert.strictEqual(lexer.tokenizer.table(src), undefined);
+      assert.strictEqual(lexer.tokenizer.paragraph(src).raw, 'a|b');
+    });
+
     it('does not scan table body rows after a header-column mismatch', () => {
       const lexer = new Lexer({ gfm: true });
       let bodyScans = 0;
@@ -606,6 +618,14 @@ a | b
           },
         ],
       });
+    });
+
+    it('strips markers from text when replaying lazy list continuations', () => {
+      const [token] = new Lexer().lex('> - a\nlazy\n> - b\nlazy\n');
+      assert.strictEqual(token.type, 'blockquote');
+      if (token.type === 'blockquote') {
+        assert.strictEqual(token.text, '- a\nlazy\n- b\nlazy');
+      }
     });
 
     it('trim newline in text', () => {
@@ -987,6 +1007,45 @@ paragraph
                 raw: 'paragraph',
                 text: 'paragraph',
                 escaped: false,
+              },
+            ],
+          },
+        ],
+      });
+    });
+
+    it('keeps Unicode whitespace at the end of the last item', () => {
+      expectTokens({
+        md: '- a\u00a0',
+        tokens: [
+          {
+            type: 'list',
+            raw: '- a\u00a0',
+            ordered: false,
+            start: '',
+            loose: false,
+            items: [
+              {
+                type: 'list_item',
+                raw: '- a\u00a0',
+                task: false,
+                loose: false,
+                text: 'a\u00a0',
+                tokens: [
+                  {
+                    type: 'text',
+                    raw: 'a\u00a0',
+                    text: 'a\u00a0',
+                    tokens: [
+                      {
+                        type: 'text',
+                        raw: 'a\u00a0',
+                        text: 'a\u00a0',
+                        escaped: false,
+                      },
+                    ],
+                  },
+                ],
               },
             ],
           },
