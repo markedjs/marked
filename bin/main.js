@@ -36,17 +36,28 @@ export async function main(nodeProcess) {
     const __dirname = dirname(fileURLToPath(import.meta.url));
     const helpText = await readFile(resolve(__dirname, '../man/marked.1.md'), 'utf8');
 
-    await new Promise(res => {
+    const fallback = await new Promise(res => {
       const manProcess = spawn('man', [resolve(__dirname, '../man/marked.1')], options);
-      nodeProcess.on('SIGINT', () => {
+      let failed = false;
+      let interrupted = false;
+      const forwardInterrupt = () => {
+        interrupted = true;
         manProcess.kill('SIGINT');
-      });
+      };
+      nodeProcess.on('SIGINT', forwardInterrupt);
 
       manProcess.on('error', () => {
-        console.log(helpText);
+        failed = true;
       })
-        .on('close', res);
+        .once('close', (code) => {
+          nodeProcess.off('SIGINT', forwardInterrupt);
+          res(!interrupted && (failed || (code !== null && code !== 0)));
+        });
     });
+
+    if (fallback) {
+      console.log(helpText);
+    }
   }
 
   async function version() {
