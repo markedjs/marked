@@ -82,7 +82,7 @@ function outputLink<ParserOutput = string, RendererOutput = string>(cap: string[
 }
 
 function indentCodeCompensation(raw: string, text: string, rules: Rules, canExpandTabs: boolean) {
-  const matchIndentToCode = raw.match(rules.other.indentCodeCompensation);
+  const matchIndentToCode = rules.other.indentCodeCompensation.exec(raw);
 
   if (matchIndentToCode === null) {
     return text;
@@ -93,7 +93,7 @@ function indentCodeCompensation(raw: string, text: string, rules: Rules, canExpa
   return text
     .split('\n')
     .map(node => {
-      const matchIndentInNode = node.match(rules.other.beginningSpace);
+      const matchIndentInNode = rules.other.beginningSpace.exec(node);
       if (matchIndentInNode === null) {
         return node;
       }
@@ -377,7 +377,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           // Only include continuation lines the nested blockquote actually
           // consumed. Unconsumed trailing lines must stay out of `raw` so the
           // lexer can still tokenize them (paragraph, next blockquote, etc.).
-          const leftover = newText.substring(newToken.raw.length).replace(/^\n/, '');
+          const afterRaw = newText.slice(newToken.raw.length);
+          const leftover = afterRaw.startsWith('\n') ? afterRaw.slice(1) : afterRaw;
           const leftoverCount = leftover ? leftover.split('\n').length : 0;
           const consumed = leftoverCount ? lines.slice(0, -leftoverCount) : lines;
           if (consumed.length > 0) {
@@ -451,21 +452,21 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const listSrc = src;
       const taken = () => listSrc.length - src.length;
       let bull = cap[1].trim();
-      const isordered = bull.length > 1;
+      const isOrdered = bull.length > 1;
 
       const list: Tokens.List = {
         type: 'list',
         raw: '',
-        ordered: isordered,
-        start: isordered ? +bull.slice(0, -1) : '',
+        ordered: isOrdered,
+        start: isOrdered ? +bull.slice(0, -1) : '',
         loose: false,
         items: [],
       };
 
-      bull = isordered ? `\\d{1,9}\\${bull.slice(-1)}` : `\\${bull}`;
+      bull = isOrdered ? `\\d{1,9}\\${bull.slice(-1)}` : `\\${bull}`;
 
       if (this.options.pedantic) {
-        bull = isordered ? bull : '[*+-]';
+        bull = isOrdered ? bull : '[*+-]';
       }
 
       // Get next list item
@@ -778,10 +779,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
             };
             item.checked = checkboxToken.checked;
             if (list.loose) {
-              if (item.tokens[0] && ['paragraph', 'text'].includes(item.tokens[0].type) && 'tokens' in item.tokens[0] && item.tokens[0].tokens) {
-                item.tokens[0].raw = checkboxToken.raw + item.tokens[0].raw;
-                item.tokens[0].text = checkboxToken.raw + item.tokens[0].text;
-                item.tokens[0].tokens.unshift(checkboxToken);
+              if (itemToken.tokens) {
+                itemToken.raw = checkboxToken.raw + itemToken.raw;
+                itemToken.text = checkboxToken.raw + itemToken.text;
+                itemToken.tokens.unshift(checkboxToken);
               } else {
                 item.tokens.unshift({
                   type: 'paragraph',
@@ -1068,7 +1069,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         }
 
         if (lastParenIndex > -1) {
-          const start = cap[0].indexOf('!') === 0 ? 5 : 4;
+          const start = cap[0].charAt(0) === '!' ? 5 : 4;
           const linkLen = start + cap[1].length + lastParenIndex;
           cap[2] = cap[2].substring(0, lastParenIndex);
           cap[0] = cap[0].substring(0, linkLen).trim();
@@ -1161,16 +1162,16 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     }
     const runPrevChar = [...maskedSrc.slice(Math.max(0, runStart - 2), runStart)].at(-1) ?? '';
     // The other delimiter character counts as punctuation here (`_**a*`, `*_#_`)
-    const runPrevPunct = runPrevChar === '*' || runPrevChar === '_' || !!this.rules.inline.punctuation.exec(runPrevChar);
+    const runPrevPunct = runPrevChar === '*' || runPrevChar === '_' || this.rules.inline.punctuation.test(runPrevChar);
     if (runStart < srcStart) {
       prevChar = runPrevChar;
     }
     const prevPunct = runStart < srcStart
       ? runPrevPunct
-      : prevChar === '*' || prevChar === '_' || !!this.rules.inline.punctuation.exec(prevChar);
+      : prevChar === '*' || prevChar === '_' || this.rules.inline.punctuation.test(prevChar);
 
     // _ can't be between two alphanumerics. \p{L}\p{N} includes non-english alphabet/numbers as well
-    if (match[4] && prevChar.match(this.rules.other.unicodeAlphaNumeric)) return;
+    if (match[4] && this.rules.other.unicodeAlphaNumeric.test(prevChar)) return;
 
     const nextChar = match[1] || match[3] || '';
 
@@ -1322,7 +1323,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
     const nextChar = match[1] || '';
 
-    if (!nextChar || !prevChar || this.rules.inline.punctuation.exec(prevChar)) {
+    if (!nextChar || !prevChar || this.rules.inline.punctuation.test(prevChar)) {
       // unicode Regex counts emoji as 1 char; spread into array for proper count
       const lLength = [...match[0]].length - 1;
       let rDelim, rLength, delimTotal = lLength;

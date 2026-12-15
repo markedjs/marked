@@ -29,12 +29,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     lastToken?: Token;
   };
 
-  public inlineQueue: { src: string, tokens: Token[] }[];
+  inlineQueue: { src: string, tokens: Token[] }[];
 
-  private tokenizer: _Tokenizer<ParserOutput, RendererOutput>;
+  tokenizer: _Tokenizer<ParserOutput, RendererOutput>;
 
   constructor(options?: MarkedOptions<ParserOutput, RendererOutput>) {
-    // TokenList cannot be created in one go
+    // TokensList cannot be created in one go
     this.tokens = [] as unknown as TokensList;
     this.tokens.links = Object.create(null);
     this.options = options || _defaults;
@@ -144,7 +144,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (src.length < srcLength) {
         srcLength = src.length;
       } else {
-        this.infiniteLoopError(src.charCodeAt(0));
+        this.#infiniteLoopError(src.charCodeAt(0));
         break;
       }
 
@@ -321,7 +321,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       if (src) {
-        this.infiniteLoopError(src.charCodeAt(0));
+        this.#infiniteLoopError(src.charCodeAt(0));
         break;
       }
     }
@@ -340,7 +340,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * Does this link text hold a link already? An image does not count: an image
    * may hold a link, a link may not.
    */
-  private linkInText(text: string): boolean {
+  #linkInText(text: string): boolean {
     if (!text.includes('[')) {
       return false;
     }
@@ -361,7 +361,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         continue;
       }
       // a candidate holding a link is not a link either, so it does not count
-      if (refStart > 1 && this.linkInText(match0.slice(1, refStart - 1))) {
+      if (refStart > 1 && this.#linkInText(match0.slice(1, refStart - 1))) {
         continue;
       }
       return true;
@@ -426,7 +426,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (src.length < srcLength) {
         srcLength = src.length;
       } else {
-        this.infiniteLoopError(src.charCodeAt(0));
+        this.#infiniteLoopError(src.charCodeAt(0));
         break;
       }
 
@@ -500,7 +500,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             lastToken.raw += raw;
             lastToken.text += raw;
           } else {
-            tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock } as Tokens.Text);
+            tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock });
           }
           src = src.substring(runEnd);
           prevChar = firstChar;
@@ -519,7 +519,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             lastToken.raw += raw;
             lastToken.text += raw;
           } else {
-            tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock } as Tokens.Text);
+            tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock });
           }
           src = src.substring(runEnd);
           prevChar = firstChar;
@@ -604,7 +604,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       if (src) {
-        this.infiniteLoopError(src.charCodeAt(0));
+        this.#infiniteLoopError(src.charCodeAt(0));
         break;
       }
     }
@@ -668,7 +668,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         // Images are exempt: their text is flattened into an alt attribute.
         if (refStart > 1 && match0.charAt(0) !== '!') {
           const text = match0.slice(1, refStart - 1);
-          if (this.linkInText(text)) {
+          if (this.#linkInText(text)) {
             return '[' + text.replace(reflinkSearch, maskReflink)
               + '][' + 'a'.repeat(match0.length - refStart - 2) + ']';
           }
@@ -689,7 +689,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         return '+'.repeat(match0.length);
       }
       if (code) {
-        return code + match0.slice(code.length, -code.length).replace(/`/g, '+') + code;
+        return code + match0.slice(code.length, -code.length).replaceAll('`', '+') + code;
       }
       return match0;
     });
@@ -703,7 +703,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     return maskedSrc;
   }
 
-  private infiniteLoopError(byte: number) {
+  #infiniteLoopError(byte: number) {
     const errMsg = 'Infinite loop on byte: ' + byte;
     if (this.options.silent) {
       console.error(errMsg);
