@@ -21,6 +21,7 @@ const $panes = document.querySelectorAll('.pane');
 const $inputPanes = document.querySelectorAll('.inputPane');
 let lastInput = '';
 let inputDirty = true;
+let activeDefaultsId = 0;
 let $activeOutputElem = null;
 let latestVersion = 'master';
 let releaseListStatus = '';
@@ -44,7 +45,10 @@ $markedVerElem.addEventListener('change', handleVersionChange, false);
 
 $markdownElem.addEventListener('input', handleInput, false);
 
-$optionsElem.addEventListener('input', handleInput, false);
+$optionsElem.addEventListener('input', () => {
+  activeDefaultsId = 0;
+  handleInput();
+}, false);
 
 $clearElem.addEventListener('click', handleClearClick, false);
 
@@ -304,6 +308,7 @@ function handleInput() {
 }
 
 function handleVersionChange() {
+  activeDefaultsId = 0;
   $versionStatusElem.textContent = releaseListStatus;
   updateVersion();
 }
@@ -516,6 +521,7 @@ let workerMessageId = 0;
 function stopWorker(error) {
   const worker = markedWorker;
   markedWorker = undefined;
+  activeDefaultsId = 0;
   clearTimeout(worker.timeout);
   worker.terminate();
   for (const { reject } of workerPromises.values()) {
@@ -550,7 +556,11 @@ async function messageWorker(message) {
       workerPromises.delete(e.data.id);
       switch (e.data.task) {
         case 'defaults': {
-          setOptions(e.data.defaults);
+          if (e.data.id === activeDefaultsId) {
+            activeDefaultsId = 0;
+            setOptions(e.data.defaults);
+            handleInput();
+          }
           break;
         }
         case 'parse': {
@@ -588,7 +598,9 @@ async function messageWorker(message) {
   }
   const worker = markedWorker;
   const id = ++workerMessageId;
-  if (message.task !== 'defaults') {
+  if (message.task === 'defaults') {
+    activeDefaultsId = id;
+  } else {
     worker.working = true;
     workerTimeout(0);
   }
