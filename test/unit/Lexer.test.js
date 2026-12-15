@@ -742,6 +742,18 @@ a | b
   });
 
   describe('list', () => {
+    it('restores the enclosing column if a nested list tokenizer throws', () => {
+      const lexer = new Lexer({ gfm: true });
+      const error = new Error('stop');
+      lexer.blockTokens = () => {
+        assert.strictEqual(lexer.state.listIndent, 2);
+        throw error;
+      };
+      assert.throws(() => lexer.tokenizer.list('- 1.\tA | B\n      --\t| -'), error);
+      assert.strictEqual(lexer.state.listIndent, undefined);
+      assert.strictEqual(lexer.state.top, true);
+    });
+
     it('unordered', () => {
       expectTokens({
         md: `

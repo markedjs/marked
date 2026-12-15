@@ -25,6 +25,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     top: boolean;
     /** lexing the content of a block quote, whose nested markers the outermost one has expanded */
     inBlockquote: boolean;
+    /** source column of the enclosing list item's content, for tab stops after nested markers */
+    listIndent?: number;
     /** the last block token lexed in the current block run, so a tokenizer can check the token before it */
     lastToken?: Token;
   };
