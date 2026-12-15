@@ -491,6 +491,26 @@ export function closesFence(line: string, fence: string, rules: typeof other) {
 }
 
 /**
+ * Removes `indent` columns of leading indentation from a line, keeping
+ * any tabs past the indent literal. A tab straddling the indent boundary
+ * leaves its remaining width as spaces, matching how a partially consumed
+ * tab behaves in a container.
+ */
+export function dedentColumns(line: string, indent: number) {
+  let col = 0;
+  let i = 0;
+  while (line[i] === ' ' || line[i] === '\t') {
+    const width = line[i] === '\t' ? 4 - (col % 4) : 1;
+    if (col + width > indent) {
+      return col < indent ? ' '.repeat(col + width - indent) + line.slice(i + 1) : line.slice(i);
+    }
+    col += width;
+    i++;
+  }
+  return line.slice(i);
+}
+
+/**
  * Expand tabs in quote markers and indentation in place, counting columns
  * from the start of the source line. Leave fenced code content intact.
  * Stop at the first list item, whose tokenizer handles its own indentation.
