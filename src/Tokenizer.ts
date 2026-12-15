@@ -600,6 +600,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           // Number of those containers holding a fence or html block that may hold every later line in them; -1 if there is none.
           // Pedantic lists are not checked
           let fence = this.options.pedantic ? 0 : -1;
+          // The opening of that fence if it is a code fence, whose closing line ends it
+          let fenceOpen = '';
           // Whether the last of those containers is a list item with no content yet, so a blank line ends it
           let emptyItem = false;
           // Code fence the item's lines leave open (see trackFence), and where its unchecked lines start
@@ -671,7 +673,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               }
 
               // Check each line added since the last lazy line once
-              if (fence !== 0 && textChecked <= itemContents.length) {
+              if ((fence !== 0 || fenceOpen) && textChecked <= itemContents.length) {
                 for (const added of itemContents.slice(textChecked).split('\n')) {
                   // Tabs are expanded from the item's content column so that markers and text keep their columns
                   const expanded = added.includes('\t') ? expandTabs(added, indent) : added;
@@ -699,6 +701,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   let blockIndent = block.search(this.rules.other.nonSpaceChar);
                   endsWithSetextHeading = false;
                   if (fence >= 0 && matched >= fence) {
+                    const close = fenceOpen && this.rules.other.blockquoteFenceClose.exec(block);
+                    if (close && close[1][0] === fenceOpen[0] && close[1].length >= fenceOpen.length) {
+                      fence = -1;
+                      fenceOpen = '';
+                    }
                     continue;
                   }
                   if (inTable) {
@@ -782,6 +789,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     textPad = path.length ? 0 : textCol + 4;
                   } else if ('`~<'.includes(text[0])) { // a fence or html block may hold every later line
                     fence = path.length;
+                    fenceOpen = this.rules.other.blockquoteFenceOpen.exec(text)?.[1] ?? '';
                   }
                 }
                 textChecked = itemContents.length + 1;
@@ -869,6 +877,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               // A lazy line that goes on with no paragraph text leaves the blocks after it unknown
               if (textCol < 0) {
                 fence = 0;
+                fenceOpen = '';
               }
             }
 
