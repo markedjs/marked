@@ -1341,6 +1341,60 @@ br
       ]);
     });
 
+    for (const async of [false, true]) {
+      it(`should walk childTokens from per-call extensions (async: ${async})`, async() => {
+        const custom = new Marked({
+          extensions: [{
+            name: 'mention',
+            level: 'inline',
+            childTokens: ['label'],
+            tokenizer(src) {
+              if (src.startsWith('@user')) {
+                return { type: 'mention', raw: '@user', label: this.lexer.inlineTokens('user') };
+              }
+            },
+            renderer(token) {
+              return this.parser.parseInline(token.label);
+            },
+          }],
+        });
+        const options = {
+          async,
+          extensions: custom.defaults.extensions,
+          walkTokens(token) {
+            if (token.type === 'text') token.text = token.text.toUpperCase();
+          },
+        };
+
+        assert.equal(await marked.parse('**@user**', options), '<p><strong>USER</strong></p>\n');
+        assert.equal(await marked.parseInline('@user', options), 'USER');
+        assert.equal(await marked.parse('- @user', options), '<ul>\n<li>USER</li>\n</ul>\n');
+        assert.equal(await marked.parse('| @user |\n|---|\n| @user |', options), '<table>\n<thead>\n<tr>\n<th>USER</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>USER</td>\n</tr>\n</tbody></table>\n');
+        assert.equal(marked.parseInline('@user'), '@user');
+      });
+    }
+
+    it('should respect explicitly undefined per-call extensions', () => {
+      const custom = new Marked();
+      custom.defaults.extensions = { renderers: {}, childTokens: { paragraph: ['missing'] } };
+      const result = custom.parse('hello', {
+        extensions: undefined,
+        walkTokens(token) {
+          if (token.type === 'text') token.text = token.text.toUpperCase();
+        },
+      });
+      assert.equal(result, '<p>HELLO</p>\n');
+    });
+
+    it('should ignore inherited childTokens entries', () => {
+      const custom = new Marked();
+      custom.defaults.extensions = { renderers: {}, childTokens: {} };
+      const tokens = ['toString', 'constructor'].map(type => ({
+        type, raw: '', tokens: [{ type: 'text', raw: 'x', text: 'x' }],
+      }));
+      assert.deepEqual(custom.walkTokens(tokens, token => token.type), ['toString', 'text', 'constructor', 'text']);
+    });
+
     it('should return callback values from extension childTokens', () => {
       marked.use({
         extensions: [{
