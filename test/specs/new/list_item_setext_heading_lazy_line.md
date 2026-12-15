@@ -358,3 +358,60 @@ outside
 * ``` `
   ===
 outside
+
+- > <em>a</em>
+  b
+  ===
+outside
+
++ > <https://example.com>
+  b
+  ===
+outside
+
+* > < 5
+  b
+  ===
+outside
+
+- > a
+  > < 5
+  b
+  ===
+outside
+
++ * <em>a</em>
+  b
+  ===
+outside
+
+* * < 5
+  b
+  ===
+outside
+
+- a
+      b | c
+  ---|---
+outside
+
++ foo
+  [b]: /url|c
+  ---|---
+outside
+
+- - a
+    ```
+    b
+outside
+
++ > a
+  > ```
+  > b
+outside
+
+1. - > <https://x.y>
+	[x]: /u
+      ```
+      [b]: /u|c
+outside
