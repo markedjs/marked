@@ -160,8 +160,9 @@ function skipNestedMarkers(line: string, hr: RegExp, rules: Rules) {
 /**
  * Find the `]` that ends the link text starting at `start`, or -1. Code spans
  * bind tighter than brackets, and a backtick run opens one only when a run of
- * the same length follows, which the label regex cannot check. A run length
- * without a closer is remembered, so later runs of that length don't rescan.
+ * the same length follows, which the label regex cannot check. Only the regex
+ * match is scanned, so the work stays within what the regex already read. A
+ * run length without a closer is remembered, so later runs don't rescan.
  */
 function findLinkTextEnd(src: string, start: number): number {
   let depth = 0;
@@ -1166,8 +1167,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const labelStart = cap[0].charAt(0) === '!' ? 2 : 1;
       if (!this.options.pedantic && cap[1].includes('`')) {
         // The label regex can pair backtick runs of different lengths, so let
-        // the code spans decide where the link text ends.
-        const labelEnd = findLinkTextEnd(src, labelStart);
+        // the code spans inside the match decide where the link text ends.
+        const labelEnd = findLinkTextEnd(cap[0], labelStart);
         if (labelEnd !== labelStart + cap[1].length) {
           const tail = labelEnd === -1 ? null : this.rules.inline.linkTail.exec(src.slice(labelEnd));
           if (!tail) {
