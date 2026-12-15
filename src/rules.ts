@@ -174,11 +174,13 @@ const createLheading = (core: RegExp, headingInterruptRegex: RegExp, tableRegex?
 };
 const lheading = createLheading(lheadingCore, headingInterrupt);
 const lheadingGfm = createLheading(lheadingCore, headingInterrupt, / {0,3}\|?(?:[:\- ]*\|)+[\:\- ]*\n/);
-const lheadingInterruptCore = /^(?:[ \t]*(?:\n|$)|bull |blockCode|fences|blockquote|heading|hr|html|table)/;
+const lheadingStartBlockerCore = /^(?:bull |blockCode)/;
+const lheadingInterruptCore = /^(?:[ \t]*(?:\n|$)|listInterrupt|fences|blockquote|heading|hr|html|table)/;
 const lheadingContInterruptCore = /\n(?:[ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html|table)/;
 const lheadingInterruptTable = / {0,3}\|?(?:[:\- ]*\|)+[\:\- ]*(?:\n|$)/;
 export const other = {
   ..._other,
+  lheadingStartBlocker: createLheading(lheadingStartBlockerCore, headingInterrupt),
   lheadingLineInterrupt: createLheading(lheadingInterruptCore, headingInterrupt),
   lheadingLineInterruptGfm: createLheading(lheadingInterruptCore, headingInterrupt, lheadingInterruptTable),
   lheadingContInterrupt: createLheading(lheadingContInterruptCore, headingInterrupt),

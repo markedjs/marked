@@ -29,4 +29,8 @@ module.exports = [
     markdown: `- a\n${'  a\n'.repeat(25000)}  | x |\n  |---|\n  ===\n`,
     html: `<ul>\n<li>a\n${'a\n'.repeat(24999)}a<table>\n<thead>\n<tr>\n<th>x</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>===</td>\n</tr>\n</tbody></table>\n</li>\n</ul>\n`,
   },
+  {
+    markdown: `- a\n${'  2. x\n  a\n'.repeat(12500)}`,
+    html: `<ul>\n<li>a\n${'2. x\na\n'.repeat(12499)}2. x\na</li>\n</ul>\n`,
+  },
 ];

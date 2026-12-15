@@ -1163,6 +1163,26 @@ used extension2 walked</p>
       assert.strictEqual(html, '<ul>\n<li>a\nx\n# h\n<h1>b</h1>\n</li>\n</ul>\n');
     });
 
+    it('should still match setext heading after custom block tokenizer returns text token', () => {
+      marked.use({
+        tokenizer: {
+          heading(src) {
+            if (src.startsWith('# h\n')) {
+              return {
+                type: 'text',
+                raw: '# h\n',
+                text: '# h',
+                tokens: this.lexer.inline('# h'),
+              };
+            }
+            return false;
+          },
+        },
+      });
+      const html = marked.parse('- a\n  # h\n  b\n  ===\n');
+      assert.strictEqual(html, '<ul>\n<li>a# h<h1>b</h1>\n</li>\n</ul>\n');
+    });
+
     it('should use walkTokens', () => {
       let walked = 0;
       const extension = {
