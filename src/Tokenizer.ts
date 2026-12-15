@@ -269,18 +269,17 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   heading(src: string): Tokens.Heading | undefined {
     const cap = this.rules.block.heading.exec(src);
     if (cap) {
-      let text = cap[2].trim();
+      // Only spaces and tabs may follow closing hashes. Trimming other
+      // whitespace first can turn literal hashes into a closing sequence.
+      let text = this.options.pedantic ? cap[2].trimEnd() : trimTrailingSpaceTabNewline(cap[2]);
 
-      // remove trailing #s
       if (this.rules.other.endingHash.test(text)) {
         const trimmed = rtrim(text, '#');
-        if (this.options.pedantic) {
-          text = trimmed.trim();
-        } else if (!trimmed || this.rules.other.endingSpaceTabChar.test(trimmed)) {
-          // CommonMark requires a space or tab before trailing #s
-          text = trimmed.trim();
+        if (this.options.pedantic || !trimmed || this.rules.other.endingSpaceTabChar.test(trimmed)) {
+          text = trimmed;
         }
       }
+      text = text.trim();
 
       return {
         type: 'heading',
