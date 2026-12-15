@@ -1,6 +1,6 @@
-import { _Tokenizer } from './Tokenizer.ts';
+import { _Tokenizer, tokenizeText } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
-import { other, block, inline } from './rules.ts';
+import { other, block, inline, getEmailRules } from './rules.ts';
 import { beginEmStrongDelCloserScan, cachedLastPossibleDelCloserIndex, cachedLastPossibleEmStrongCloserIndex, endEmStrongDelCloserScan, normalizeLabel } from './helpers.ts';
 import type { Token, TokensList, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
@@ -29,12 +29,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     lastToken?: Token;
   };
 
-  public inlineQueue: { src: string, tokens: Token[] }[];
+  inlineQueue: { src: string, tokens: Token[] }[];
 
-  private tokenizer: _Tokenizer<ParserOutput, RendererOutput>;
+  tokenizer: _Tokenizer<ParserOutput, RendererOutput>;
 
   constructor(options?: MarkedOptions<ParserOutput, RendererOutput>) {
-    // TokenList cannot be created in one go
+    // TokensList cannot be created in one go
     this.tokens = [] as unknown as TokensList;
     this.tokens.links = Object.create(null);
     this.options = options || _defaults;
@@ -144,7 +144,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (src.length < srcLength) {
         srcLength = src.length;
       } else {
-        this.infiniteLoopError(src.charCodeAt(0));
+        this.#infiniteLoopError(src.charCodeAt(0));
         break;
       }
 
@@ -323,7 +323,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       if (src) {
-        this.infiniteLoopError(src.charCodeAt(0));
+        this.#infiniteLoopError(src.charCodeAt(0));
         break;
       }
     }
@@ -342,7 +342,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * Does this link text hold a link already? An image does not count: an image
    * may hold a link, a link may not.
    */
-  private linkInText(text: string): boolean {
+  #linkInText(text: string): boolean {
     if (!text.includes('[')) {
       return false;
     }
@@ -363,7 +363,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         continue;
       }
       // a candidate holding a link is not a link either, so it does not count
-      if (refStart > 1 && this.linkInText(match0.slice(1, refStart - 1))) {
+      if (refStart > 1 && this.#linkInText(match0.slice(1, refStart - 1))) {
         continue;
       }
       return true;
@@ -421,6 +421,15 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   }
 
   #tokenizeInlines(src: string, maskedSrc: string, tokens: Token[]): Token[] {
+    // Rechecking a long email local part at every inline token is quadratic
+    // (#4272). Only built-in GFM rules can use the shared email boundaries.
+    const emailRules = this.tokenizer.url === _Tokenizer.prototype.url
+      && this.tokenizer.inlineText === _Tokenizer.prototype.inlineText
+      && getEmailRules(this.tokenizer.rules.inline);
+    const sourceLength = src.length;
+    const emails = emailRules && src.includes('@') ? src.matchAll(emailRules.bare) : undefined;
+    let email = emails?.next().value;
+
     let keepPrevChar = false;
     let prevChar = '';
     let srcLength = Infinity;
@@ -428,7 +437,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (src.length < srcLength) {
         srcLength = src.length;
       } else {
-        this.infiniteLoopError(src.charCodeAt(0));
+        this.#infiniteLoopError(src.charCodeAt(0));
         break;
       }
 
@@ -502,7 +511,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             lastToken.raw += raw;
             lastToken.text += raw;
           } else {
-            tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock } as Tokens.Text);
+            tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock });
           }
           src = src.substring(runEnd);
           prevChar = firstChar;
@@ -521,7 +530,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             lastToken.raw += raw;
             lastToken.text += raw;
           } else {
-            tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock } as Tokens.Text);
+            tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock });
           }
           src = src.substring(runEnd);
           prevChar = firstChar;
@@ -566,7 +575,20 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // url (gfm)
-      if (!this.state.inLink && (token = this.tokenizer.url(src))) {
+      let emailStart = Infinity;
+      let emailAt = Infinity;
+      if (emails && !this.state.inLink) {
+        const pos = sourceLength - src.length;
+        while (email && email.index + email[0].length <= pos) {
+          email = emails.next().value;
+        }
+        if (email) {
+          emailStart = email.index + email[1].length - pos;
+          emailAt = email.index + email[0].length - pos;
+        }
+      }
+      if (!this.state.inLink && (!emailRules || emailStart <= 0 || emailRules.urlStart.test(src))
+        && (token = this.tokenizer.url(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         continue;
@@ -589,10 +611,23 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           cutSrc = src.substring(0, startIndex + 1);
         }
       }
-      if (token = this.tokenizer.inlineText(cutSrc)) {
+      // A startInline extension can clip the address before its @.
+      if (emailStart > 0 && emailAt < cutSrc.length) {
+        cutSrc = cutSrc.slice(0, emailStart);
+      }
+      token = emailRules
+        ? tokenizeText(cutSrc, emailRules.text, this.state.inRawBlock)
+        : this.tokenizer.inlineText(cutSrc);
+      if (token) {
         src = src.substring(token.raw.length);
         if (token.raw.slice(-1) !== '_') { // Track prevChar before string of ____ started
-          prevChar = token.raw.slice(-1);
+          const raw = token.raw;
+          const lastCode = raw.charCodeAt(raw.length - 1);
+          prevChar =
+            lastCode >= 0xDC00 && lastCode <= 0xDFFF && raw.length >= 2
+              && raw.charCodeAt(raw.length - 2) >= 0xD800 && raw.charCodeAt(raw.length - 2) <= 0xDBFF
+              ? raw.slice(-2)
+              : raw.slice(-1);
         }
         keepPrevChar = true;
         const lastToken = tokens.at(-1);
@@ -606,7 +641,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       if (src) {
-        this.infiniteLoopError(src.charCodeAt(0));
+        this.#infiniteLoopError(src.charCodeAt(0));
         break;
       }
     }
@@ -626,11 +661,28 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     let masked = '';
     let last = 0;
     let match: RegExpExecArray | null;
+    // Raw html and autolinks end with `>`, so none starts after the last one.
+    const lastGt = originalSrc.lastIndexOf('>');
+    let closers: number[] | undefined;
     blockSkip.lastIndex = 0;
     while ((match = blockSkip.exec(src))) {
       const start = match.index + (match[2] ? match[2].length : 0);
       let end = match.index + match[0].length;
       if (src.charAt(start) === '<') {
+        // blockSkip matches a lone `<` when another `<` comes before the next
+        // `>`, so html that holds a `<` is found too. A comment, processing
+        // instruction or CDATA section there needs its own closer further on;
+        // skip the check without one, so unclosed `<!--` runs stay linear.
+        if (match[0] === '<') {
+          closers ??= [originalSrc.lastIndexOf('-->'), originalSrc.lastIndexOf('?>'), originalSrc.lastIndexOf(']]>')];
+        }
+        if (start > lastGt || (closers && match[0] === '<' && (
+          (originalSrc.startsWith('<!--', start) && closers[0] < start)
+          || (originalSrc.startsWith('<?', start) && closers[1] < start)
+          || (originalSrc.startsWith('<![CDATA[', start) && closers[2] < start)))) {
+          blockSkip.lastIndex = start + 1;
+          continue;
+        }
         // Escape placeholders must not extend an autolink past its real end.
         const rest = originalSrc.slice(start);
         const html = tag.exec(rest) || autolink.exec(rest);
@@ -670,7 +722,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         // Images are exempt: their text is flattened into an alt attribute.
         if (refStart > 1 && match0.charAt(0) !== '!') {
           const text = match0.slice(1, refStart - 1);
-          if (this.linkInText(text)) {
+          if (this.#linkInText(text)) {
             return '[' + text.replace(reflinkSearch, maskReflink)
               + '][' + 'a'.repeat(match0.length - refStart - 2) + ']';
           }
@@ -682,7 +734,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
     // Mask out escaped characters.
     // Every mask must keep the length it replaces: emStrong and del line
-    // maskedSrc up with src by slicing from the end. `anyPunctuation` matches
+    // maskedSrc up with src by slicing from the end. `anyPunctuationOutsideCode` matches
     // unicode punctuation, so an escaped astral character is 3 code units.
     // A backslash inside a code span is literal, not an escape. Mask the
     // backticks inside the span instead, so blockSkip still skips all of it.
@@ -691,7 +743,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         return '+'.repeat(match0.length);
       }
       if (code) {
-        return code + match0.slice(code.length, -code.length).replace(/`/g, '+') + code;
+        return code + match0.slice(code.length, -code.length).replaceAll('`', '+') + code;
       }
       return match0;
     });
@@ -705,7 +757,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     return maskedSrc;
   }
 
-  private infiniteLoopError(byte: number) {
+  #infiniteLoopError(byte: number) {
     const errMsg = 'Infinite loop on byte: ' + byte;
     if (this.options.silent) {
       console.error(errMsg);
