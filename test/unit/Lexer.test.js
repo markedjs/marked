@@ -608,6 +608,14 @@ a | b
       });
     });
 
+    it('strips markers from text when replaying lazy list continuations', () => {
+      const [token] = new Lexer().lex('> - a\nlazy\n> - b\nlazy\n');
+      assert.strictEqual(token.type, 'blockquote');
+      if (token.type === 'blockquote') {
+        assert.strictEqual(token.text, '- a\nlazy\n- b\nlazy');
+      }
+    });
+
     it('trim newline in text', () => {
       expectTokens({
         md: '> blockquote\n',
@@ -987,6 +995,45 @@ paragraph
                 raw: 'paragraph',
                 text: 'paragraph',
                 escaped: false,
+              },
+            ],
+          },
+        ],
+      });
+    });
+
+    it('keeps Unicode whitespace at the end of the last item', () => {
+      expectTokens({
+        md: '- a\u00a0',
+        tokens: [
+          {
+            type: 'list',
+            raw: '- a\u00a0',
+            ordered: false,
+            start: '',
+            loose: false,
+            items: [
+              {
+                type: 'list_item',
+                raw: '- a\u00a0',
+                task: false,
+                loose: false,
+                text: 'a\u00a0',
+                tokens: [
+                  {
+                    type: 'text',
+                    raw: 'a\u00a0',
+                    text: 'a\u00a0',
+                    tokens: [
+                      {
+                        type: 'text',
+                        raw: 'a\u00a0',
+                        text: 'a\u00a0',
+                        escaped: false,
+                      },
+                    ],
+                  },
+                ],
               },
             ],
           },

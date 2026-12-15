@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm';
 
 const demo = await readFile(new URL('../../docs/demo/demo.js', import.meta.url), 'utf8');
 
-async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onPost } = {}) {
+async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onPost, replaceState = () => {} } = {}) {
   const elements = {};
   const panes = ['preview', 'html', 'lexer', 'quickref'].map(id => ({ id, style: {} }));
   const workers = [];
@@ -35,6 +35,7 @@ async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onPo
     return elements[selector];
   }
   element('#outputType').value = 'preview';
+  element('#markedVersion').add = () => {};
 
   runInNewContext(demo, {
     document: {
@@ -47,7 +48,8 @@ async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onPo
       host: 'marked.js.org',
       search: search ?? '?text=Hello&version=commonmark' + (loadDefaults ? '' : '&options={}'),
     },
-    history: { replaceState() {} },
+    history: { replaceState },
+    Option: class {},
     // Use the built-in versions so these tests don't depend on the release list.
     fetch: customFetch ?? (async() => ({ ok: false, text: async() => '' })),
     Worker: class {
@@ -215,6 +217,39 @@ describe('demo', () => {
       };
     }
 
+    it('opens the editor and parses the initial text when history updates are blocked', async() => {
+      const { elements, workers } = await loadDemo({
+        replaceState() { throw new DOMException('Blocked', 'SecurityError'); },
+      });
+      assert.equal(elements['#main'].style.display, 'block');
+      assert.equal(workers[0].request.markdown, 'Hello');
+      assert.equal(elements['#permalink'].href, '?text=Hello&options=%7B%7D&version=commonmark');
+    });
+
+    it('keeps parsing edits and resumes updating the URL after a failed history update', async(t) => {
+      let url;
+      const replaceState = t.mock.fn((state, title, href) => { url = href; });
+      const { elements, workers: [worker], poll } = await loadDemo({ replaceState });
+      worker.reply({ parsed: 'Hello' });
+      assert.equal(url, elements['#permalink'].href);
+
+      replaceState.mock.mockImplementationOnce(() => { throw new DOMException('Throttled', 'SecurityError'); });
+      elements['#markdown'].value = 'First edit';
+      elements['#markdown'].input();
+      poll();
+      assert.equal(worker.request.markdown, 'First edit');
+      assert.match(elements['#permalink'].href, /text=First%20edit&/);
+      worker.reply({ parsed: 'First result' });
+      assert.equal(elements['#html'].value, 'First result');
+
+      elements['#markdown'].value = 'Second edit';
+      elements['#markdown'].input();
+      poll();
+      assert.equal(worker.request.markdown, 'Second edit');
+      assert.match(url, /text=Second%20edit&/);
+      assert.equal(url, elements['#permalink'].href);
+    });
+
     it('opens a demo link with a stray percent sign and keeps the other parameters', async() => {
       const page = await openLink('?text=100%&options=%7B%7D&outputType=html');
       assert.equal(page.text, '100%');
@@ -227,6 +262,18 @@ describe('demo', () => {
       const page = await openLink('?bad%key=x&text=C++%20%3D%20%E4%B8%AD%E6%96%87&options={}&outputType=lexer');
       assert.equal(page.text, 'C++ = 中文');
       assert.deepEqual(page.output, ['lexer']);
+    });
+
+    it('explains a missing permalink release even when the catalog loads', async() => {
+      const { elements } = await loadDemo({
+        search: '?text=Hello&options={}&version=18.0.0',
+        fetch: async() => Response.json({ versions: ['18.1.0'], tags: { latest: '18.1.0' } }),
+      });
+      assert.equal(elements['#markedVersion'].value, '18.1.0');
+      assert.match(elements['#versionStatus'].textContent, /18\.0\.0/);
+      elements['#markedVersion'].value = 'master';
+      elements['#markedVersion'].change();
+      assert.equal(elements['#versionStatus'].textContent, '');
     });
 
     it('falls back to Preview for an unknown output pane', async() => {
