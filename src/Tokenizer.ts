@@ -1365,7 +1365,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       ? runPrevPunct
       : prevChar === '*' || prevChar === '_' || this.rules.inline.punctuation.test(prevChar);
 
-    // _ can't be between two alphanumerics. \p{L}\p{N} includes non-english alphabet/numbers as well
+    // _ can't be between two alphanumerics. \p{L}\p{N} includes non-english alphabet/numbers as well;
+    // \p{M} (Arabic harakat, Indic vowel signs) and \p{Cf} (RLM, LRM, ZWJ) are neither space nor punctuation
     if (match[4] && this.rules.other.unicodeAlphaNumeric.test(prevChar)) return;
 
     const nextChar = match[1] || match[3] || '';
