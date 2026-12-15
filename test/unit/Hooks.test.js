@@ -438,6 +438,28 @@ describe('Hooks', () => {
     }
   });
 
+  it('keeps the outer hook context during nested synchronous parses', () => {
+    marked.use({
+      hooks: {
+        preprocess(src) {
+          if (src === 'outer') {
+            const options = this.options;
+            assert.strictEqual(marked.parseInline('child', { breaks: false }), 'child [inline]');
+            assert.strictEqual(this.options, options);
+            assert.strictEqual(this.block, true);
+            return 'first\nsecond';
+          }
+          return src;
+        },
+        postprocess(html) {
+          return `${html.trim()} [${this.block ? 'block' : 'inline'}]`;
+        },
+      },
+    });
+
+    assert.strictEqual(marked.parse('outer', { breaks: true }), '<p>first<br>second</p> [block]');
+  });
+
   it('keeps forwarded async and sync parses from changing the parent hook context', async() => {
     marked.use({
       hooks: {
