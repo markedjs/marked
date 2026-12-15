@@ -158,15 +158,14 @@ function skipNestedMarkers(line: string, hr: RegExp, rules: Rules) {
 }
 
 /**
- * Find the `]` that ends the link text starting at `start`, or -1. Code spans
- * bind tighter than brackets, and a backtick run opens one only when a run of
- * the same length follows, which the label regex cannot check. Only the regex
- * match is scanned, so the work stays within what the regex already read. A
- * run length without a closer is remembered, so later runs don't rescan.
+ * Find the `]` that ends the link text starting at `start`, or -1 when `src`
+ * alone can't tell. Code spans bind tighter than brackets, and a backtick run
+ * opens one only when a run of the same length follows, which the label regex
+ * cannot check. `src` is the regex match, so the work stays within what the
+ * regex already read; a run with no closer in it may close after it.
  */
 function findLinkTextEnd(src: string, start: number): number {
   let depth = 0;
-  const noCloser = new Set<number>();
   for (let i = start; i < src.length; i++) {
     const char = src[i];
     if (char === '\\') {
@@ -175,8 +174,6 @@ function findLinkTextEnd(src: string, start: number): number {
       let runEnd = i + 1;
       while (src[runEnd] === '`') runEnd++;
       const length = runEnd - i;
-      i = runEnd - 1;
-      if (noCloser.has(length)) continue;
       let next = src.indexOf('`', runEnd);
       while (next !== -1) {
         let nextEnd = next + 1;
@@ -184,11 +181,8 @@ function findLinkTextEnd(src: string, start: number): number {
         if (nextEnd - next === length) break;
         next = src.indexOf('`', nextEnd);
       }
-      if (next === -1) {
-        noCloser.add(length);
-      } else {
-        i = next + length - 1;
-      }
+      if (next === -1) return -1;
+      i = next + length - 1;
     } else if (char === '[') {
       depth++;
     } else if (char === ']') {
@@ -1168,9 +1162,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       if (!this.options.pedantic && cap[1].includes('`')) {
         // The label regex can pair backtick runs of different lengths, so let
         // the code spans inside the match decide where the link text ends.
+        // When the match can't tell (-1), keep the regex result.
         const labelEnd = findLinkTextEnd(cap[0], labelStart);
-        if (labelEnd !== labelStart + cap[1].length) {
-          const tail = labelEnd === -1 ? null : this.rules.inline.linkTail.exec(src.slice(labelEnd));
+        if (labelEnd !== -1 && labelEnd !== labelStart + cap[1].length) {
+          const tail = this.rules.inline.linkTail.exec(src.slice(labelEnd));
           if (!tail) {
             return;
           }
