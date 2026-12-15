@@ -544,11 +544,21 @@ const _bareHref = edit(/(?!<)(?:char|p3)+/)
   .replace('p3', _bareHrefParens3)
   .getRegex();
 
-const link = edit(/^!?\[(label)\]\([ \t\n]*(href)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(title))?[ \t\n]*\)/)
-  .replace('label', _inlineLabel)
+// Everything after the link text: `](href "title")`.
+const _linkTail = edit(/\]\([ \t\n]*(href)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(title))?[ \t\n]*\)/)
   .replace('href', edit(/<(?:\\.|[^\n<>\\])*>|bareHref|(?=\))/).replace('bareHref', _bareHref).getRegex())
   // Same as the definition title: the escaped character is not the closer.
   .replace('title', /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\)/)
+  .getRegex();
+
+const link = edit(/^!?\[(label)tail/)
+  .replace('label', _inlineLabel)
+  .replace('tail', _linkTail)
+  .getRegex();
+
+// The link tail on its own, matched where a scan of the link text ends it.
+const linkTail = edit(/^tail/)
+  .replace('tail', _linkTail)
   .getRegex();
 
 const reflink = edit(/^!?\[(label)\]\[(ref)\]/)
@@ -615,6 +625,7 @@ const inlineNormal = {
   emStrongRDelimUnd,
   escape,
   link,
+  linkTail,
   nolink,
   punctuation,
   reflink,
