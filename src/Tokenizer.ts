@@ -146,28 +146,16 @@ function trackFence(fence: string, line: string, rules: Rules) {
   return rules.other.blockquoteFenceOpen.exec(line)?.[1] ?? '';
 }
 
-// Drop the list item and blockquote markers that open nested blocks at the start of a line
-function skipNestedMarkers(line: string, hr: RegExp, rules: Rules) {
-  let block = line;
-  let marker;
-  while (!hr.test(block) && (marker = rules.other.nestedBlockMarker.exec(block))) {
-    block = block.slice(marker[0].length);
-  }
-  return block;
-}
-
-// Columns the nested list items opened on a line take off a later line before it reaches the text at textCol.
-// A block quote passes its lazy lines on unchanged, so its marker and the indent after it are not counted.
-// Spaces before a block quote may be the indent of list items opened on earlier lines, so the result is -1 then
-function nestedListIndent(line: string, textCol: number, hr: RegExp, rules: Rules) {
-  const lineIndent = line.search(rules.other.nonSpaceChar);
-  if (lineIndent > 0 && line[lineIndent] === '>') {
-    return -1;
-  }
+// Drop the list item and blockquote markers that open nested blocks at the start of a line, and count the columns the
+// nested list items among them take off a later line before it reaches the text after them. Spaces before the first
+// marker, or before text with no markers, may be the indent of list items opened on earlier lines, so they count.
+// A block quote passes its lazy lines on unchanged, so its marker and the indent after it do not count, and spaces
+// before a block quote make the count unsure (-1)
+function skipNestedMarkers(line: string, hr: RegExp, rules: Rules): [string, number] {
   let block = line;
   let indent = 0;
   let start = 0;
-  let inList = false;
+  let inList = true;
   let marker;
   while (!hr.test(block) && (marker = rules.other.nestedBlockMarker.exec(block))) {
     const markerCol = line.length - block.length + marker[0].search(rules.other.nonSpaceChar);
@@ -181,7 +169,11 @@ function nestedListIndent(line: string, textCol: number, hr: RegExp, rules: Rule
       start = line.length - block.length;
     }
   }
-  return inList ? indent + textCol - start : indent;
+  const lineIndent = line.search(rules.other.nonSpaceChar);
+  if (lineIndent > 0 && line[lineIndent] === '>') {
+    return [block, -1];
+  }
+  return [block, inList ? indent + line.length - block.length + block.search(rules.other.nonSpaceChar) - start : indent];
 }
 
 function isLabelEndInsideToken(src: string, label: string, labelStart: number, rules: Rules) {
@@ -703,7 +695,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   }
                   textCol = -1;
                   // Text after list item or blockquote markers starts in a nested block
-                  const block = added.includes('\t') ? added : skipNestedMarkers(added, hrRegex, this.rules);
+                  const [block, listIndent] = added.includes('\t') ? [added, addedIndent] : skipNestedMarkers(added, hrRegex, this.rules);
                   const blockIndent = block.search(this.rules.other.nonSpaceChar);
                   if (blockIndent < 0 || blockIndent > 3) {
                     continue;
@@ -713,11 +705,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     textCol = added.length - text.length;
                     // A nested block's tokenizer handles the underline as its own lazy line
                     textPad = block === added ? textCol + 4 : 0;
-                    // Spaces before text with no markers may be the indent of list items opened on earlier lines.
-                    // With no block quote marker, the list items take off every column before the text
-                    textListIndent = added.slice(0, added.length - block.length).includes('>')
-                      ? nestedListIndent(added, textCol, hrRegex, this.rules)
-                      : textCol;
+                    textListIndent = listIndent;
                     // After a line that may leave a paragraph open, a line that does not surely start a block may be
                     // its text instead. A link definition is not paragraph text that a lazy line continues here
                     if ((textUnsure && addedText[0] !== '>' && !this.rules.other.listInterruptsParagraph.test(addedText))
@@ -738,7 +726,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               // their width depends on the column they start at.
               let lastBlock = line;
               if (!this.options.pedantic && !itemContents.includes('\n') && !line.includes('\t')) {
-                lastBlock = skipNestedMarkers(line, hrRegex, this.rules);
+                [lastBlock] = skipNestedMarkers(line, hrRegex, this.rules);
                 if (this.rules.other.blankLine.test(lastBlock)) { // empty list item or block quote
                   break;
                 }
