@@ -3,7 +3,9 @@ import { htmlIsEqual } from '@markedjs/testutils';
 import { resolve } from 'node:path';
 import { describe, it, mock } from 'node:test';
 import assert from 'node:assert';
-import { exec, execFile } from 'node:child_process';
+import childProcess, { exec, execFile } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { syncBuiltinESMExports } from 'node:module';
 import { promisify } from 'node:util';
 import { mkdtemp, readFile, rm, symlink, writeFile, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -106,6 +108,46 @@ function execMarked({ args = '', stdin = '', stdout = '', stderr = '' }) {
 }
 
 describe('bin/marked', () => {
+  describe('help', () => {
+    function testMan({ code, signal = null, cannotSpawn = false, interrupt = false, fallback = false }) {
+      return async(t) => {
+        const mocks = createMocks();
+        const process = Object.assign(new EventEmitter(), mocks.process, {
+          argv: ['node', 'marked', '--help'],
+        });
+        const man = new EventEmitter();
+        man.kill = t.mock.fn();
+        const spawn = t.mock.method(childProcess, 'spawn', () => {
+          queueMicrotask(() => {
+            if (interrupt) process.emit('SIGINT');
+            if (cannotSpawn) man.emit('error', new Error('man not found'));
+            man.emit('close', code, signal);
+          });
+          return man;
+        });
+        syncBuiltinESMExports();
+        t.after(() => {
+          spawn.mock.restore();
+          syncBuiltinESMExports();
+        });
+        const log = t.mock.method(console, 'log', () => {});
+
+        await main(process);
+
+        const helpText = fallback ? await readFile(new URL('../../man/marked.1.md', import.meta.url), 'utf8') : '';
+        assert.deepStrictEqual(log.mock.calls.map(call => call.arguments), fallback ? [[helpText]] : []);
+        assert.deepStrictEqual(man.kill.mock.calls.map(call => call.arguments), interrupt ? [['SIGINT']] : []);
+        assert.strictEqual(mocks.code, 0);
+      };
+    }
+
+    it('lets man display help when it succeeds', testMan({ code: 0 }));
+    it('prints bundled help once when man cannot start', testMan({ code: -2, cannotSpawn: true, fallback: true }));
+    it('prints bundled help when man exits unsuccessfully', testMan({ code: 2, fallback: true }));
+    it('does not print help on a signal exit', testMan({ code: null, signal: 'SIGINT' }));
+    it('forwards Ctrl+C without printing help after a nonzero exit', testMan({ code: 1, interrupt: true }));
+  });
+
   describe('required option values', () => {
     for (const option of ['-o', '--output', '-i', '--input', '-s', '--string', '-c', '--config']) {
       it(`rejects ${option} without a value`, testInput({
