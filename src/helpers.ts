@@ -3,7 +3,7 @@ import { other } from './rules.ts';
 /**
  * Helpers
  */
-const escapeReplacements: { [index: string]: string } = {
+const escapeReplacements: Record<string, string> = {
   '&': '&amp;',
   '<': '&lt;',
   '>': '&gt;',
@@ -62,20 +62,19 @@ export function splitCells(tableRow: string, count?: number) {
   // ensure that every cell-delimiting pipe has a space
   // before it to distinguish it from an escaped pipe
   const row = tableRow.replace(other.findPipe, (match, offset, str) => {
-      let escaped = false;
-      let curr = offset;
-      while (--curr >= 0 && str[curr] === '\\') escaped = !escaped;
-      if (escaped) {
-        // odd number of slashes means | is escaped
-        // so we leave it alone
-        return '|';
-      } else {
-        // add space before unescaped |
-        return ' |';
-      }
-    }),
-    cells = row.split(other.splitPipe);
-  let i = 0;
+    let escaped = false;
+    let curr = offset;
+    while (--curr >= 0 && str[curr] === '\\') escaped = !escaped;
+    if (escaped) {
+      // odd number of slashes means | is escaped
+      // so we leave it alone
+      return '|';
+    } else {
+      // add space before unescaped |
+      return ' |';
+    }
+  });
+  const cells = row.split(other.splitPipe);
 
   // First/last cell in a row cannot be empty if it has no leading/trailing pipe
   if (!other.tableContent.test(cells[0])) {
@@ -93,7 +92,7 @@ export function splitCells(tableRow: string, count?: number) {
     }
   }
 
-  for (; i < cells.length; i++) {
+  for (let i = 0; i < cells.length; i++) {
     // Trim table padding while preserving Unicode whitespace in the cell.
     const cell = cells[i];
     const start = cell.search(other.tableContent);
@@ -140,6 +139,25 @@ export function rtrim(str: string, c: string, invert?: boolean) {
   }
 
   return str.slice(0, l - suffLen);
+}
+
+/**
+ * Removes trailing spaces, tabs and newlines. Only spaces and tabs make a line
+ * blank (CommonMark §2.1), so other Unicode whitespace is content that
+ * `trimEnd()` would remove. `Lexer.lex()` has already turned CR and CRLF into
+ * `\n`. Scanning back keeps this linear, where a `/[ \t\n]+$/` replace is
+ * quadratic on a long run that is not at the end.
+ */
+export function trimTrailingSpaceTabNewline(str: string) {
+  let end = str.length;
+  while (end > 0) {
+    const c = str.charCodeAt(end - 1);
+    if (c !== 32 && c !== 9 && c !== 10) {
+      break;
+    }
+    end--;
+  }
+  return str.slice(0, end);
 }
 
 export function trimTrailingBlankLines(str: string) {
@@ -198,6 +216,63 @@ export function findClosingBracket(str: string, b: string) {
   }
 
   return -1;
+}
+
+const autolinkTrailingPunctuation = '?!.,:*_\'"~';
+
+function isAsciiAlphanumeric(code: number) {
+  return (code >= 48 && code <= 57) // 0-9
+    || (code >= 65 && code <= 90) // A-Z
+    || (code >= 97 && code <= 122); // a-z
+}
+
+/**
+ * Finds where a GFM extended autolink ends. Trailing punctuation and a
+ * trailing entity reference are not part of the link. Neither is a trailing
+ * `)`, unless the link as a whole has an opening parenthesis left to match it.
+ */
+export function findAutolinkEnd(link: string) {
+  let end = link.length;
+
+  // Closing parentheses that no opening parenthesis in the link accounts for.
+  // Only counted once a trailing `)` is found: what is removed before that
+  // (punctuation and entity references) has no parentheses, so counting up
+  // to `end` then is the same as counting the whole link.
+  let unmatchedClosing: number | undefined;
+
+  while (end > 0) {
+    const char = link[end - 1];
+    if (char === ')') {
+      if (unmatchedClosing === undefined) {
+        unmatchedClosing = 0;
+        for (let i = 0; i < end; i++) {
+          if (link[i] === '(') {
+            unmatchedClosing--;
+          } else if (link[i] === ')') {
+            unmatchedClosing++;
+          }
+        }
+      }
+      if (unmatchedClosing <= 0) {
+        break;
+      }
+      unmatchedClosing--;
+      end--;
+    } else if (char === ';') {
+      // an entity reference ends the link before its `&`, any other `;` is punctuation
+      let start = end - 2;
+      while (start >= 0 && isAsciiAlphanumeric(link.charCodeAt(start))) {
+        start--;
+      }
+      end = start >= 0 && start < end - 2 && link[start] === '&' ? start : end - 1;
+    } else if (autolinkTrailingPunctuation.includes(char)) {
+      end--;
+    } else {
+      break;
+    }
+  }
+
+  return end;
 }
 
 interface LastPossibleEmStrongCloserIndex {
