@@ -866,8 +866,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               itemContents += '\n' + continuation;
               textChecked = itemContents.length + 1;
               lineIsLazy = true;
-              tracked.textLine = nextLine.trim();
-              tracked.textPara += '\n' + tracked.textLine;
+              const lazyText = nextLine.trim();
+              // An indented lazy line can't start a table header
+              tracked.textLine = nextLineWithoutTabs.startsWith('    ') ? '' : lazyText;
+              tracked.textPara += '\n' + lazyText;
               // A lazy line that goes on with no paragraph text leaves the blocks after it unknown
               if (tracked.textCol < 0) {
                 tracked.fence = 0;

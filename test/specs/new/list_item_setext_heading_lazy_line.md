@@ -415,3 +415,48 @@ outside
       ```
       [b]: /u|c
 outside
+
+- ````
+  foo
+outside
+
+- ````js
+  foo
+outside
+
+- a
+  ````
+  foo
+outside
+
+- * ````
+    foo
+outside
+
+- ````
+  foo
+  ````
+      bar
+outside
+
+- > a
+  _ * -
+  b
+  ===
+outside
+
+- * a
+  _ * -
+  b
+  ===
+outside
+
+100. a
+    b | c
+     ---|---
+outside
+
+100. a
+	b | c
+     ---|---
+outside
