@@ -705,19 +705,26 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               const tableContinuation = gfm && other.tableDelimiterRow.test(nextLine);
               // Check each line added since the last lazy line once
               if (textCol > -2 && textChecked <= itemContents.length) {
-                let afterBlank = false;
+                // A nested list can hold another paragraph after a code block or blank line.
+                let betweenBlocks = false;
+                let nestedFence = '';
                 for (const added of itemContents.slice(textChecked).split('\n')) {
                   const addedIndent = added.search(other.nonSpaceChar);
-                  // A blank line closes the paragraph. A nested list may still
-                  // contain the next paragraph, up to its indented code column.
-                  if (tableContinuation && addedIndent < 0 && textCol > 0 && !textPad) {
-                    afterBlank = true;
+                  if (nestedFence) {
+                    nestedFence = trackFence(nestedFence, added.slice(textCol), this.rules);
                     continue;
                   }
-                  if (afterBlank && addedIndent >= textCol + 4) {
+                  if (tableContinuation && addedIndent < 0 && textCol > 0 && !textPad) {
+                    betweenBlocks = true;
+                    continue;
+                  }
+                  if (betweenBlocks && addedIndent >= textCol + 4) {
+                    continue; // still indented code
+                  }
+                  if (betweenBlocks && addedIndent < textCol && other.blockquoteListItemStart.test(added)) {
                     textCol = -1;
                   }
-                  afterBlank = false;
+                  betweenBlocks = false;
                   // Indented code and plain text cannot interrupt a paragraph
                   if (textCol >= 0 && addedIndent >= 0) {
                     const content = added.slice(addedIndent);
@@ -734,12 +741,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   const expanded = tableContinuation && added.includes('\t') ? expandTabs(added, parentIndent + indent) : added;
                   const block = expanded.includes('\t') ? expanded : skipNestedMarkers(expanded, hrRegex, this.rules);
                   const blockIndent = block.search(other.nonSpaceChar);
-                  if (blockIndent < 0 || blockIndent > 3) {
+                  if (blockIndent < 0) {
                     continue;
                   }
                   const text = block.slice(blockIndent);
                   const interrupt = other.listTextInterrupt.exec(text);
-                  if (!interrupt || (tableContinuation && interrupt[0] === '|')) {
+                  if (blockIndent < 4 && (!interrupt || (tableContinuation && interrupt[0] === '|'))) {
                     textCol = expanded.length - text.length;
                     // A quote ends at a blank line. Only the enclosing list persists.
                     if (tableContinuation) {
@@ -750,10 +757,20 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     }
                     // A nested block's tokenizer handles the underline as its own lazy line
                     textPad = block === expanded ? textCol + 4 : 0;
-                  } else if ('`~<'.includes(text[0])) { // a fence or html block may hold every later line
+                  } else if (tableContinuation && block !== expanded && !other.blockquoteStart.test(expanded)) {
+                    // After a nested heading or code block the next paragraph
+                    // can still start at the nested list's content column.
+                    nestedFence = other.blockquoteFenceOpen.exec(block)?.[1] ?? '';
+                    textCol = expanded.length - block.length;
+                    textPad = 0;
+                    betweenBlocks = true;
+                  } else if (blockIndent < 4 && '`~<'.includes(text[0])) { // a fence or html block may hold every later line
                     textCol = -2;
                     break;
                   }
+                }
+                if (nestedFence || betweenBlocks) {
+                  textCol = -1;
                 }
                 textChecked = itemContents.length + 1;
               }
@@ -1146,6 +1163,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         let more = continuation[0];
         raw += more;
         if (this.options.gfm && !this.options.pedantic) {
+          if (this.rules.other.tableDelimiterRow.test(more.slice(1))) {
+            text = text.replace(this.rules.other.leadingSpaceTab, '');
+          }
           const last = more.lastIndexOf('\n');
           const start = cap[0].length + last + 1;
           const tail = src.slice(start);
