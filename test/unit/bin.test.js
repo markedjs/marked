@@ -325,6 +325,26 @@ describe('bin/marked', () => {
       });
     });
 
+    for (const [description, configSource, message] of [
+      ['a config function that throws a string', 'module.exports = () => { throw "Invalid configuration"; };', 'Invalid configuration'],
+      ['a config function that rejects without a reason', 'module.exports = () => Promise.reject();', 'marked: command failed without an error message'],
+      ['a config module that throws null', 'throw null;', 'marked: command failed without an error message'],
+    ]) {
+      it(`reports ${description}`, async() => {
+        const dir = await mkdtemp(resolve(tmpdir(), 'marked-config-error-'));
+        try {
+          const config = resolve(dir, 'config.cjs');
+          await writeFile(config, configSource);
+          await assert.rejects(execFileAsync(process.execPath, [
+            resolve(import.meta.dirname, '../../bin/marked.js'),
+            '--config', config, '--string', '# test',
+          ]), { code: 1, stdout: '', stderr: message });
+        } finally {
+          await rm(dir, { recursive: true, force: true });
+        }
+      });
+    }
+
     it('config not found', testInput({
       args: ['--config', fixturePath('does-not-exist.js'), '-s', 'line1\nline2'],
       stderr: `Cannot load config file '${fixturePath('does-not-exist.js')}'`,
