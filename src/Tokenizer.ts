@@ -634,7 +634,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               break;
             }
 
-            if (nextLineWithoutTabs.search(this.rules.other.nonSpaceChar) >= indent || this.rules.other.blankLine.test(nextLine)) { // Dedent if possible
+            const nextLineIndent = nextLineWithoutTabs.search(this.rules.other.nonSpaceChar);
+            if (nextLineIndent >= indent || this.rules.other.blankLine.test(nextLine)) { // Dedent if possible
               itemContents += '\n' + nextLineWithoutTabs.slice(indent);
               lineIsLazy = false;
             } else {
@@ -736,6 +737,13 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               let continuation = setextContinuation
                 ? ' '.repeat(indented ? textPad : (textCol >= 0 && !textPad ? 0 : 4)) + nextLine.trimStart()
                 : nextLine;
+              // A line indented 4+ columns cannot start a block, so it continues the nested block's
+              // paragraph at textCol. Keep it 4 columns past that paragraph, where the nested block's
+              // tokenizer cannot read it as the start of a block either. Every nesting level copies
+              // the line, so it is not made more than the item indent wider than in the source
+              if (textCol >= 0 && !textPad && nextLineIndent >= 4 && textCol + 4 <= nextLineIndent + indent) {
+                continuation = ' '.repeat(textCol + 4) + nextLineWithoutTabs.slice(nextLineIndent);
+              }
               const nestedItem = !this.options.pedantic && !lineIsLazy && nextLineWithoutTabs.startsWith('    ')
                 ? this.rules.block.list.exec(line)
                 : null;
@@ -745,7 +753,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 const padding = content.search(this.rules.other.nonSpaceChar);
                 if (padding > 0 && padding <= 4
                   && !this.rules.other.nestedBlockMarker.test(content.slice(padding))
-                  && nextLineWithoutTabs.search(this.rules.other.nonSpaceChar) >= markerWidth + padding
+                  && nextLineIndent >= markerWidth + padding
                   && this.rules.other.listInterruptsParagraph.test(nextLineWithoutTabs.slice(markerWidth + padding))) {
                   // Removing the nested item's indent must not turn lazy text into another list.
                   continuation = `    ${nextLineWithoutTabs}`;
