@@ -747,11 +747,29 @@ a | b
       const error = new Error('stop');
       lexer.blockTokens = () => {
         assert.strictEqual(lexer.state.listIndent, 2);
+        assert.ok(lexer.state.lazyTable);
         throw error;
       };
-      assert.throws(() => lexer.tokenizer.list('- 1.\tA | B\n      --\t| -'), error);
+      assert.throws(() => lexer.tokenizer.list('- 1.\tA | B\n--\t| -'), error);
+      assert.strictEqual(lexer.state.lazyTable, undefined);
       assert.strictEqual(lexer.state.listIndent, undefined);
       assert.strictEqual(lexer.state.top, true);
+    });
+
+    it('restores the list column and block context when a quote tokenizer throws', () => {
+      const lexer = new Lexer({ gfm: true });
+      const error = new Error('stop');
+      lexer.state.top = false;
+      lexer.state.listIndent = 2;
+      lexer.blockTokens = () => {
+        assert.strictEqual(lexer.state.listIndent, 4);
+        assert.strictEqual(lexer.state.inBlockquote, true);
+        throw error;
+      };
+      assert.throws(() => lexer.tokenizer.blockquote('> 1.\tA | B\n>     -- | -'), error);
+      assert.strictEqual(lexer.state.listIndent, 2);
+      assert.strictEqual(lexer.state.inBlockquote, false);
+      assert.strictEqual(lexer.state.top, false);
     });
 
     it('unordered', () => {

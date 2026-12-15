@@ -27,6 +27,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     inBlockquote: boolean;
     /** source column of the enclosing list item's content, for tab stops after nested markers */
     listIndent?: number;
+    /** Offsets of lazy delimiter rows within the current list item's text. */
+    lazyTable?: { rows: Set<number>, length: number };
     /** the last block token lexed in the current block run, so a tokenizer can check the token before it */
     lastToken?: Token;
   };

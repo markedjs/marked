@@ -206,11 +206,11 @@ const html = edit(
   .replace('attribute', /[ \t]+[a-zA-Z:_][\w.:-]*(?:[ \t]*=[ \t]*"[^"\n]*"|[ \t]*=[ \t]*'[^'\n]*'|[ \t]*=[ \t]*[^\s"'=<>`]+)?/)
   .getRegex();
 
-const createParagraph = (listInterrupt: RegExp, headingInterruptRegex: RegExp = headingInterrupt) => edit(_paragraph)
+const createParagraph = (listInterrupt: RegExp, headingInterruptRegex: RegExp = headingInterrupt, gfm = false) => edit(_paragraph)
   .replace('hr', hr)
   .replace('heading', headingInterruptRegex)
   .replace('|lheading', '') // setext headings don't interrupt commonmark paragraphs
-  .replace('|table', '')
+  .replace(gfm ? 'table' : '|table', gfm ? other.tableHeader : '')
   .replace('blockquote', ' {0,3}>')
   .replace('fences', ' {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)')
   .replace('list', listInterrupt)
@@ -279,16 +279,7 @@ const gfmTable = edit(/^header(?:\n((?:(?! *\n|hr|heading|blockquote|code|fences
 const blockGfm: Record<BlockKeys, RegExp> = {
   ...blockNormal,
   table: gfmTable,
-  paragraph: edit(_paragraph)
-    .replace('hr', hr)
-    .replace('heading', headingInterrupt)
-    .replace('|lheading', '') // setext headings don't interrupt commonmark paragraphs
-    .replace('table', other.tableHeader) // only the header and delimiter are needed to interrupt
-    .replace('blockquote', ' {0,3}>')
-    .replace('fences', ' {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)')
-    .replace('list', other.listInterruptsParagraph) // only non-empty lists starting from 1 can interrupt
-    .replace('html', _htmlInterrupt) // pars can be interrupted by html blocks of types (1) to (6)
-    .getRegex(),
+  paragraph: createParagraph(other.listInterruptsParagraph, headingInterrupt, true),
 };
 
 /**
