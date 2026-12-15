@@ -334,3 +334,27 @@ b
       ===
       ---
 outside
+
+- a | b
+  ---|---
+  2. foo
+outside
+
+* a | b
+  ---|---
+  - 
+    foo
+outside
+
++ [a]: /url|b
+  ---|---
+outside
+
+- [a]: /url
+  "a|b"
+  ---|---
+outside
+
+* ``` `
+  ===
+outside

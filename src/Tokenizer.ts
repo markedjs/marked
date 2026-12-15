@@ -123,27 +123,13 @@ function indentCodeCompensation(raw: string, text: string, rules: Rules, canExpa
     .join('\n');
 }
 
-// The code fence left open after a line of a list item: '' if none, or '?' once the item
-// holds a nested container or HTML, where a fence-like line may not be a fence
-function trackFence(fence: string, line: string, rules: Rules) {
-  if (fence === '?') {
-    return fence;
+// The text left after the link reference definitions a paragraph starts with
+function stripDefs(para: string, rules: Rules) {
+  let def;
+  while (para && (def = rules.block.def.exec(para))) {
+    para = para.slice(def[0].length);
   }
-  if (fence) {
-    const cap = rules.other.blockquoteFenceClose.exec(line);
-    return cap && cap[1][0] === fence[0] && cap[1].length >= fence.length ? '' : fence;
-  }
-  let i = 0;
-  while (i < 3 && line[i] === ' ') {
-    i++;
-  }
-  if (line[i] === '<' || rules.other.blockquoteStart.test(line) || rules.other.blockquoteListItemStart.test(line)) {
-    return '?';
-  }
-  if (line[i] !== '`' && line[i] !== '~') {
-    return '';
-  }
-  return rules.other.blockquoteFenceOpen.exec(line)?.[1] ?? '';
+  return para;
 }
 
 // Drop the list item and blockquote markers that open nested blocks at the start of a line
@@ -604,9 +590,6 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           let fenceOpen = '';
           // Whether the last of those containers is a list item with no content yet, so a blank line ends it
           let emptyItem = false;
-          // Code fence the item's lines leave open (see trackFence), and where its unchecked lines start
-          let openFence = '';
-          let fenceChecked = 0;
 
           // Check if following lines should be included in List Item
           while (src) {
@@ -661,19 +644,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 break;
               }
 
-              // Only paragraph text has lazy continuation lines, so a line inside an open code fence ends the item
-              if (!this.options.pedantic && !lineIsLazy && openFence !== '?') {
-                for (const added of itemContents.slice(fenceChecked).split('\n')) {
-                  openFence = trackFence(openFence, added, this.rules);
-                }
-                fenceChecked = itemContents.length + 1;
-                if (openFence && openFence !== '?') {
-                  break;
-                }
-              }
-
               // Check each line added since the last lazy line once
               if ((fence !== 0 || fenceOpen) && textChecked <= itemContents.length) {
+                const other = this.rules.other;
                 for (const added of itemContents.slice(textChecked).split('\n')) {
                   // Tabs are expanded from the item's content column so that markers and text keep their columns
                   const expanded = added.includes('\t') ? expandTabs(added, indent) : added;
@@ -683,13 +656,13 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   for (const col of path) {
                     const rest = expanded.slice(pos);
                     if (col < 0) {
-                      const marker = this.rules.other.nestedBlockMarker.exec(rest);
+                      const marker = other.nestedBlockMarker.exec(rest);
                       if (!marker?.[0].includes('>')) {
                         break;
                       }
                       pos += marker[0].length;
                     } else {
-                      const restIndent = rest.search(this.rules.other.nonSpaceChar);
+                      const restIndent = rest.search(other.nonSpaceChar);
                       if (restIndent >= 0 && restIndent < col) {
                         break;
                       }
@@ -698,10 +671,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     matched++;
                   }
                   let block = expanded.slice(pos);
-                  let blockIndent = block.search(this.rules.other.nonSpaceChar);
+                  let blockIndent = block.search(other.nonSpaceChar);
                   endsWithSetextHeading = false;
                   if (fence >= 0 && matched >= fence) {
-                    const close = fenceOpen && this.rules.other.blockquoteFenceClose.exec(block);
+                    const close = fenceOpen && other.blockquoteFenceClose.exec(block);
                     if (close && close[1][0] === fenceOpen[0] && close[1].length >= fenceOpen.length) {
                       fence = -1;
                       fenceOpen = '';
@@ -712,7 +685,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     // A table row goes on in the same containers until a blank line, indented code or another block
                     if (matched === path.length && blockIndent >= 0 && blockIndent < 4) {
                       const row = block.slice(blockIndent);
-                      if (!this.rules.other.listTextInterrupt.test(row) && !this.rules.other.listInterruptsParagraph.test(row)) {
+                      if (!other.listTextInterrupt.test(row) && !other.blockquoteListItemStart.test(row)) {
                         continue;
                       }
                     }
@@ -721,9 +694,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   if (textCol >= 0 && blockIndent >= 0) {
                     // A delimiter row in all the containers of the paragraph turns its last line into a table header
                     if (this.options.gfm && matched === path.length && blockIndent < 4) {
-                      const header = this.rules.other.tableHeader.exec(`${textLine}\n${block}`);
-                      if (header && this.rules.other.tableDelimiter.test(header[2])
-                        && splitCells(header[1]).length === header[2].replace(this.rules.other.tableAlignChars, '').split('|').length) {
+                      const header = other.tableHeader.exec(`${textLine}\n${block}`);
+                      if (header && stripDefs(textPara, this.rules) && other.tableDelimiter.test(header[2])
+                        && splitCells(header[1]).length === header[2].replace(other.tableAlignChars, '').split('|').length) {
                         inTable = true;
                         textCol = -1;
                         continue;
@@ -731,13 +704,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     }
                     // An underline in all the containers of the paragraph makes it a setext heading. If the
                     // paragraph may be a link reference definition, the underline may go on with it instead
-                    if (matched === path.length && blockIndent < 4 && this.rules.other.listSetextUnderline.test(block)) {
-                      let para = textPara;
-                      let def;
-                      while (para && (def = this.rules.block.def.exec(para))) {
-                        para = para.slice(def[0].length);
-                      }
-                      if (para) {
+                    if (matched === path.length && blockIndent < 4 && other.listSetextUnderline.test(block)) {
+                      if (stripDefs(textPara, this.rules)) {
                         endsWithSetextHeading = true;
                         textCol = -1;
                         continue;
@@ -748,8 +716,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     // Indented code and plain text cannot interrupt a paragraph, so the line goes on with it, lazily if it
                     // skips some containers. Only a list that could interrupt the paragraph itself starts after all of them
                     const text = block.slice(blockIndent);
-                    if (blockIndent > 3 || !(this.rules.other.listTextInterrupt.test(text)
-                      || (matched < path.length ? this.rules.other.nestedBlockMarker : this.rules.other.listInterruptsParagraph).test(text))) {
+                    if (blockIndent > 3 || !(other.listTextInterrupt.test(text)
+                      || (matched < path.length ? other.nestedBlockMarker : other.listInterruptsParagraph).test(text))) {
                       textLine = text;
                       textPara = textPara ? `${textPara}\n${text}` : text;
                       continue;
@@ -761,27 +729,28 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   emptyItem = false;
                   // List item and blockquote markers open nested blocks
                   fence = -1;
+                  fenceOpen = '';
                   let marker;
-                  while (!this.rules.block.hr.test(block) && (marker = this.rules.other.nestedBlockMarker.exec(block))) {
+                  while (!this.rules.block.hr.test(block) && (marker = other.nestedBlockMarker.exec(block))) {
                     const start = pos;
                     pos += marker[0].length;
                     if (marker[0].includes('>')) {
                       path.push(-1);
                     } else {
                       // The content of an item starts at its text, or one space after the marker if it is empty or starts with indented code
-                      const padding = expanded.slice(pos).search(this.rules.other.nonSpaceChar);
+                      const padding = expanded.slice(pos).search(other.nonSpaceChar);
                       emptyItem = padding < 0;
                       pos += padding > 3 ? 0 : emptyItem ? +!marker[0].endsWith(' ') : padding;
                       path.push(pos - start);
                     }
                     block = expanded.slice(pos);
                   }
-                  blockIndent = block.search(this.rules.other.nonSpaceChar);
+                  blockIndent = block.search(other.nonSpaceChar);
                   if (blockIndent < 0 || blockIndent > 3) {
                     continue;
                   }
                   const text = block.slice(blockIndent);
-                  if (!this.rules.other.listTextInterrupt.test(text)) {
+                  if (!other.listTextInterrupt.test(text)) {
                     textCol = pos + blockIndent;
                     textLine = text;
                     textPara = text;
@@ -789,10 +758,15 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     textPad = path.length ? 0 : textCol + 4;
                   } else if ('`~<'.includes(text[0])) { // a fence or html block may hold every later line
                     fence = path.length;
-                    fenceOpen = this.rules.other.blockquoteFenceOpen.exec(text)?.[1] ?? '';
+                    fenceOpen = other.blockquoteFenceOpen.exec(text)?.[1] ?? '';
                   }
                 }
                 textChecked = itemContents.length + 1;
+              }
+
+              // Only paragraph text has lazy continuation lines, so a line inside an open code fence ends the item
+              if (fence === 0 && fenceOpen) {
+                break;
               }
 
               // The first line of an item always starts a block, which can be a
@@ -869,8 +843,6 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               }
               itemContents += '\n' + continuation;
               textChecked = itemContents.length + 1;
-              // a lazy line is paragraph text, so it can not open a fence or a container
-              fenceChecked = textChecked;
               lineIsLazy = true;
               textLine = nextLine.trim();
               textPara += '\n' + textLine;
