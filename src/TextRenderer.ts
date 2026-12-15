@@ -1,3 +1,4 @@
+import { replaceNulls } from './helpers.ts';
 import type { Tokens } from './Tokens.ts';
 import type { _Parser } from './Parser.ts';
 
@@ -17,7 +18,7 @@ export class _TextRenderer<RendererOutput = string> {
   }
 
   codespan({ text }: Tokens.Codespan): RendererOutput {
-    return text as RendererOutput;
+    return replaceNulls(text) as RendererOutput;
   }
 
   del({ text, tokens }: Tokens.Del): RendererOutput {
@@ -25,11 +26,11 @@ export class _TextRenderer<RendererOutput = string> {
   }
 
   html({ text }: Tokens.HTML | Tokens.Tag): RendererOutput {
-    return text as RendererOutput;
+    return replaceNulls(text) as RendererOutput;
   }
 
   text({ text }: Tokens.Text | Tokens.Escape | Tokens.Tag): RendererOutput {
-    return text as RendererOutput;
+    return replaceNulls(text) as RendererOutput;
   }
 
   link({ text, tokens }: Tokens.Link): RendererOutput {

@@ -1,7 +1,6 @@
 import { _Renderer } from './Renderer.ts';
 import { _TextRenderer } from './TextRenderer.ts';
 import { _defaults } from './defaults.ts';
-import { replaceNulls } from './helpers.ts';
 import type { MarkedToken, Token, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
@@ -123,9 +122,7 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
       }
     }
 
-    // The tokens are the markdown as it was written; the html is the one place
-    // the spec's replacement for a null character belongs.
-    return (typeof out === 'string' ? replaceNulls(out) : out) as ParserOutput;
+    return out as ParserOutput;
   }
 
   /**
@@ -206,8 +203,6 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
         }
       }
     }
-    // The tokens are the markdown as it was written; the html is the one place
-    // the spec's replacement for a null character belongs.
-    return (typeof out === 'string' ? replaceNulls(out) : out) as ParserOutput;
+    return out as ParserOutput;
   }
 }

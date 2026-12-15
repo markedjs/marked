@@ -2,6 +2,7 @@ import { _defaults } from './defaults.ts';
 import {
   cleanUrl,
   escapeHtmlEntities,
+  replaceNulls,
 } from './helpers.ts';
 import { other } from './rules.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
@@ -71,7 +72,7 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
     const langString = (lang || '').trim().match(other.notSpaceStart)?.[0];
 
     // An empty code block has no content, so it must not gain a newline.
-    const code = text ? text.replace(other.endingNewline, '') + '\n' : '';
+    const code = text ? replaceNulls(text).replace(other.endingNewline, '') + '\n' : '';
 
     if (!langString) {
       return '<pre><code>'
@@ -80,7 +81,7 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
     }
 
     return '<pre><code class="language-'
-      + escapeHtmlEntities(langString)
+      + escapeHtmlEntities(replaceNulls(langString))
       + '">'
       + (escaped ? code : escapeHtmlEntities(code, true))
       + '</code></pre>\n' as RendererOutput;
@@ -92,7 +93,7 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
   }
 
   html({ text }: Tokens.HTML | Tokens.Tag): RendererOutput {
-    return text as RendererOutput;
+    return replaceNulls(text) as RendererOutput;
   }
 
   def(token: Tokens.Def): RendererOutput {
@@ -192,7 +193,7 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
   }
 
   codespan({ text }: Tokens.Codespan): RendererOutput {
-    return `<code>${escapeHtmlEntities(text, true)}</code>` as RendererOutput;
+    return `<code>${escapeHtmlEntities(replaceNulls(text), true)}</code>` as RendererOutput;
   }
 
   br(token: Tokens.Br): RendererOutput {
@@ -207,7 +208,7 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
     // References are not resolved inside an autolink, so every `&` there is
     // literal. Elsewhere only an `&` that cannot start one needs escaping.
     const parsedText = autolink
-      ? escapeHtmlEntities(text, true)
+      ? escapeHtmlEntities(replaceNulls(text), true)
       : this.parser.parseInline(tokens) as string;
     const cleanHref = cleanUrl(href);
     if (cleanHref === null) {
@@ -216,7 +217,7 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
     href = escapeHtmlEntities(cleanHref, autolink);
     let out = '<a href="' + href + '"';
     if (title) {
-      out += ' title="' + (escapeHtmlEntities(title)) + '"';
+      out += ' title="' + (escapeHtmlEntities(replaceNulls(title))) + '"';
     }
     out += '>' + parsedText + '</a>';
     return out as RendererOutput;
@@ -225,6 +226,8 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
   image({ href, title, text, tokens }: Tokens.Image): RendererOutput {
     if (tokens) {
       text = this.parser.parseInline(imageTextTokens(tokens), this.parser.textRenderer) as string;
+    } else {
+      text = replaceNulls(text);
     }
     const cleanHref = cleanUrl(href);
     if (cleanHref === null) {
@@ -234,15 +237,17 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
 
     let out = `<img src="${escapeHtmlEntities(href)}" alt="${escapeHtmlEntities(text)}"`;
     if (title) {
-      out += ` title="${escapeHtmlEntities(title)}"`;
+      out += ` title="${escapeHtmlEntities(replaceNulls(title))}"`;
     }
     out += '>';
     return out as RendererOutput;
   }
 
   text(token: Tokens.Text | Tokens.Escape): RendererOutput {
-    return 'tokens' in token && token.tokens
-      ? this.parser.parseInline(token.tokens) as unknown as RendererOutput
-      : ('escaped' in token && token.escaped ? token.text as RendererOutput : escapeHtmlEntities(token.text) as RendererOutput);
+    if ('tokens' in token && token.tokens) {
+      return this.parser.parseInline(token.tokens) as unknown as RendererOutput;
+    }
+    const text = replaceNulls(token.text);
+    return ('escaped' in token && token.escaped ? text : escapeHtmlEntities(text)) as RendererOutput;
   }
 }

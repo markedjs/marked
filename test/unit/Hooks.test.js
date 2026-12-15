@@ -704,7 +704,7 @@ describe('null input characters in hooks and extensions', () => {
     assert.equal(marked.parseInline('a\0b'), 'custom');
   });
 
-  it('replaces the null an extension carries into the html', () => {
+  it('keeps the null an extension writes into the html', () => {
     const scalar = new Marked({
       extensions: [{
         name: 'custom',
@@ -726,7 +726,9 @@ describe('null input characters in hooks and extensions', () => {
         childTokens: ['dt'],
       }],
     });
-    assert.equal(scalar.parseInline('@a\0'), 'a\ufffd');
+    // The extension's own renderer output is left alone; a null that reaches
+    // the default text renderer is still replaced.
+    assert.equal(scalar.parseInline('@a\0'), 'a\0');
     assert.equal(children.parseInline('@a\0'), 'a\ufffd');
   });
 
@@ -742,5 +744,18 @@ describe('null input characters in hooks and extensions', () => {
     });
     assert.equal(marked.parseInline('a\0'), 'a\ufffd');
     assert.equal(observed, 'a\0');
+  });
+
+  it('replaces the null in the default renderer and keeps the one a renderer override returns', () => {
+    const defaultRenderer = new Marked();
+    assert.equal(defaultRenderer.parse('`a\0b`'), '<p><code>a\ufffdb</code></p>\n');
+    const custom = new Marked({
+      renderer: {
+        codespan() {
+          return '<code>a\0b</code>';
+        },
+      },
+    });
+    assert.equal(custom.parse('`a\0b`'), '<p><code>a\0b</code></p>\n');
   });
 });
