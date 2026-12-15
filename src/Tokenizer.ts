@@ -147,6 +147,62 @@ function trackFence(fence: string, line: string, rules: Rules) {
   return rules.other.blockquoteFenceOpen.exec(line)?.[1] ?? '';
 }
 
+// The block a list item's own lines leave open, to tell whether a lazy line can continue it
+interface ItemBlockState {
+  // code fence left open, as in trackFence
+  fence: string;
+  // end condition of the html block left open, or null if none
+  html: RegExp | null;
+  // whether the last line was paragraph text
+  paragraph: boolean;
+  // set once the item holds a nested container, whose blocks are not tracked
+  unsure: boolean;
+}
+
+// Update state with the next line of a list item, its item indentation removed
+function trackHtmlBlock(state: ItemBlockState, line: string, rules: Rules) {
+  if (state.unsure) {
+    return;
+  }
+  if (state.fence) {
+    state.fence = trackFence(state.fence, line, rules);
+    return;
+  }
+  const blank = rules.other.blankLine.test(line);
+  if (state.html) {
+    if (state.html === rules.other.blankLine ? blank : state.html.test(line)) {
+      state.html = null;
+    }
+    return;
+  }
+  if (blank) {
+    state.paragraph = false;
+    return;
+  }
+  const indent = line.search(rules.other.nonSpaceChar);
+  if (indent >= 4) {
+    // indented code, or paragraph text if it continues a paragraph
+    return;
+  }
+  if (rules.other.nestedBlockMarker.test(line)) {
+    state.unsure = true;
+    return;
+  }
+  const start = rules.other.listHtmlBlockStart.exec(line);
+  if (start) {
+    const end = rules.other.listHtmlBlockEnds[start.slice(1).findIndex(Boolean)];
+    state.html = end.test(line) ? null : end;
+  } else if (rules.other.htmlBeginRegex(3).test(line) || (!state.paragraph && rules.block.html.test(line))) {
+    state.html = rules.other.blankLine;
+  } else if (rules.other.blockquoteFenceOpen.test(line)) {
+    state.fence = trackFence('', line, rules);
+  } else {
+    state.paragraph = !rules.block.heading.test(line) && !rules.block.hr.test(line);
+    return;
+  }
+  state.paragraph = false;
+}
+
 // Drop the list item and blockquote markers that open nested blocks at the start of a line
 function skipNestedMarkers(line: string, hr: RegExp, rules: Rules) {
   let block = line;
@@ -590,6 +646,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           // Code fence the item's lines leave open (see trackFence), and where its unchecked lines start
           let fence = '';
           let fenceChecked = 0;
+          // Html block the item's lines leave open, and where its unchecked lines start
+          const blockState: ItemBlockState = { fence: '', html: null, paragraph: false, unsure: false };
+          let blockChecked = 0;
 
           // Check if following lines should be included in List Item
           while (src) {
@@ -651,6 +710,17 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 }
                 fenceChecked = itemContents.length + 1;
                 if (fence && fence !== '?') {
+                  break;
+                }
+              }
+
+              // Only paragraph text has lazy continuation lines, so a line after an open html block ends the item
+              if (!this.options.pedantic && !lineIsLazy) {
+                for (const added of itemContents.slice(blockChecked).split('\n')) {
+                  trackHtmlBlock(blockState, added, this.rules);
+                }
+                blockChecked = itemContents.length + 1;
+                if (blockState.html) {
                   break;
                 }
               }
@@ -756,6 +826,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               textChecked = itemContents.length + 1;
               // a lazy line is paragraph text, so it can not open a fence or a container
               fenceChecked = textChecked;
+              blockChecked = textChecked;
+              blockState.paragraph = true;
               lineIsLazy = true;
             }
 
