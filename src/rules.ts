@@ -120,6 +120,7 @@ const _other = {
   escapeReplaceNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g,
   caret,
   percentDecode: /%25/g,
+  unchangedUrl: /^[\w\-.!~*'();/?:@&=+$,#%]*$/,
   // Custom table tokenizers can still use these rules to split table rows.
   findPipe: /\|/g,
   splitPipe: / \|/,
