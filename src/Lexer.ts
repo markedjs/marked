@@ -743,6 +743,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const { blockSkip, tag, autolink } = this.tokenizer.rules.inline;
     const defaultTag = tag === defaultInlineTag;
     const defaultAutolink = autolink === defaultInlineAutolink;
+    // Masking can hide the closing `>` of an autolink ending in `\>`.
+    const hasMasks = tagCloserFrame && src !== originalSrc;
     let masked = '';
     let last = 0;
     let match: RegExpExecArray | null;
@@ -752,9 +754,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       let end = match.index + match[0].length;
       if (src.charAt(start) === '<') {
         const canBeTag = !defaultTag || !tagCloserFrame || hasPossibleTagCloser(tagCloserFrame, start);
-        // A lone `<` means another `<` precedes the next `>`, ruling out a built-in autolink.
-        const canBeAutolink = !defaultAutolink || !tagCloserFrame
-          || (match[0] !== '<' && (tagCloserFrame.lastGt ??= originalSrc.lastIndexOf('>')) > start);
+        const canBeAutolink = !defaultAutolink || !tagCloserFrame || match[0] !== '<'
+          || (hasMasks && (tagCloserFrame.lastGt ??= originalSrc.lastIndexOf('>')) > start);
         if (!canBeTag && !canBeAutolink) {
           blockSkip.lastIndex = start + 1;
           continue;
