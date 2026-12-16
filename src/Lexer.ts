@@ -1,7 +1,7 @@
 import { _Tokenizer, tokenizeText } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import { other, block, inline, getEmailRules } from './rules.ts';
-import { beginEmStrongDelCloserScan, cachedLastPossibleDelCloserIndex, cachedLastPossibleEmStrongCloserIndex, endEmStrongDelCloserScan, normalizeLabel } from './helpers.ts';
+import { beginEmStrongDelCloserScan, cachedCloseableEmStrongCharsAfter, cachedLastPossibleDelCloserIndex, cachedLastPossibleEmStrongCloserIndex, endEmStrongDelCloserScan, normalizeLabel } from './helpers.ts';
 import type { Token, TokensList, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
@@ -399,30 +399,57 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // ~ to start. Skip building it for a run without one, unless a custom
     // tokenizer or an emStrongMask hook may read it.
     const hasDelimiter = src.includes('*') || src.includes('_') || src.includes('~');
-    const maskedSrc = hasDelimiter
-      || this.options.hooks?.emStrongMask
-      || this.tokenizer.emStrong !== _Tokenizer.prototype.emStrong
-      || this.tokenizer.del !== _Tokenizer.prototype.del
+    const hasDefaultDelimiterTokenizers = this.tokenizer.emStrong === _Tokenizer.prototype.emStrong
+      && this.tokenizer.del === _Tokenizer.prototype.del;
+    const maskedSrc = hasDelimiter || this.options.hooks?.emStrongMask || !hasDefaultDelimiterTokenizers
       ? this.#maskSrc(src)
       : src;
 
     // Without a delimiter no opener can match, so nothing reads the closer scan.
     if (!hasDelimiter) {
-      return this.#tokenizeInlines(src, maskedSrc, tokens);
+      return this.#tokenizeInlines(src, maskedSrc, tokens, false);
     }
+
+    // Collapsing an unmatched delimiter run skips the later tokenizers at its
+    // first character and every inline tokenizer at the rest, so only take the
+    // fast paths when no extension or override could match inside the run.
+    const canSkipUnmatchedDelimiters = hasDefaultDelimiterTokenizers
+      && !this.options.extensions?.inline?.length
+      && this.tokenizer.escape === _Tokenizer.prototype.escape
+      && this.tokenizer.tag === _Tokenizer.prototype.tag
+      && this.tokenizer.link === _Tokenizer.prototype.link
+      && this.tokenizer.reflink === _Tokenizer.prototype.reflink
+      && this.tokenizer.codespan === _Tokenizer.prototype.codespan
+      && this.tokenizer.br === _Tokenizer.prototype.br
+      && this.tokenizer.autolink === _Tokenizer.prototype.autolink
+      && this.tokenizer.url === _Tokenizer.prototype.url
+      && this.tokenizer.inlineText === _Tokenizer.prototype.inlineText;
 
     // One scan of this maskedSrc for the last emphasis, strong, and
     // strikethrough closers, shared by every opener in the pass. Popped
     // when the pass ends so the source is not retained (#4099).
     beginEmStrongDelCloserScan(this.tokenizer, maskedSrc);
     try {
-      return this.#tokenizeInlines(src, maskedSrc, tokens);
+      return this.#tokenizeInlines(src, maskedSrc, tokens, canSkipUnmatchedDelimiters);
     } finally {
       endEmStrongDelCloserScan(this.tokenizer);
     }
   }
 
-  #tokenizeInlines(src: string, maskedSrc: string, tokens: Token[]): Token[] {
+  // Append a collapsed, unmatched delimiter run as literal text, merging into
+  // the previous text token when it carries the same `escaped` state so the
+  // delimiter fast paths do not each repeat this.
+  #pushLiteralText(tokens: Token[], raw: string): void {
+    const lastToken = tokens.at(-1);
+    if (lastToken?.type === 'text' && Boolean(lastToken.escaped) === this.state.inRawBlock) {
+      lastToken.raw += raw;
+      lastToken.text += raw;
+    } else {
+      tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock });
+    }
+  }
+
+  #tokenizeInlines(src: string, maskedSrc: string, tokens: Token[], skipUnmatchedDelimiters: boolean): Token[] {
     // Rechecking a long email local part at every inline token is quadratic
     // (#4272). Only built-in GFM rules can use the shared email boundaries.
     const emailRules = this.tokenizer.url === _Tokenizer.prototype.url
@@ -435,6 +462,10 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     let keepPrevChar = false;
     let prevChar = '';
     let srcLength = Infinity;
+    // Furthest maskedSrc index the surplus fast path has already examined, so a
+    // delimiter run is checked at most once even when it is entered partway
+    // through (an earlier span can close on the run's first delimiter).
+    let surplusCheckedUntil = -1;
     while (src) {
       if (src.length < srcLength) {
         srcLength = src.length;
@@ -499,26 +530,73 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       // #4099 follow-up: for a run of `*` or `_` with no possible closer
       // anywhere ahead in maskedSrc, every opener position fails identically
       // and the outer loop walks the run char-by-char, giving O(n^2) time.
-      // Consume the whole run as literal text in one step.
-      const firstChar = src[0];
+      // Consume the whole run as literal text in one step — but only when no
+      // extension or override could match inside it, since collapsing the run
+      // skips those tokenizers at the delimiters it consumes.
+      const firstChar = skipUnmatchedDelimiters ? src[0] : '';
       if (firstChar === '*' || firstChar === '_') {
         const pos = maskedSrc.length - src.length;
         const lastCloser = cachedLastPossibleEmStrongCloserIndex(this.tokenizer, maskedSrc, firstChar);
         if (lastCloser <= pos) {
+          // No closer lies ahead, so the whole run is literal text.
           let runEnd = 1;
           while (runEnd < src.length && src.charCodeAt(runEnd) === firstChar.charCodeAt(0)) runEnd++;
-          const raw = src.substring(0, runEnd);
-          const lastToken = tokens.at(-1);
-          if (lastToken?.type === 'text' && Boolean(lastToken.escaped) === this.state.inRawBlock) {
-            lastToken.raw += raw;
-            lastToken.text += raw;
-          } else {
-            tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock });
-          }
+          this.#pushLiteralText(tokens, src.substring(0, runEnd));
           src = src.substring(runEnd);
           prevChar = firstChar;
           keepPrevChar = true;
           continue;
+        } else if (pos >= surplusCheckedUntil) {
+          // A delimiter run with a closer somewhere ahead. A run of `runEnd`
+          // openers can be paired by at most the closing delimiters that follow
+          // it; closers bind to the rightmost openers first, so when the run is
+          // longer than that, its leftmost surplus delimiters cannot match and
+          // are literal text. Emitting them in one step stops the loop from
+          // re-running emStrong — which rescans the whole run per opener — at
+          // each position, which is quadratic for inputs such as
+          // `'*'.repeat(n) + 'a*'`, where a single trailing closer defeats the
+          // #4099 fast path above. The high-water mark runs this check at most
+          // once per run, yet still fires when the run is entered partway
+          // through because an earlier span closed on its first delimiter
+          // (`'*a' + '*'.repeat(n) + 'b*'`), which a previous-character guard
+          // missed. The remaining delimiters fall through to emStrong unchanged.
+          // Counting every closer ahead (some may be spent elsewhere) only ever
+          // keeps more delimiters, so output is unchanged.
+          let emailCoversPos = false;
+          if (firstChar === '_' && emails && !this.state.inLink) {
+            // A bare email autolink can begin with `_`, and tokenizer.url
+            // consumes the whole address linearly, so collapsing surplus `_`
+            // here would truncate it. Advance the shared email iterator to the
+            // first match reaching pos and leave such a run to url().
+            while (email && email.index + email[0].length <= pos) {
+              email = emails.next().value;
+            }
+            emailCoversPos = !!email && email.index + email[1].length <= pos;
+          }
+          if (!emailCoversPos) {
+            let runEnd = 1;
+            while (runEnd < src.length && src.charCodeAt(runEnd) === firstChar.charCodeAt(0)) runEnd++;
+            surplusCheckedUntil = pos + runEnd;
+            // A run of 1 can never surplus, and a run of 2 (`**strong**`)
+            // already retries emStrong at most twice, so it is O(1); only runs
+            // longer than 2 can regress to quadratic and are worth the lookup.
+            if (runEnd > 2) {
+              const closeableAhead = cachedCloseableEmStrongCharsAfter(this.tokenizer, maskedSrc, firstChar, pos + runEnd);
+              const literalLead = runEnd - closeableAhead;
+              if (literalLead > 0) {
+                this.#pushLiteralText(tokens, src.slice(0, literalLead));
+                src = src.slice(literalLead);
+                // Match inlineText's prevChar handling so the delimiters left for
+                // emStrong see the same preceding character: `_` keeps the char
+                // before the run (so a mid-run `_` is not misread as intraword).
+                if (firstChar !== '_') {
+                  prevChar = firstChar;
+                }
+                keepPrevChar = true;
+                continue;
+              }
+            }
+          }
         }
       } else if (firstChar === '~') {
         const pos = maskedSrc.length - src.length;
@@ -526,14 +604,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         if (lastCloser <= pos) {
           let runEnd = 1;
           while (runEnd < src.length && src.charCodeAt(runEnd) === 126 /* ~ */) runEnd++;
-          const raw = src.substring(0, runEnd);
-          const lastToken = tokens.at(-1);
-          if (lastToken?.type === 'text' && Boolean(lastToken.escaped) === this.state.inRawBlock) {
-            lastToken.raw += raw;
-            lastToken.text += raw;
-          } else {
-            tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock });
-          }
+          this.#pushLiteralText(tokens, src.substring(0, runEnd));
           src = src.substring(runEnd);
           prevChar = firstChar;
           keepPrevChar = true;
