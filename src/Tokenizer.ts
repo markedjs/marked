@@ -635,7 +635,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               break;
             }
 
-            if (nextLineWithoutTabs.search(this.rules.other.nonSpaceChar) >= indent || this.rules.other.blankLine.test(nextLine)) { // Dedent if possible
+            const nextIndent = nextLineWithoutTabs.search(this.rules.other.nonSpaceChar);
+            // The indent is blank, so a deeply nested line is not scanned again for it
+            const nextBlankLine = this.rules.other.blankLine.test(nextLineWithoutTabs.slice(nextIndent));
+
+            if (nextIndent >= indent || nextBlankLine) { // Dedent if possible
               itemContents += '\n' + nextLineWithoutTabs.slice(indent);
               lineIsLazy = false;
             } else {
@@ -759,7 +763,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               lineIsLazy = true;
             }
 
-            blankLine = this.rules.other.blankLine.test(nextLine);
+            blankLine = nextBlankLine;
 
             src = src.substring(rawLine.length + 1);
             line = nextLineWithoutTabs.slice(indent);
@@ -775,7 +779,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           // If the previous item ended with a blank line, the list is loose
           if (endsWithBlankLine) {
             list.loose = true;
-          } else if (this.rules.other.doubleBlankLine.test(raw)) {
+          } else if (this.rules.other.doubleBlankLine.test(raw.slice(trimTrailingSpaceTabNewline(raw).length))) {
             endsWithBlankLine = true;
           }
         }
