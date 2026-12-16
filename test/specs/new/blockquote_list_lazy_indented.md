@@ -261,3 +261,14 @@ b
     still"	
 
 [t3] [t4] [t5] [t6] [t7]
+
+> > - [__proto__]: /u
+    "t"
+
+> > - [constructor]: /u
+    "t"
+
+> > - [toString]: /u
+    "t"
+
+[x][__proto__] [x][constructor] [x][toString]

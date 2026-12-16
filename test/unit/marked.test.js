@@ -176,15 +176,6 @@ describe('marked unit', () => {
       );
     });
 
-    it('handles prototype-named reference labels in lazy blockquotes', () => {
-      for (const label of ['__proto__', 'constructor', 'toString']) {
-        assert.strictEqual(
-          marked.parse(`> > - [${label}]: /u\n    "t"\n\n[x][${label}]`),
-          '<blockquote>\n<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n</blockquote>\n<p><a href="/u" title="t">x</a></p>\n',
-        );
-      }
-    });
-
     it('works with delegated, proxied, and unbound Tokenizer instances', () => {
       assert.strictEqual(
         marked.parse('> hello', { tokenizer: Object.create(new Tokenizer()) }),
@@ -463,9 +454,17 @@ describe('marked unit', () => {
       const nonConfigTok = new Tokenizer();
       Object.defineProperty(nonConfigTok, 'def', { value: Tokenizer.prototype.def, writable: false, configurable: false });
       assert.strictEqual(marked.parse('> a\nb', { tokenizer: nonConfigTok }), '<blockquote>\n<p>a\nb</p>\n</blockquote>\n');
+      assert.strictEqual(
+        marked.parse('> > - [a]: /u\n    "t"\n\n[a]', { tokenizer: nonConfigTok }),
+        '<blockquote>\n<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n</blockquote>\n<p><a href="/u" title="t">a</a></p>\n',
+      );
 
       const sealedTok = Object.preventExtensions(new Tokenizer());
       assert.strictEqual(marked.parse('> a\nb', { tokenizer: sealedTok }), '<blockquote>\n<p>a\nb</p>\n</blockquote>\n');
+      assert.strictEqual(
+        marked.parse('> > - [a]: /u\n    "t"\n\n[a]', { tokenizer: sealedTok }),
+        '<blockquote>\n<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n</blockquote>\n<p><a href="/u" title="t">a</a></p>\n',
+      );
     });
   });
 
@@ -605,6 +604,45 @@ describe('marked unit', () => {
   });
 
   describe('use extension', () => {
+    it('should let an inline extension start inside a delimiter run with a closer ahead', () => {
+      // `****a*` does not hit the no-closer fast path because the trailing `*`
+      // can close, so it exercises the surplus-delimiter branch. Collapsing the
+      // leading `*`s in one step must not skip an extension that starts partway
+      // through the run.
+      marked.use({
+        extensions: [{
+          name: 'starpair',
+          level: 'inline',
+          start(src) { return src.indexOf('**a'); },
+          tokenizer(src) {
+            const match = /^\*\*a/.exec(src);
+            if (match) {
+              return { type: 'starpair', raw: '**a', text: 'a' };
+            }
+          },
+          renderer(token) { return `<X>${token.text}</X>`; },
+        }],
+      });
+      assert.strictEqual(marked.parseInline('****a*'), '**<X>a</X>*');
+    });
+
+    it('should honor a custom emStrong tokenizer on a delimiter run with a closer ahead', () => {
+      marked.use({
+        tokenizer: {
+          emStrong(src) {
+            const match = /^\*\*\*\*/.exec(src);
+            if (match) {
+              return { type: 'text', raw: '****', text: 'QUAD' };
+            }
+            return false;
+          },
+        },
+      });
+      // Without the override the default output is `***<em>a</em>`; the override
+      // must see the leading run instead of having it consumed as literal text.
+      assert.strictEqual(marked.parseInline('****a*'), 'QUADa*');
+    });
+
     it('should use custom block tokenizer + renderer extensions', () => {
       const underline = {
         name: 'underline',
@@ -1069,6 +1107,22 @@ describe('marked unit', () => {
         marked.use({ extensions: [{ name: '__proto__', renderer: () => false }] });
         assert.strictEqual(marked.parse('example'), 'previous');
       });
+
+      for (const prop of ['constructor', 'toString', 'valueOf', 'hasOwnProperty']) {
+        it(`should reject Object.prototype property '${prop}' in renderer, tokenizer, and hooks`, () => {
+          assert.throws(() => {
+            marked.use({ renderer: { [prop]: () => 'x' } });
+          }, new Error(`renderer '${prop}' does not exist`));
+
+          assert.throws(() => {
+            marked.use({ tokenizer: { [prop]: () => undefined } });
+          }, new Error(`tokenizer '${prop}' does not exist`));
+
+          assert.throws(() => {
+            marked.use({ hooks: { [prop]: (val) => val } });
+          }, new Error(`hook '${prop}' does not exist`));
+        });
+      }
     });
 
     it('should walk only specified child tokens', () => {
@@ -1748,6 +1802,60 @@ br
         'em',
         'f', ['f'],
       ]);
+    });
+
+    for (const async of [false, true]) {
+      it(`should walk childTokens from per-call extensions (async: ${async})`, async() => {
+        const custom = new Marked({
+          extensions: [{
+            name: 'mention',
+            level: 'inline',
+            childTokens: ['label'],
+            tokenizer(src) {
+              if (src.startsWith('@user')) {
+                return { type: 'mention', raw: '@user', label: this.lexer.inlineTokens('user') };
+              }
+            },
+            renderer(token) {
+              return this.parser.parseInline(token.label);
+            },
+          }],
+        });
+        const options = {
+          async,
+          extensions: custom.defaults.extensions,
+          walkTokens(token) {
+            if (token.type === 'text') token.text = token.text.toUpperCase();
+          },
+        };
+
+        assert.equal(await marked.parse('**@user**', options), '<p><strong>USER</strong></p>\n');
+        assert.equal(await marked.parseInline('@user', options), 'USER');
+        assert.equal(await marked.parse('- @user', options), '<ul>\n<li>USER</li>\n</ul>\n');
+        assert.equal(await marked.parse('| @user |\n|---|\n| @user |', options), '<table>\n<thead>\n<tr>\n<th>USER</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>USER</td>\n</tr>\n</tbody></table>\n');
+        assert.equal(marked.parseInline('@user'), '@user');
+      });
+    }
+
+    it('should respect explicitly undefined per-call extensions', () => {
+      const custom = new Marked();
+      custom.defaults.extensions = { renderers: {}, childTokens: { paragraph: ['missing'] } };
+      const result = custom.parse('hello', {
+        extensions: undefined,
+        walkTokens(token) {
+          if (token.type === 'text') token.text = token.text.toUpperCase();
+        },
+      });
+      assert.equal(result, '<p>HELLO</p>\n');
+    });
+
+    it('should ignore inherited childTokens entries', () => {
+      const custom = new Marked();
+      custom.defaults.extensions = { renderers: {}, childTokens: {} };
+      const tokens = ['toString', 'constructor'].map(type => ({
+        type, raw: '', tokens: [{ type: 'text', raw: 'x', text: 'x' }],
+      }));
+      assert.deepEqual(custom.walkTokens(tokens, token => token.type), ['toString', 'text', 'constructor', 'text']);
     });
 
     it('should return callback values from extension childTokens', () => {

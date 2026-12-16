@@ -1,4 +1,4 @@
-import { Lexer, Parser, TextRenderer } from '../../lib/marked.esm.js';
+import { Lexer, Parser, Renderer, TextRenderer } from '../../lib/marked.esm.js';
 import { htmlIsEqual, firstDiff } from '@markedjs/testutils';
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
@@ -21,6 +21,16 @@ describe('Parser', () => {
     const parser = new Parser();
     const tokens = Lexer.lexInline('`&amp;`\\&');
     assert.strictEqual(parser.parseInline(tokens, parser.textRenderer), '&amp;&');
+  });
+
+  it('binds this parser when parseInline receives a fresh renderer instance', () => {
+    const parser = new Parser();
+    const tokens = Lexer.lexInline('**bold** _italic_ ~~del~~ [link](https://example.com)');
+    assert.strictEqual(parser.parseInline(tokens, new TextRenderer()), 'bold italic del link');
+    assert.strictEqual(
+      parser.parseInline(tokens, new Renderer()),
+      '<strong>bold</strong> <em>italic</em> <del>del</del> <a href="https://example.com">link</a>',
+    );
   });
 
   it('keeps custom image text rendering and the original tokens', () => {

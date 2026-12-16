@@ -1,0 +1,4 @@
+---
+pedantic: true
+---
+# text
