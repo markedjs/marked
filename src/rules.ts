@@ -91,6 +91,11 @@ export const other = {
   tableDelimiterRow: edit(/^(?=[- \t]*[:|])[ \t]*delimiter$/).replace('delimiter', gfmTableDelimiter).getRegex(),
   tableContent: /[^ \t\r\n]/,
   tableRowBlankLine: /\n[ \t]*$/,
+  // Custom table tokenizers can still use these rules on the raw delimiter row.
+  tableAlignChars: /^\||\|[ \t]*$/g,
+  tableAlignRight: /^[ \t]*-+:[ \t]*$/,
+  tableAlignCenter: /^[ \t]*:-+:[ \t]*$/,
+  tableAlignLeft: /^[ \t]*:-+[ \t]*$/,
   startATag: /^<a /i,
   endATag: /^<\/a>/i,
   startPreScriptTag: /^<(pre|code|kbd|script)(\s|>)/i,

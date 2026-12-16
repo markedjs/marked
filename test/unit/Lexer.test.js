@@ -1,4 +1,4 @@
-import { Lexer } from '../../lib/marked.esm.js';
+import { Lexer, Marked } from '../../lib/marked.esm.js';
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 
@@ -373,6 +373,36 @@ lheading 2
   });
 
   describe('table', () => {
+    it('keeps an indented HTML-like table header in the list item', () => {
+      const [list] = Lexer.lex('- first\n      <div> | B\n  -- | -');
+      const [text, table] = list.items[0].tokens;
+      assert.strictEqual(text.text, 'first');
+      assert.strictEqual(table.type, 'table');
+      assert.strictEqual(table.raw, '    <div> | B\n-- | -');
+      assert.strictEqual(table.header[0].text, '<div>');
+    });
+
+    it('should expose alignment rules to custom table tokenizers', () => {
+      let align;
+      const marked = new Marked({
+        tokenizer: {
+          table(src) {
+            const { other } = this.rules;
+            const row = other.tableHeader.exec(src)[2].replace(other.tableAlignChars, '');
+            align = row.split('|').map(cell => {
+              if (other.tableAlignRight.test(cell)) return 'right';
+              if (other.tableAlignCenter.test(cell)) return 'center';
+              if (other.tableAlignLeft.test(cell)) return 'left';
+              return null;
+            });
+            return false;
+          },
+        },
+      });
+      marked.parse('a | b | c | d\n| :--\t|\t:--: | \t--:\t| -- |\t');
+      assert.deepEqual(align, ['left', 'center', 'right', null]);
+    });
+
     it('pipe table', () => {
       expectTokens({
         md: `
@@ -618,6 +648,12 @@ a | b
           },
         ],
       });
+    });
+
+    it('keeps indentation on a lazy delimiter in the quote text', () => {
+      const [quote] = Lexer.lex('> - a | b\n  -- | -');
+      assert.strictEqual(quote.text, '- a | b\n  -- | -');
+      assert.strictEqual(quote.tokens[0].items[0].tokens[0].type, 'text');
     });
 
     it('strips markers from text when replaying lazy list continuations', () => {

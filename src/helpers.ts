@@ -549,7 +549,7 @@ export function expandBlockquoteTabs(lines: string[]) {
       fence = { marker: open, depth };
     }
     return expanded;
-  }).join('\n');
+  });
 }
 
 /**

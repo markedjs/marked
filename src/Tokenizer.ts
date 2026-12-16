@@ -134,10 +134,14 @@ function trackFence(fence: string, line: string, { other }: Rules) {
     const cap = other.blockquoteFenceClose.exec(line);
     return cap && cap[1][0] === fence[0] && cap[1].length >= fence.length ? '' : fence;
   }
-  const indent = line.search(other.nonSpaceChar);
-  if ((indent < 4 && line[indent] === '<') || other.blockquoteStart.test(line) || other.blockquoteListItemStart.test(line)) {
+  let i = 0;
+  while (i < 3 && line[i] === ' ') {
+    i++;
+  }
+  if (line[i] === '<' || line[i] === '>' || other.blockquoteListItemStart.test(line)) {
     return '?';
   }
+  if (line[i] !== '`' && line[i] !== '~') return '';
   return other.blockquoteFenceOpen.exec(line)?.[1] ?? '';
 }
 
@@ -206,6 +210,8 @@ function tableColumns(header: RegExpExecArray | null, rules: Rules) {
   }
 }
 
+const quoteEnd = new Set(['code', 'heading', 'hr', 'html', 'table']);
+
 /**
  * Tokenizer
  */
@@ -232,7 +238,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     // Indentation cannot start a code block while a paragraph is open.
     // Let a possible GFM table header reach the table and paragraph rules.
     const last = this.lexer?.state.lastToken?.type;
-    if (!this.options.pedantic && (last === 'def' || (this.options.gfm && last === 'paragraph'))) {
+    if (!this.options.pedantic && (last === 'def' || (this.options.gfm && (last === 'paragraph' || last === 'text')))) {
       return;
     }
     const cap = this.rules.block.code.exec(src);
@@ -327,14 +333,39 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const { state } = this.lexer;
       const { other } = this.rules;
       const { top, lineColumn, inBlockquote, lastToken: outerLastToken } = state;
-      // The optional space after '>' consumes one column of a tab.
-      const quoteColumn = (offset: number) => lineColumn?.(src.length - (raw ? raw.length + 1 : 0) - offset) ?? 0;
-      const expandQuoteMarker = (_: string, marker: string, whitespace: string, offset: number) =>
-        marker + expandTabs(whitespace, quoteColumn(offset) + marker.length);
-      let column: typeof lineColumn;
+
+      // The parent counts the original lines. Children count the stripped
+      // lines, including tabs expanded at the original marker column.
+      const columns = lineColumn && cap[0].includes('\t') ? new Map<number, number>() : undefined;
+      let end = 0;
+      const strip = (chunk: string[], replay?: 'list' | 'blockquote') => {
+        let remaining = src.length - (raw ? raw.length + 1 : 0);
+        return chunk.map((line, i) => {
+          const column = lineColumn?.(remaining) ?? 0;
+          remaining -= line.length + 1;
+          const marker = other.blockquoteStart.exec(line)?.[0];
+          if (marker) {
+            const col = column + marker.length;
+            line = line.slice(marker.length);
+            // A quote marker consumes just one column of an adjacent tab.
+            if (line[0] === '\t' && replay !== 'blockquote') {
+              line = line.replace(other.leadingSpaceTab, ws => expandTabs(ws, col));
+            }
+            const space = line[0] === ' ' || line[0] === '\t';
+            if (space) line = line.slice(1);
+            columns?.set(end, col + Number(space));
+          } else if (!replay && i && other.listSetextUnderline.test(line)) {
+            line = '    ' + line.trimStart();
+          } else if (replay === 'list' && gfm && other.tableDelimiterRow.test(line)) {
+            line = line.trimStart();
+          }
+          end += line.length + 1;
+          return line;
+        });
+      };
       const inQuote = <T>(parse: () => T) => {
         state.inBlockquote = true;
-        state.lineColumn = column;
+        state.lineColumn = columns && (remaining => columns.get(end - 1 - remaining) ?? 0);
         try {
           return parse();
         } finally {
@@ -356,22 +387,13 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         while (i < lines.length && other.blockquoteStart.test(lines[i])) i++;
         const currentLines = lines.splice(0, i);
         const currentRaw = currentLines.join('\n');
+        columns?.clear();
+        end = 0;
 
         // Only the outermost quote expands its nested quote markers.
-        const tabs = currentRaw.includes('\t');
-        // Keep the column for each stripped line. Whitespace before a later
-        // quote marker can differ from the one on the opening line.
-        const columns = lineColumn && tabs ? new Map<number, number>() : undefined;
-        let stripped = 0;
-        const currentText = (tabs && top && !inBlockquote ? expandBlockquoteTabs(currentLines) : currentRaw)
-          .replace(other.blockquoteMarkerWhitespace, expandQuoteMarker)
-          .replace(other.blockquoteSetextReplace, '\n    $1')
-          .replace(other.blockquoteSetextReplace2, (marker, offset) => {
-            columns?.set(offset - stripped, quoteColumn(offset) + marker.length);
-            stripped += marker.length;
-            return '';
-          });
-        column = columns && (remaining => columns.get(currentText.length - remaining) ?? 0);
+        const currentText = strip(top && !inBlockquote && currentRaw.includes('\t')
+          ? expandBlockquoteTabs(currentLines)
+          : currentLines).join('\n');
         raw += (raw ? '\n' : '') + currentRaw;
         text += (text ? '\n' : '') + currentText;
 
@@ -389,22 +411,20 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           lastTokenIndex--;
         }
         const lastToken = tokens[lastTokenIndex];
-        if (lastToken && ['code', 'heading', 'hr', 'html', 'table'].includes(lastToken.type)) {
+        if (lastToken && quoteEnd.has(lastToken.type)) {
           break;
         }
         if (lastToken?.type === 'blockquote' || lastToken?.type === 'list') {
           // Replay at the same nesting depth, stripping one quote marker.
           const oldToken = lastToken as Tokens.Blockquote | Tokens.List;
           const isList = oldToken.type === 'list';
-          const replay = isList && gfm
-            ? lines.map(line => other.tableDelimiterRow.test(line) ? line.trimStart() : line)
-            : lines;
-          const stripMarkers = (value: string) => (isList ? value.replace(other.blockquoteMarkerWhitespace, expandQuoteMarker) : value)
-            .replace(other.blockquoteSetextReplace2, '');
+          // Continue the column map so prefix and continuation share the
+          // length of the input passed to the nested tokenizer.
+          const replay = strip(lines, oldToken.type);
           // Include trailing spaces in the replay so any hard break is kept.
           const trailingRaw = tokens.slice(lastTokenIndex + 1).map(t => t.raw).join('');
           const prefix = oldToken.raw + trailingRaw;
-          const newText = prefix + '\n' + stripMarkers(replay.join('\n'));
+          const newText = prefix + '\n' + replay.join('\n');
           state.lastToken = tokens[lastTokenIndex - 1];
           const newToken = inQuote(() => this[oldToken.type](newText)!);
           tokens.splice(lastTokenIndex, tokens.length - lastTokenIndex, newToken);
@@ -417,10 +437,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
             count = lines.length;
           }
           if (count) {
-            const consumed = lines.splice(0, count).join('\n');
-            raw += '\n' + consumed;
+            const consumed = lines.splice(0, count);
+            raw += '\n' + consumed.join('\n');
             if (isList) {
-              text += '\n' + stripMarkers(consumed);
+              // Preserve the original indentation of unmarked rows in the quote.
+              text += '\n' + consumed.map((line, i) => other.blockquoteStart.test(line) ? replay[i] : line).join('\n');
             }
           }
           if (!isList) {
@@ -902,6 +923,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     // Reject invalid headers before scanning a table body.
     let columns;
     if (this.options.gfm && !this.options.pedantic) {
+      if (!src.includes('\n')) return;
       columns = tableColumns(other.tableHeader.exec(src), this.rules);
       if (!columns || isLazyDelimiter(src, this.lexer?.state)) return;
     }
@@ -971,12 +993,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     // Once a delimiter row fails the column check, the rest of this paragraph
     // cannot start a table, even if another delimiter follows.
     const { block, other } = this.rules;
-    const rule = block.paragraph === gfmParagraph && other.tableHeader.test(src) ? paragraph : block.paragraph;
+    const rule = block.paragraph === gfmParagraph && src.includes('\n') && other.tableHeader.test(src)
+      ? paragraph
+      : block.paragraph;
     const cap = rule.exec(src);
     if (cap) {
-      const line = cap[1].endsWith('\n')
-        ? cap[1].slice(0, -1)
-        : cap[1];
+      const line = cap[1].endsWith('\n') ? cap[1].slice(0, -1) : cap[1];
       // CommonMark strips leading whitespace from every line of a paragraph.
       // Only scan when a line can actually start with whitespace.
       const text = line.indexOf('\n') === -1 && line.charCodeAt(0) > 32
@@ -995,26 +1017,24 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const { block, other } = this.rules;
     const cap = block.text.exec(src);
     if (cap) {
-      let raw = cap[0];
-      let text = isLazyDelimiter(src, this.lexer?.state) ? raw.trimStart() : raw;
-      // Indented code cannot interrupt the text, so indented lines continue it
-      // up to the next blank line
-      const continuation = other.textIndentedContinuation.exec(src.slice(raw.length));
-      if (continuation) {
-        let more = continuation[0];
-        raw += more;
-        if (this.options.gfm && !this.options.pedantic) {
-          const start = raw.lastIndexOf('\n') + 1;
-          const tail = src.slice(start);
-          if (tableColumns(other.tableHeader.exec(tail), this.rules) && !isLazyDelimiter(tail, this.lexer?.state)) {
-            // Leave the header for table(), consuming the paragraph's indentation.
-            raw = src.slice(0, start + tail.search(other.nonSpaceChar));
-            more = more.slice(0, start - cap[0].length - 1);
-          }
-          text = (text + more).replace(other.leadingSpaceTabGlobal, '');
-        } else {
-          text += more.replace(other.codeRemoveIndent, '');
+      const state = this.lexer?.state;
+      const gfm = this.options.gfm && !this.options.pedantic;
+      // Indented code cannot interrupt a paragraph. Keep a table header's
+      // indentation intact so that its first cell cannot start another block.
+      const more = other.textIndentedContinuation.exec(src.slice(cap[0].length))?.[0] ?? '';
+      let raw = cap[0] + more;
+      if (more && gfm) {
+        const start = raw.lastIndexOf('\n');
+        const tail = src.slice(start + 1);
+        if (tableColumns(other.tableHeader.exec(tail), this.rules) && !isLazyDelimiter(tail, state)) {
+          raw = raw.slice(0, start);
         }
+      }
+      let text = raw;
+      if (gfm && (more || isLazyDelimiter(src, state) || (state?.inBlockquote && state.lastToken?.type === 'text'))) {
+        text = raw.replace(other.leadingSpaceTabGlobal, '');
+      } else if (more) {
+        text = cap[0] + more.replace(other.codeRemoveIndent, '');
       }
       return {
         type: 'text',
