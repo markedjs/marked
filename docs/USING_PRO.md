@@ -602,7 +602,9 @@ The renderer function has access to the parser in the `this` object, which can b
 **Example:** <a name="custom-extensions-example"></a>Add a custom syntax to generate `<dl>` description lists.
 
 ``` js
-import { marked } from 'marked';
+import { Marked } from 'marked';
+
+const marked = new Marked();
 
 const descriptionList = {
   name: 'descriptionList',
