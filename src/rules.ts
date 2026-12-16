@@ -105,6 +105,7 @@ export const other = {
   escapeReplaceNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g,
   caret: /(^|[^\[])\^/g,
   percentDecode: /%25/g,
+  unchangedUrl: /^[\w\-.!~*'();/?:@&=+$,#%]*$/,
   findPipe: /\|/g,
   splitPipe: / \|/,
   slashPipe: /\\\|/g,
