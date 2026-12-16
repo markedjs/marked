@@ -2411,7 +2411,7 @@ paragraph
         }],
       });
 
-      assert.strictEqual(m.parseInline('<!a {decl}'), '&lt;!a <!a ><!b >');
+      assert.strictEqual(m.parseInline('<!a <!b {decl}'), '&lt;!a &lt;!b <!a ><!b >');
       assert.strictEqual(m.parseInline('<!a '), '&lt;!a ');
       assert.strictEqual(m.parseInline('<!a >'), '<!a >');
 
@@ -2420,6 +2420,17 @@ paragraph
       assert.strictEqual(token?.type, 'link');
       assert.strictEqual(lexer.tokenizer.link('[<!a ](x)>'), undefined);
     });
+
+    for (const rule of ['tag', 'autolink']) {
+      it(`masks custom ${rule} matches without a closing angle bracket`, () => {
+        const lexer = new Lexer({ gfm: false });
+        lexer.tokenizer.rules.inline = { ...lexer.tokenizer.rules.inline, [rule]: /^<(custom\*)/ };
+        const src = '*a <custom* <b*';
+        const [em] = lexer.inlineTokens(src);
+        assert.strictEqual(em.type, 'em');
+        assert.strictEqual(em.raw, src);
+      });
+    }
 
     it('does not bypass custom rules.inline.tag overrides including in-place mutations', () => {
       const lexer = new Lexer({ gfm: false, pedantic: false });

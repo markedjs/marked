@@ -1,4 +1,4 @@
-import { _Tokenizer, defaultInlineTag, tokenizeText } from './Tokenizer.ts';
+import { _Tokenizer, defaultInlineAutolink, defaultInlineTag, tokenizeText } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import { other, block, inline, getEmailRules } from './rules.ts';
 import {
@@ -403,7 +403,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // ~ to start. Skip building it for a run without one, unless a custom
     // tokenizer or an emStrongMask hook may read it.
     const hasDelimiter = src.includes('*') || src.includes('_') || src.includes('~');
-    const tagCloserFrame = src.includes('<') ? { src, currentSrc: src } : undefined;
+    // Only repeated openers can reuse a closer scan.
+    const firstLt = src.indexOf('<');
+    const tagCloserFrame = firstLt !== -1 && src.indexOf('<', firstLt + 1) !== -1 ? { src, currentSrc: src } : undefined;
     const maskedSrc = hasDelimiter
       || this.options.hooks?.emStrongMask
       || this.tokenizer.emStrong !== _Tokenizer.prototype.emStrong
@@ -668,35 +670,26 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   #maskBlocks(src: string, originalSrc: string, tagCloserFrame?: TagCloserHintFrame): string {
     const { blockSkip, tag, autolink } = this.tokenizer.rules.inline;
     const defaultTag = tag === defaultInlineTag;
+    const defaultAutolink = autolink === defaultInlineAutolink;
     let masked = '';
     let last = 0;
     let match: RegExpExecArray | null;
-    // Raw html and autolinks end with `>`, so none starts after the last one.
-    const lastGt = originalSrc.lastIndexOf('>');
-    let closers: number[] | undefined;
     blockSkip.lastIndex = 0;
     while ((match = blockSkip.exec(src))) {
       const start = match.index + (match[2] ? match[2].length : 0);
       let end = match.index + match[0].length;
       if (src.charAt(start) === '<') {
-        // blockSkip matches a lone `<` when another `<` comes before the next
-        // `>`, so html that holds a `<` is found too. A comment, processing
-        // instruction or CDATA section there needs its own closer further on;
-        // skip the check without one, so unclosed `<!--` runs stay linear.
-        if (match[0] === '<') {
-          closers ??= [originalSrc.lastIndexOf('-->'), originalSrc.lastIndexOf('?>'), originalSrc.lastIndexOf(']]>')];
-        }
-        if (start > lastGt || (closers && match[0] === '<' && (
-          (originalSrc.startsWith('<!--', start) && closers[0] < start)
-          || (originalSrc.startsWith('<?', start) && closers[1] < start)
-          || (originalSrc.startsWith('<![CDATA[', start) && closers[2] < start)))) {
+        const canBeTag = !defaultTag || !tagCloserFrame || hasPossibleTagCloser(tagCloserFrame, start);
+        // A lone `<` means another `<` precedes the next `>`, ruling out a built-in autolink.
+        const canBeAutolink = !defaultAutolink || !tagCloserFrame
+          || (match[0] !== '<' && (tagCloserFrame.lastGt ??= originalSrc.lastIndexOf('>')) > start);
+        if (!canBeTag && !canBeAutolink) {
           blockSkip.lastIndex = start + 1;
           continue;
         }
         // Escape placeholders must not extend an autolink past its real end.
         const rest = originalSrc.slice(start);
-        const canBeTag = !(defaultTag && tagCloserFrame) || hasPossibleTagCloser(tagCloserFrame, start);
-        const html = (canBeTag ? tag.exec(rest) : null) || autolink.exec(rest);
+        const html = (canBeTag && tag.exec(rest)) || (canBeAutolink && autolink.exec(rest));
         if (!html) {
           blockSkip.lastIndex = start + 1;
           continue;

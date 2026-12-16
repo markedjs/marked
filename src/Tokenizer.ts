@@ -24,7 +24,7 @@ import type { MarkedOptions } from './MarkedOptions.ts';
 // Snapshot the built-in regex instances so in-place mutations of `rules.inline`
 // in CommonMark mode (which aliases `inline.normal`) bypass the closer guards.
 export const defaultInlineTag = inline.normal.tag;
-const defaultInlineAutolink = inline.normal.autolink;
+export const defaultInlineAutolink = inline.normal.autolink;
 
 /**
  * Remove the bracket escapes that the label match consumed, but leave code
