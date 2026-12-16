@@ -499,6 +499,10 @@ export function cachedLastPossibleDelCloserIndex(tokenizer: object, maskedSrc: s
 }
 
 export function expandTabs(line: string, indent = 0) {
+  if (!line.includes('\t')) {
+    return line;
+  }
+
   let col = indent;
   let expanded = '';
   for (const char of line) {
