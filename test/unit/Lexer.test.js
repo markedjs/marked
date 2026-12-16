@@ -745,14 +745,13 @@ a | b
     it('restores the enclosing column if a nested list tokenizer throws', () => {
       const lexer = new Lexer({ gfm: true });
       const error = new Error('stop');
-      lexer.blockTokens = () => {
-        assert.strictEqual(lexer.state.listIndent, 2);
-        assert.ok(lexer.state.lazyTable);
+      lexer.blockTokens = (src) => {
+        assert.strictEqual(lexer.state.lineColumn(src.length), 2);
+        assert.strictEqual(lexer.state.lineColumn('--\t| -'.length), -1);
         throw error;
       };
       assert.throws(() => lexer.tokenizer.list('- 1.\tA | B\n--\t| -'), error);
-      assert.strictEqual(lexer.state.lazyTable, undefined);
-      assert.strictEqual(lexer.state.listIndent, undefined);
+      assert.strictEqual(lexer.state.lineColumn, undefined);
       assert.strictEqual(lexer.state.top, true);
     });
 
@@ -760,14 +759,15 @@ a | b
       const lexer = new Lexer({ gfm: true });
       const error = new Error('stop');
       lexer.state.top = false;
-      lexer.state.listIndent = 2;
-      lexer.blockTokens = () => {
-        assert.strictEqual(lexer.state.listIndent, 4);
+      const parent = () => 2;
+      lexer.state.lineColumn = parent;
+      lexer.blockTokens = (src) => {
+        assert.strictEqual(lexer.state.lineColumn(src.length), 4);
         assert.strictEqual(lexer.state.inBlockquote, true);
         throw error;
       };
       assert.throws(() => lexer.tokenizer.blockquote('> 1.\tA | B\n>     -- | -'), error);
-      assert.strictEqual(lexer.state.listIndent, 2);
+      assert.strictEqual(lexer.state.lineColumn, parent);
       assert.strictEqual(lexer.state.inBlockquote, false);
       assert.strictEqual(lexer.state.top, false);
     });

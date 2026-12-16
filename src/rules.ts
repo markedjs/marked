@@ -90,11 +90,7 @@ export const other = {
   tableDelimiter: /[:|]/,
   tableDelimiterRow: edit(/^(?=[- \t]*[:|])[ \t]*delimiter$/).replace('delimiter', gfmTableDelimiter).getRegex(),
   tableContent: /[^ \t\r\n]/,
-  tableAlignChars: /^\||\|[ \t]*$/g,
   tableRowBlankLine: /\n[ \t]*$/,
-  tableAlignRight: /^[ \t]*-+:[ \t]*$/,
-  tableAlignCenter: /^[ \t]*:-+:[ \t]*$/,
-  tableAlignLeft: /^[ \t]*:-+[ \t]*$/,
   startATag: /^<a /i,
   endATag: /^<\/a>/i,
   startPreScriptTag: /^<(pre|code|kbd|script)(\s|>)/i,
@@ -218,7 +214,8 @@ const createParagraph = (listInterrupt: RegExp, headingInterruptRegex: RegExp = 
   .getRegex();
 
 // only non-empty lists starting from 1 can interrupt paragraphs
-const paragraph = createParagraph(other.listInterruptsParagraph);
+export const paragraph = createParagraph(other.listInterruptsParagraph);
+export const gfmParagraph = createParagraph(other.listInterruptsParagraph, headingInterrupt, true);
 const listStartsBlock = / {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|\n|$)/;
 // inside a blockquote a bare list marker (any number) starts a sibling list,
 // so it must not be lazily continued as paragraph text (unlike a top level
@@ -279,7 +276,7 @@ const gfmTable = edit(/^header(?:\n((?:(?! *\n|hr|heading|blockquote|code|fences
 const blockGfm: Record<BlockKeys, RegExp> = {
   ...blockNormal,
   table: gfmTable,
-  paragraph: createParagraph(other.listInterruptsParagraph, headingInterrupt, true),
+  paragraph: gfmParagraph,
 };
 
 /**
