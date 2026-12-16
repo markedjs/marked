@@ -296,13 +296,33 @@ export interface TagCloserHintFrame {
 }
 
 /**
- * Closer hints for one inline pass. Held only while that pass runs.
+ * A `*` / `_` closer-run index for one `maskedSrc`. Only the surplus-delimiter
+ * fast path reads it, so it is built on demand (see `buildCloserRunIndex`):
+ * most inline passes carry delimiters that never reach that path and so never
+ * pay for the index.
+ */
+interface CloserRunIndex {
+  /** Ascending start indices of `*` / `_` runs that can close. */
+  closerRunStarts: { '*': number[]; _: number[] };
+  /**
+   * Suffix sums aligned to `closerRunStarts`: `closerCharSuffix[c][k]` is the
+   * total number of closing `c` characters in run `k` and every later run.
+   * Lets the lexer bound how many leading delimiters of an opener run cannot
+   * reach a closer and so must be literal text.
+   */
+  closerCharSuffix: { '*': number[]; _: number[] };
+}
+
+/**
+ * Closer hints for one inline `maskedSrc`. Held only while that pass runs.
  */
 interface EmStrongDelCloserHintFrame {
   maskedSrc: string;
   lastPossibleEmStrongCloserIndex: LastPossibleEmStrongCloserIndex;
   /** Last `~` run that can close strikethrough. `-1` if none. */
   lastPossibleDelCloserIndex: number;
+  /** `*` / `_` closer-run index, built on the first surplus-run lookup. */
+  closerRunIndex?: CloserRunIndex;
 }
 
 type InlineCloserHintFrame = (EmStrongDelCloserHintFrame | { maskedSrc?: undefined }) & { tag?: TagCloserHintFrame };
@@ -358,6 +378,50 @@ function scanLastPossibleEmStrongDelClosers(src: string): EmStrongDelCloserHintF
 }
 
 /**
+ * Build the `*` / `_` closer-run index for `src`: for each delimiter, the
+ * ascending start indices of runs that can close and the suffix sums of their
+ * lengths. Only `cachedCloseableEmStrongCharsAfter` needs this, and only for a
+ * surplus run with a reachable closer, so it is built on demand rather than in
+ * the per-pass scan above.
+ */
+function buildCloserRunIndex(src: string): CloserRunIndex {
+  const closerRunStarts: { '*': number[]; _: number[] } = { '*': [], _: [] };
+  const closerRunLengths: { '*': number[]; _: number[] } = { '*': [], _: [] };
+  const len = src.length;
+  for (let i = 0; i < len; i++) {
+    const ch = src[i];
+    if (ch !== '*' && ch !== '_') {
+      continue;
+    }
+    // A leading run has no predecessor, same as one after a line break.
+    const prev = i === 0 ? '\n' : src[i - 1];
+    let j = i + 1;
+    while (j < len && src[j] === ch) {
+      j++;
+    }
+    if (prev !== ' ' && prev !== '\t' && prev !== '\n' && prev !== '\r' && prev !== '\f') {
+      closerRunStarts[ch].push(i);
+      closerRunLengths[ch].push(j - i);
+    }
+    i = j - 1;
+  }
+  // Suffix sums of closing characters, so a lookup can report how many closing
+  // delimiters lie at or after a given index in O(log n).
+  const closerCharSuffix: { '*': number[]; _: number[] } = { '*': [], _: [] };
+  for (const ch of ['*', '_'] as const) {
+    const lengths = closerRunLengths[ch];
+    const suffix = new Array<number>(lengths.length);
+    let acc = 0;
+    for (let k = lengths.length - 1; k >= 0; k--) {
+      acc += lengths[k];
+      suffix[k] = acc;
+    }
+    closerCharSuffix[ch] = suffix;
+  }
+  return { closerRunStarts, closerCharSuffix };
+}
+
+/**
  * Push closer hints for one inline pass onto `tokenizer`'s stack.
  * `endInlineCloserScan` drops this frame when the inline pass ends.
  */
@@ -398,6 +462,42 @@ export function cachedLastPossibleEmStrongCloserIndex(tokenizer: object, maskedS
     return frame.lastPossibleEmStrongCloserIndex[delim];
   }
   return scanLastPossibleEmStrongDelClosers(maskedSrc).lastPossibleEmStrongCloserIndex[delim];
+}
+
+/**
+ * Number of `delim` characters in runs that can close emphasis or strong and
+ * start at or after `index` in `maskedSrc`. A run of `L` openers can be paired
+ * by at most this many closing characters, so its leading `L - count`
+ * delimiters cannot be matched and are literal text. Uses the active
+ * inline-pass scan when `maskedSrc` is that pass's source; otherwise scans this
+ * string and discards the result.
+ */
+export function cachedCloseableEmStrongCharsAfter(tokenizer: object, maskedSrc: string, delim: '*' | '_', index: number): number {
+  const frame = inlineCloserHintStacks.get(tokenizer)?.at(-1);
+  let runIndex: CloserRunIndex;
+  if (frame && frame.maskedSrc === maskedSrc) {
+    // Build once per active pass, on the first surplus-run lookup, and cache it
+    // on the frame so later lookups in the same pass reuse it.
+    if (!frame.closerRunIndex) {
+      frame.closerRunIndex = buildCloserRunIndex(maskedSrc);
+    }
+    runIndex = frame.closerRunIndex;
+  } else {
+    runIndex = buildCloserRunIndex(maskedSrc);
+  }
+  const starts = runIndex.closerRunStarts[delim];
+  // First run whose start is >= index (starts are ascending).
+  let lo = 0;
+  let hi = starts.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (starts[mid] < index) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo < starts.length ? runIndex.closerCharSuffix[delim][lo] : 0;
 }
 
 /**
