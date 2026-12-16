@@ -1,5 +1,6 @@
 ---
 gfm: false
+renderExact: true
 ---
 spaces before a no-break space line  
  
