@@ -659,7 +659,7 @@ function walkTokens(token) {                        // Post-processing on the co
 }
 marked.use({ extensions: [descriptionList, description], walkTokens });
 
-// Alternatively, replace the call above with these three calls:
+// These three calls are equivalent to the single call above.
 // marked.use({ extensions: [descriptionList] });
 // marked.use({ extensions: [description] });
 // marked.use({ walkTokens });
