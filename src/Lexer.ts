@@ -1,4 +1,4 @@
-import { _Tokenizer, tokenizeText } from './Tokenizer.ts';
+import { _Tokenizer, tokenizeText, trackDef } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import { other, block, inline, getEmailRules } from './rules.ts';
 import { beginEmStrongDelCloserScan, cachedCloseableEmStrongCharsAfter, cachedLastPossibleDelCloserIndex, cachedLastPossibleEmStrongCloserIndex, endEmStrongDelCloserScan, normalizeLabel } from './helpers.ts';
@@ -27,6 +27,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     inBlockquote: boolean;
     /** the last block token lexed in the current block run, so a tokenizer can check the token before it */
     lastToken?: Token;
+    defs?: { tokens: Token[]; idx: number; map: Map<string, Tokens.Def> };
   };
 
   inlineQueue: { src: string, tokens: Token[] }[];
@@ -50,6 +51,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       linkParenPossible: true,
       top: true,
       inBlockquote: false,
+      defs: undefined,
     };
 
     const rules = {
@@ -248,6 +250,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
               href: token.href,
               title: token.title,
             };
+            trackDef(this.state.defs, token as Tokens.Def);
           }
           tokens.push(token);
         }

@@ -157,6 +157,32 @@ function skipNestedMarkers(line: string, hr: RegExp, rules: Rules) {
   return block;
 }
 
+type DefTracker = {
+  tokens: Token[];
+  idx: number;
+  map: Map<string, Tokens.Def>;
+};
+
+export function trackDef(defs: DefTracker | undefined, token: Tokens.Def) {
+  if (defs) {
+    if (defs.idx !== defs.tokens.length) {
+      defs.map.clear();
+      defs.idx = defs.tokens.length;
+    }
+    defs.map.set(token.tag, token);
+  }
+}
+
+function stripBlockquoteMarkers(value: string, other: Rules['other'], neutralizeSetext = false) {
+  let text = value.includes('\t')
+    ? value.replace(other.blockquoteMarkerWhitespace, (_, marker: string, whitespace: string) => marker + expandTabs(whitespace, marker.length))
+    : value;
+  if (neutralizeSetext) {
+    text = text.replace(other.blockquoteSetextReplace, '\n    $1');
+  }
+  return text.replace(other.blockquoteSetextReplace2, '');
+}
+
 function isLabelEndInsideToken(src: string, label: string, labelStart: number, rules: Rules) {
   if (!label.includes('<')) {
     return false;
@@ -305,10 +331,17 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   blockquote(src: string): Tokens.Blockquote | undefined {
     const cap = this.rules.block.blockquote.exec(src);
     if (cap) {
+      const other = this.rules.other;
+      const lexer = this.lexer;
+      const state = lexer.state;
       let lines = rtrim(cap[0], '\n').split('\n');
       let raw = '';
       let text = '';
       const tokens: Token[] = [];
+
+      const top = state.top;
+      const outerInBlockquote = state.inBlockquote;
+      const outerLastToken = state.lastToken;
 
       while (lines.length > 0) {
         let inBlockquote = false;
@@ -317,54 +350,52 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         let i;
         for (i = 0; i < lines.length; i++) {
           // get lines up to a continuation
-          if (this.rules.other.blockquoteStart.test(lines[i])) {
-            currentLines.push(lines[i]);
+          if (other.blockquoteStart.test(lines[i])) {
             inBlockquote = true;
-          } else if (!inBlockquote) {
-            currentLines.push(lines[i]);
-          } else {
+          } else if (inBlockquote) {
             break;
           }
+          currentLines.push(lines[i]);
         }
         lines = lines.slice(i);
 
         const currentRaw = currentLines.join('\n');
         // expandBlockquoteTabs needs the marker's column, which is unknown inside a list item
         // or a block quote, where the outermost block quote has already expanded the markers
-        const expandColumns = this.lexer.state.top && !this.lexer.state.inBlockquote && currentRaw.includes('\t');
-        const currentText = (expandColumns ? expandBlockquoteTabs(currentLines) : currentRaw)
-          // a tab right after the block quote marker runs to the next tab stop, and
-          // the marker only consumes one space of it; the rest is content.
-          // After a space the marker consumes it whole, so later tabs stay literal.
-          .replace(
-            this.rules.other.blockquoteMarkerWhitespace,
-            (_: string, marker: string, whitespace: string) => {
-              // The optional space after ">" is marker; anything after that is
-              // content (e.g. a tab that opens a fenced code line) and must not
-              // be expanded. Tabs with no leading space are structural and are
-              // expanded so indented code under the quote still works.
-              if (whitespace.startsWith(' ')) {
-                return marker + ' ' + whitespace.slice(1);
-              }
-              return marker + expandTabs(whitespace, marker.length);
-            },
-          )
-          // precede setext continuation with 4 spaces so it isn't a setext
-          .replace(this.rules.other.blockquoteSetextReplace, '\n    $1')
-          .replace(this.rules.other.blockquoteSetextReplace2, '');
+        const expandColumns = state.top && !state.inBlockquote && currentRaw.includes('\t');
+        const currentText = stripBlockquoteMarkers(
+          expandColumns ? expandBlockquoteTabs(currentLines) : currentRaw,
+          other,
+          true,
+        );
         raw = raw ? `${raw}\n${currentRaw}` : currentRaw;
         text = text ? `${text}\n${currentText}` : currentText;
 
         // parse blockquote lines as top level tokens
         // merge paragraphs if this is a continuation
-        const top = this.lexer.state.top;
-        const outerInBlockquote = this.lexer.state.inBlockquote;
-        const outerLastToken = this.lexer.state.lastToken;
-        this.lexer.state.top = true;
-        this.lexer.state.inBlockquote = true;
-        this.lexer.blockTokens(currentText, tokens, true);
-        this.lexer.state.top = top;
-        this.lexer.state.inBlockquote = outerInBlockquote;
+        const outerDefs = state.defs;
+        const defs: DefTracker | undefined = lines.length && lexer.tokens?.links && currentText.includes(']:')
+          ? { tokens, idx: -1, map: new Map() }
+          : undefined;
+        if (defs) {
+          state.defs = defs;
+        }
+        state.top = true;
+        state.inBlockquote = true;
+        try {
+          lexer.blockTokens(currentText, tokens, true);
+        } finally {
+          state.top = top;
+          state.inBlockquote = outerInBlockquote;
+          if (defs) {
+            state.defs = outerDefs;
+            if (outerDefs) {
+              for (const tok of defs.map.values()) {
+                trackDef(outerDefs, tok);
+              }
+            }
+          }
+        }
 
         // if there is no continuation then we are done
         if (lines.length === 0) {
@@ -381,100 +412,182 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         // whitespace (and any hard break it carries) is kept and no space token is
         // left behind after the replaced block.
         const trailingRaw = tokens.slice(lastTokenIndex + 1).map(t => t.raw).join('');
+        const curLinks = lexer.tokens?.links;
+        const ownedDefs = defs && defs.idx === lastTokenIndex ? defs.map : undefined;
+        const isBq = lastToken?.type === 'blockquote';
+        const isList = lastToken?.type === 'list';
 
-        if (lastToken?.type === 'code' || lastToken?.type === 'heading' || lastToken?.type === 'hr' || lastToken?.type === 'html' || lastToken?.type === 'table') {
-          // blockquote continuation cannot be preceded by a code block, heading, hr, html block or table
-          break;
-        } else if (lastToken?.type === 'blockquote') {
-          // include continuation in nested blockquote
-          const oldToken = lastToken as Tokens.Blockquote;
-          // The continuation lines belong to the same nesting frame as the
-          // nested blockquote, which already had one '>' marker stripped, so
-          // strip one marker from them too. Otherwise a restated marker after a
-          // lazy line is re-parsed as a spurious deeper blockquote.
-          const continuation = lines.join('\n');
-          const newText = oldToken.raw + trailingRaw + '\n' + continuation.replace(this.rules.other.blockquoteSetextReplace2, '');
-          this.lexer.state.inBlockquote = true;
-          this.lexer.state.lastToken = tokens[lastTokenIndex - 1];
-          const newToken = this.blockquote(newText)!;
-          this.lexer.state.inBlockquote = outerInBlockquote;
-          this.lexer.state.lastToken = outerLastToken;
-          tokens.splice(lastTokenIndex, tokens.length - lastTokenIndex, newToken);
-
-          // Only include continuation lines the nested blockquote actually
-          // consumed. Unconsumed trailing lines must stay out of `raw` so the
-          // lexer can still tokenize them (paragraph, next blockquote, etc.).
-          const afterRaw = newText.slice(newToken.raw.length);
-          const leftover = afterRaw.startsWith('\n') ? afterRaw.slice(1) : afterRaw;
-          const leftoverCount = leftover ? leftover.split('\n').length : 0;
-          const consumed = leftoverCount ? lines.slice(0, -leftoverCount) : lines;
-          if (consumed.length > 0) {
-            raw = `${raw}\n${consumed.join('\n')}`;
-          }
-          text = text.substring(0, text.length - trailingRaw.length - oldToken.text.length) + newToken.text;
-
-          // A leftover line that starts with '>' still belongs to this
-          // blockquote; any other leftover line ends it.
-          lines = lines.slice(consumed.length);
-          if (lines.length > 0 && this.rules.other.blockquoteStart.test(lines[0])) {
-            continue;
-          }
-          break;
-        } else if (lastToken?.type === 'list') {
-          // include continuation in nested list
-          const oldToken = lastToken as Tokens.List;
-          // Strip one blockquote marker level from the continuation lines, like
-          // the nested-blockquote branch above: oldToken.raw is already in the
-          // marker-stripped frame, so unstripped '>' lines would end the
-          // replayed list after the first item. Following items would then be
-          // lexed as separate lists, and the remaining lines re-joined and
-          // re-lexed on every chunk (quadratic). Tabs right after the marker
-          // are expanded to the next tab stop first (as in the main loop
-          // above), so stripping consumes one space of the expansion rather
-          // than the whole tab.
-          const stripContinuationMarkers = (value: string) => {
-            const expanded = value.includes('\t')
-              ? value.replace(
-                this.rules.other.blockquoteMarkerWhitespace,
-                (_: string, marker: string, whitespace: string) => {
-                  if (whitespace.startsWith(' ')) {
-                    return marker + ' ' + whitespace.slice(1);
-                  }
-                  return marker + expandTabs(whitespace, marker.length);
-                },
-              )
-              : value;
-            return expanded.replace(this.rules.other.blockquoteSetextReplace2, '');
-          };
-          const newText = oldToken.raw + trailingRaw + '\n' + stripContinuationMarkers(lines.join('\n'));
-          // Re-lex within this blockquote, not after the outer block run's lastToken
-          this.lexer.state.inBlockquote = true;
-          this.lexer.state.lastToken = tokens[lastTokenIndex - 1];
-          const newToken = this.list(newText)!;
-          this.lexer.state.top = top;
-          this.lexer.state.inBlockquote = outerInBlockquote;
-          this.lexer.state.lastToken = outerLastToken;
-          tokens.splice(lastTokenIndex, tokens.length - lastTokenIndex, newToken);
-
-          // The list raw has no '>' markers, so it cannot be cut out of `raw`.
-          // Count the continuation lines the list took and add those lines instead.
-          const replayedLength = oldToken.raw.length + trailingRaw.length;
-          const consumedCount = newToken.raw.length > replayedLength
-            ? newText.slice(replayedLength + 1, newToken.raw.length).split('\n').length
-            : 0;
-          if (consumedCount > 0) {
-            const consumed = lines.slice(0, consumedCount).join('\n');
-            raw = `${raw}\n${consumed}`;
-            text = `${text}\n${stripContinuationMarkers(consumed)}`;
-          }
-          lines = lines.slice(consumedCount);
-
-          // A lazy line the list did not take is not a paragraph continuation,
-          // e.g. after an empty list item, so it ends the blockquote.
-          if (lines.length > 0 && !this.rules.other.blockquoteStart.test(lines[0])) {
+        let lazyEnd = 0;
+        const chain: (Tokens.List | Tokens.ListItem | Tokens.Blockquote | Tokens.Paragraph | Tokens.Text)[] = [];
+        let tip: Token | undefined = lastToken;
+        if (isList) {
+          if (trailingRaw.includes('\n')) {
             break;
           }
+          while (lazyEnd < lines.length
+            && !other.blockquoteStart.test(lines[lazyEnd])
+            && !other.blankLine.test(lines[lazyEnd])) {
+            lazyEnd++;
+          }
+          if (!lazyEnd) {
+            break;
+          }
+          // Walk down the last open containers to find the trailing leaf block.
+          while (tip) {
+            const next: Tokens.ListItem | Tokens.Blockquote | undefined = tip.type === 'list'
+              ? (tip as Tokens.List).items.at(-1)
+              : tip.type === 'blockquote' && !other.blankLine.test(tip.text.slice(tip.text.lastIndexOf('\n') + 1))
+                ? tip as Tokens.Blockquote
+                : undefined;
+            if (!next) break;
+            if (next !== tip) chain.push(tip as Tokens.List);
+            chain.push(next);
+            tip = next.tokens.at(-1);
+          }
+          if (tip?.type !== 'paragraph' && tip?.type !== 'text' && tip?.type !== 'def') {
+            break;
+          }
+        }
+
+        // Replay nested blockquotes, or lists whose lazy continuation is plain
+        // unindented text followed by more quoted lines (keeping following items
+        // in the same list in a single linear pass).
+        let consumedCount = lazyEnd;
+        if (isBq || (isList && lazyEnd < lines.length && other.blockquoteStart.test(lines[lazyEnd]) && lines.every(
+          l => other.blockquoteStart.test(l)
+            || (l[0] !== ' ' && l[0] !== '\t' && !other.listTextInterrupt.test(l) && !l.includes(']:')),
+        ))) {
+          if (curLinks && ownedDefs) {
+            for (const tag of ownedDefs.keys()) {
+              delete curLinks[tag];
+            }
+          }
+          const cont = lines.join('\n');
+          const newText = lastToken.raw + trailingRaw + '\n' + (isBq ? cont.replace(other.blockquoteSetextReplace2, '') : stripBlockquoteMarkers(cont, other));
+          state.inBlockquote = true;
+          state.lastToken = tokens[lastTokenIndex - 1];
+          const newToken = isBq ? this.blockquote(newText)! : this.list(newText)!;
+          state.top = top;
+          state.inBlockquote = outerInBlockquote;
+          state.lastToken = outerLastToken;
+          tokens.splice(lastTokenIndex, tokens.length - lastTokenIndex, newToken);
+
+          const replayedLen = lastToken.raw.length + trailingRaw.length;
+          consumedCount = newToken.raw.length > replayedLen
+            ? newText.slice(replayedLen + 1, newToken.raw.length).split('\n').length
+            : 0;
+          const consumed = consumedCount ? lines.slice(0, consumedCount).join('\n') : '';
+          if (consumedCount) {
+            raw += '\n' + consumed;
+          }
+          if (isBq) {
+            text = text.slice(0, text.length - trailingRaw.length - (lastToken as Tokens.Blockquote).text.length) + (newToken as Tokens.Blockquote).text;
+          } else if (consumedCount) {
+            text += '\n' + stripBlockquoteMarkers(consumed, other);
+          }
+        } else if (isList) {
+          // A lazy continuation line has no '>' marker, so it can only continue
+          // an open paragraph or link reference definition inside the list (CommonMark §5.1).
+          const lazyRaw = lines.slice(0, lazyEnd).join('\n');
+          const parent = chain.at(-1) as Tokens.ListItem | Tokens.Blockquote;
+          const pTokens = parent.tokens;
+          const inlineQueue = lexer.inlineQueue;
+          const leaf = tip!.type !== 'def' ? tip as Tokens.Paragraph | Tokens.Text : undefined;
+          const checkbox = leaf?.tokens?.[0]?.type === 'checkbox' ? leaf.tokens[0] : undefined;
+          const prevToken = leaf ? pTokens.at(-2) : undefined;
+          const def = (leaf ? !checkbox && prevToken?.type === 'def' && prevToken : tip) as Tokens.Def | false | undefined;
+          let remText = lazyRaw.replace(other.leadingSpaceTabGlobal, '');
+          let parseDefs = !leaf;
+          let m: Tokens.Def | undefined;
+
+          const matchDef = (head = '') => {
+            const d = remText ? this.def(head + remText) : undefined;
+            if (d?.raw.startsWith(head)) {
+              const len = rtrim(d.raw, '\n').length - head.length;
+              if (len > 0 && (!remText[len] || remText[len] === '\n')) {
+                remText = remText.slice(len + 1);
+                return d;
+              }
+            }
+          };
+
+          if (def && def.title === undefined) {
+            const ext = matchDef(rtrim(def.raw, '\n') + (leaf ? '\n' + leaf.text : '') + '\n');
+            if (ext) {
+              def.raw = ext.raw;
+              def.title = ext.title;
+              const link = curLinks?.[def.tag];
+              if (ownedDefs?.get(def.tag) === def && link && link.title === undefined) {
+                link.title = ext.title;
+              }
+              parseDefs = true;
+            }
+          }
+
+          let queueIdx = leaf?.tokens ? inlineQueue.length - 1 : -1;
+          while (queueIdx >= 0 && inlineQueue[queueIdx].tokens !== leaf!.tokens) {
+            queueIdx--;
+          }
+          if (leaf && !parseDefs && !checkbox && prevToken?.type !== 'checkbox' && leaf.text.includes('[') && (m = matchDef(leaf.text + '\n'))) {
+            parseDefs = true;
+          }
+
+          if (parseDefs) {
+            if (leaf) {
+              pTokens.pop();
+              if (queueIdx !== -1) inlineQueue.splice(queueIdx, 1);
+            }
+            for (; m || (m = matchDef()); m = undefined) {
+              if (curLinks && !curLinks[m.tag]) {
+                curLinks[m.tag] = { href: m.href, title: m.title };
+                trackDef(state.defs, m);
+              }
+              pTokens.push(m);
+            }
+          }
+
+          remText = trimTrailingSpaceTabNewline(remText);
+
+          if (!parseDefs) {
+            const suffix = trailingRaw + '\n' + remText;
+            if (queueIdx !== -1) {
+              inlineQueue[queueIdx].src += suffix;
+            } else {
+              leaf!.tokens = lexer.inline(
+                leaf!.text.slice(checkbox && leaf!.text.startsWith(checkbox.raw) ? checkbox.raw.length : 0) + suffix,
+                checkbox ? [checkbox] : [],
+              );
+            }
+            chain.push(leaf!);
+          } else if (remText) {
+            pTokens.push({
+              type: parent.type === 'blockquote' || parent.loose ? 'paragraph' : 'text',
+              raw: remText,
+              text: remText,
+              tokens: lexer.inline(remText),
+            });
+          }
+
+          tokens.length = lastTokenIndex + 1;
+          for (const c of chain) {
+            c.raw += (c.raw.endsWith('\n') ? '' : trailingRaw + '\n') + lazyRaw;
+            if (c.type !== 'list') {
+              c.text += trailingRaw + '\n' + (c === leaf ? remText : lazyRaw);
+            }
+          }
+
+          raw += '\n' + lazyRaw;
+          text += '\n' + lazyRaw;
+        } else if (lastToken?.type === 'code' || lastToken?.type === 'heading' || lastToken?.type === 'hr' || lastToken?.type === 'html' || lastToken?.type === 'table') {
+          // blockquote continuation cannot be preceded by a code block, heading, hr, html block or table
+          break;
+        } else {
           continue;
+        }
+
+        lines = lines.slice(consumedCount);
+        if (!lines.length || !other.blockquoteStart.test(lines[0])) {
+          break;
         }
       }
 
