@@ -19,11 +19,11 @@ module.exports = [
   // run is entered partway through. A previous-character guard treated that as
   // mid-run and skipped the surplus check, leaving the rest of the run quadratic.
   {
-    markdown: '*a' + '*'.repeat(20000) + 'b*',
-    html: `<p><em>a${'*'.repeat(20000)}b</em></p>`,
+    markdown: '*a' + '*'.repeat(20001) + 'b*',
+    html: `<p><em>a</em>${'*'.repeat(19999)}<em>b</em></p>`,
   },
   {
-    markdown: '*a' + '*'.repeat(20000) + 'b**',
-    html: `<p>*a${'*'.repeat(19998)}<strong>b</strong></p>`,
+    markdown: '*a' + '*'.repeat(20001) + 'b**',
+    html: `<p><em>a</em>${'*'.repeat(19998)}<strong>b</strong></p>`,
   },
 ];
