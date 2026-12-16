@@ -3,6 +3,7 @@ import {
   rtrim,
   splitCells,
   findClosingBracket,
+  findAutolinkEnd,
   expandTabs,
   expandBlockquoteTabs,
   normalizeLabel,
@@ -1293,7 +1294,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       ? runPrevPunct
       : prevChar === '*' || prevChar === '_' || this.rules.inline.punctuation.test(prevChar);
 
-    // _ can't be between two alphanumerics. \p{L}\p{N} includes non-english alphabet/numbers as well
+    // _ can't be between two alphanumerics. \p{L}\p{N} includes non-english alphabet/numbers as well;
+    // \p{M} (Arabic harakat, Indic vowel signs) and \p{Cf} (RLM, LRM, ZWJ) are neither space nor punctuation
     if (match[4] && this.rules.other.unicodeAlphaNumeric.test(prevChar)) return;
 
     const nextChar = match[1] || match[3] || '';
@@ -1536,21 +1538,16 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         href = 'mailto:' + text;
       } else {
         // do extended autolink path validation
-        let prevCapZero;
-        do {
-          prevCapZero = cap[0];
-          cap[0] = this.rules.inline._backpedal.exec(cap[0])?.[0] ?? '';
-        } while (prevCapZero !== cap[0]);
-        text = cap[0];
+        text = cap[0].slice(0, findAutolinkEnd(cap[0]));
         if (cap[1] === 'www.') {
-          href = 'http://' + cap[0];
+          href = 'http://' + text;
         } else {
-          href = cap[0];
+          href = text;
         }
       }
       return {
         type: 'link',
-        raw: cap[0],
+        raw: text,
         text,
         href,
         autolink: true,
