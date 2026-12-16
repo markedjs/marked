@@ -323,6 +323,8 @@ Hooks are methods that hook into some part of marked. The following hooks are av
 
 For `provideLexer` and `provideParser`, Marked passes `true` for `parse()` and `false` for `parseInline()`. Unlike the other hooks, each provider must return a function, and Marked uses only the function returned by the most recently registered provider. To use Marked's built-in behavior, return `Lexer.lex` or `Parser.parse` for block mode and `Lexer.lexInline` or `Parser.parseInline` for inline mode.
 
+When you pass a custom `Hooks` subclass, Marked invokes hooks on that original instance rather than cloning it so private class fields (`#field`) continue to work. Because `this.options` and `this.block` are updated directly on that instance, overlapping parses (such as concurrent async or nested calls) sharing the same subclass instance will overwrite them. For concurrent or nested parsing, create separate `Marked` instances with their own `Hooks` instances, pass a new `Hooks` subclass instance per parse call, or register a plain object with `marked.use({ hooks: { ... } })` (which Marked clones per parse, using closure variables for private state).
+
 **Example:** Set options based on [front-matter](https://www.npmjs.com/package/front-matter)
 
 ```js
