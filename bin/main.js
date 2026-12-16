@@ -36,17 +36,28 @@ export async function main(nodeProcess) {
     const __dirname = dirname(fileURLToPath(import.meta.url));
     const helpText = await readFile(resolve(__dirname, '../man/marked.1.md'), 'utf8');
 
-    await new Promise(res => {
+    const fallback = await new Promise(res => {
       const manProcess = spawn('man', [resolve(__dirname, '../man/marked.1')], options);
-      nodeProcess.on('SIGINT', () => {
+      let failed = false;
+      let interrupted = false;
+      const forwardInterrupt = () => {
+        interrupted = true;
         manProcess.kill('SIGINT');
-      });
+      };
+      nodeProcess.on('SIGINT', forwardInterrupt);
 
       manProcess.on('error', () => {
-        console.log(helpText);
+        failed = true;
       })
-        .on('close', res);
+        .once('close', (code) => {
+          nodeProcess.off('SIGINT', forwardInterrupt);
+          res(!interrupted && (failed || (code !== null && code !== 0)));
+        });
     });
+
+    if (fallback) {
+      console.log(helpText);
+    }
   }
 
   async function version() {
@@ -206,7 +217,8 @@ export async function main(nodeProcess) {
         // try require for json
         markedConfig = require(configFile);
       } catch(err) {
-        if (err.code !== 'ERR_REQUIRE_ESM' && err.code !== 'ERR_REQUIRE_ASYNC_MODULE') {
+        const code = err?.code;
+        if (code !== 'ERR_REQUIRE_ESM' && code !== 'ERR_REQUIRE_ASYNC_MODULE') {
           throw err;
         }
         // must import esm
@@ -263,11 +275,23 @@ export async function main(nodeProcess) {
       }
     }
 
+    const { stdout } = nodeProcess;
     await new Promise((resolve, reject) => {
-      nodeProcess.stdout.write(html + '\n', (err) => {
-        if (err) {
-          reject(err);
+      function onWriteError(err) {
+        if (err.code === 'EPIPE') {
+          resolve();
         } else {
+          reject(err);
+        }
+      }
+
+      // A failed write calls the callback and also emits an 'error' event.
+      stdout.once('error', onWriteError);
+      stdout.write(html + '\n', (err) => {
+        if (err) {
+          onWriteError(err);
+        } else {
+          stdout.off('error', onWriteError);
           resolve();
         }
       });
@@ -313,9 +337,9 @@ export async function main(nodeProcess) {
     await start(nodeProcess.argv.slice(2));
     nodeProcess.exit(0);
   } catch(err) {
-    const message = err.code === 'ENOENT'
+    const message = err?.code === 'ENOENT'
       ? 'marked: ' + err.path + ': No such file or directory'
-      : err.message;
+      : String(err?.message ?? err ?? 'marked: command failed without an error message');
     await new Promise(resolve => {
       nodeProcess.stderr.write(message, resolve);
     });

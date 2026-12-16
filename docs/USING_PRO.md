@@ -251,6 +251,8 @@ The Tokens.* properties can be found [here](https://github.com/markedjs/marked/b
 
 The walkTokens function gets called with every token. Child tokens are called before moving on to sibling tokens. Each token is passed by reference so updates are persisted when passed to the parser. When [`async`](#async) mode is enabled, the return value is awaited. Otherwise the return value is ignored.
 
+Returning a token or an array from `walkTokens` does not replace the current token. To insert, remove, or replace tokens before the walk, use the [`processAllTokens` hook](#hooks).
+
 `marked.use()` can be called multiple times with different `walkTokens` functions. Each function will be called in order, starting with the function that was assigned *last*.
 
 **Example:** Overriding heading tokens to start at h2.
@@ -278,6 +280,30 @@ console.log(marked.parse('# heading 2\n\n## heading 3'));
 <h3>heading 3</h3>
 ```
 
+**Example:** Changing the text of regular links and autolinks.
+
+The default renderer uses a regular link's child tokens for its label. For an autolink such as `<help@example.com>` or a bare GFM URL, it uses the link token's own `text`. Check `token.autolink` as well as `token.type === 'text'` to handle both.
+
+```js
+import { Marked } from 'marked';
+
+const md = new Marked({
+  walkTokens(token) {
+    if (token.type === 'text' || token.autolink) {
+      token.text = token.text.replace('help@example.com', 'Contact us');
+    }
+  }
+});
+
+console.log(md.parseInline('[help@example.com](mailto:help@example.com) or <help@example.com>'));
+```
+
+**Output:**
+
+```html
+<a href="mailto:help@example.com">Contact us</a> or <a href="mailto:help@example.com">Contact us</a>
+```
+
 ***
 
 <h2 id="hooks">Hooks : <code>hooks</code></h2>
@@ -296,6 +322,8 @@ Hooks are methods that hook into some part of marked. The following hooks are av
 `marked.use()` can be called multiple times with different `hooks` functions. Each function will be called in order, starting with the function that was assigned *last*.
 
 For `provideLexer` and `provideParser`, Marked passes `true` for `parse()` and `false` for `parseInline()`. Unlike the other hooks, each provider must return a function, and Marked uses only the function returned by the most recently registered provider. To use Marked's built-in behavior, return `Lexer.lex` or `Parser.parse` for block mode and `Lexer.lexInline` or `Parser.parseInline` for inline mode.
+
+When you pass a custom `Hooks` subclass, Marked invokes hooks on that original instance rather than cloning it so private class fields (`#field`) continue to work. Because `this.options` and `this.block` are updated directly on that instance, overlapping parses (such as concurrent async or nested calls) sharing the same subclass instance will overwrite them. For concurrent or nested parsing, create separate `Marked` instances with their own `Hooks` instances, pass a new `Hooks` subclass instance per parse call, or register a plain object with `marked.use({ hooks: { ... } })` (which Marked clones per parse, using closure variables for private state).
 
 **Example:** Set options based on [front-matter](https://www.npmjs.com/package/front-matter)
 
@@ -399,6 +427,43 @@ console.log(marked.parse(`
 ```html
 <a href="http://example.com">test link</a>
 <p><a href="http://example.com">test link</a></p>
+```
+
+**Example:** Replace one top-level token with multiple tokens
+
+In `processAllTokens`, splice the replacement tokens into the existing list and return it. This keeps properties such as the block token list's reference definitions. The subsequent `walkTokens` callback visits the replacement headings.
+
+```js
+import { Marked } from 'marked';
+
+/** @type {string[]} */
+const headings = [];
+const marked = new Marked({
+  hooks: {
+    processAllTokens(tokens) {
+      const index = tokens.findIndex((token) =>
+        token.type === 'heading' && token.raw.trim() === '## Setup and usage');
+      if (index !== -1) {
+        tokens.splice(index, 1, ...marked.lexer('## Setup\n\n## Usage'));
+      }
+      return tokens;
+    },
+  },
+  walkTokens(token) {
+    if (token.type === 'heading') headings.push(token.text);
+  },
+});
+
+console.log(marked.parse('## Setup and usage', { async: false }).trim());
+console.log(headings.join(', '));
+```
+
+**Output:**
+
+```text
+<h2>Setup</h2>
+<h2>Usage</h2>
+Setup, Usage
 ```
 
 **Example:** Mask underline characters inside Mathjax content delimited by `$`
