@@ -32,6 +32,10 @@ _See ![icon_ [inner][]][icon] here._
 
 *a [\<b x=[inner]> b*][outer] c*
 
+*a [\`foo [inner]\` b*][outer] c*
+
+*a [\\`[inner]` b*][outer] c*
+
 *a [[inner `[x]`] b*][outer] c*
 
 *a [[`code`][] b*][outer] c*

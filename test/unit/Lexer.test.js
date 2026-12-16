@@ -27,6 +27,26 @@ function expectInlineTokens({ md, options, tokens, links = {} }) {
 
 describe('Lexer', () => {
   describe('rules', () => {
+    it('only checks possible HTML tags when looking for nested reference links', () => {
+      const lexer = new Lexer({ gfm: false });
+      const inline = lexer.tokenizer.rules.inline;
+      const tag = new RegExp(inline.tag);
+      const checked = [];
+      tag.exec = (src) => {
+        // Only the nested-link check sees the label without its closing bracket.
+        if (src.endsWith(' [inner] b*')) {
+          checked.push(src);
+        }
+        return inline.tag.exec(src);
+      };
+      lexer.tokenizer.rules.inline = { ...inline, tag };
+
+      const labels = ['<!a <!b', '<!--a< >', '<?a< >', '<![CDATA[x]]< >', '\\<b>', '<b>', '<!-- a <b> -->'];
+      const input = labels.map(label => '*a [' + label + ' [inner] b*][outer] c*').join('\n\n');
+      lexer.lex(input + '\n\n[inner]: /inside\n[outer]: /outside\n');
+      assert.deepStrictEqual(checked, ['<b> [inner] b*', '<!-- a <b> --> [inner] b*']);
+    });
+
     it('should not scan lazy lines after an initial quoted code line', () => {
       const rule = new Lexer().tokenizer.rules.block.blockquote;
       assert.strictEqual(rule.exec('>     y\n    x\n>     y\n')[0], '>     y\n');

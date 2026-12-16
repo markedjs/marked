@@ -11,6 +11,14 @@ function isEscaped(source: string, offset: number): boolean {
   return (offset - start) % 2 !== 0;
 }
 
+// A lone '<' can start HTML containing another '<'. Cache each kind of
+// closing delimiter only when we encounter its opener.
+function missingHtmlCloser(src: string, start: number, closers: number[]): boolean {
+  return (src.startsWith('<!--', start) && (closers[0] ??= src.lastIndexOf('-->')) < start)
+    || (src.startsWith('<?', start) && (closers[1] ??= src.lastIndexOf('?>')) < start)
+    || (src.startsWith('<![CDATA[', start) && (closers[2] ??= src.lastIndexOf(']]>')) < start);
+}
+
 /**
  * Block Lexer
  */
@@ -352,6 +360,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     }
 
     const { link, blockSkip, tag, autolink, reflinkSearch } = this.tokenizer.rules.inline;
+    const lastGt = text.lastIndexOf('>');
+    let closers: number[] | undefined;
     let visible = '';
     let last = 0;
     let match: RegExpExecArray | null;
@@ -361,9 +371,13 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       const start = match.index + (match[2] ? match[2].length : 0);
       if (text.charAt(start) === '<') {
         // As in #maskBlocks, only real tags and autolinks hide brackets.
+        if (start > lastGt || isEscaped(text, start) || (match[0] === '<' && missingHtmlCloser(text, start, closers ??= []))) {
+          blockSkip.lastIndex = start + 1;
+          continue;
+        }
         const rest = text.slice(start);
         const html = tag.exec(rest) || autolink.exec(rest);
-        if (!html || isEscaped(text, start)) {
+        if (!html) {
           blockSkip.lastIndex = start + 1;
           continue;
         }
@@ -378,6 +392,10 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           blockSkip.lastIndex = 0;
           return true;
         }
+      } else if (isEscaped(text, start)) {
+        // An escaped backtick cannot open a code span.
+        blockSkip.lastIndex = start + 1;
+        continue;
       }
       // Brackets in code, tags and inline images do not start nested links.
       if (text.slice(start, blockSkip.lastIndex).includes('[')) {
@@ -771,17 +789,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       const start = match.index + (match[2] ? match[2].length : 0);
       let end = match.index + match[0].length;
       if (src.charAt(start) === '<') {
-        // blockSkip matches a lone `<` when another `<` comes before the next
-        // `>`, so html that holds a `<` is found too. A comment, processing
-        // instruction or CDATA section there needs its own closer further on;
-        // skip the check without one, so unclosed `<!--` runs stay linear.
-        if (match[0] === '<') {
-          closers ??= [originalSrc.lastIndexOf('-->'), originalSrc.lastIndexOf('?>'), originalSrc.lastIndexOf(']]>')];
-        }
-        if (start > lastGt || (closers && match[0] === '<' && (
-          (originalSrc.startsWith('<!--', start) && closers[0] < start)
-          || (originalSrc.startsWith('<?', start) && closers[1] < start)
-          || (originalSrc.startsWith('<![CDATA[', start) && closers[2] < start)))) {
+        if (start > lastGt || (match[0] === '<' && missingHtmlCloser(originalSrc, start, closers ??= []))) {
           blockSkip.lastIndex = start + 1;
           continue;
         }
