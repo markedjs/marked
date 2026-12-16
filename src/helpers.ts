@@ -427,7 +427,7 @@ function buildCloserRunIndex(src: string): CloserRunIndex {
  */
 export function beginInlineCloserScan(tokenizer: object, maskedSrc?: string, tag?: TagCloserHintFrame): void {
   const frame: InlineCloserHintFrame = maskedSrc === undefined ? {} : scanLastPossibleEmStrongDelClosers(maskedSrc);
-  frame.tag = tag;
+  if (tag) frame.tag = tag;
   const stack = inlineCloserHintStacks.get(tokenizer);
   if (stack) {
     stack.push(frame);
