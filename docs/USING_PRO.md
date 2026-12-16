@@ -251,6 +251,8 @@ The Tokens.* properties can be found [here](https://github.com/markedjs/marked/b
 
 The walkTokens function gets called with every token. Child tokens are called before moving on to sibling tokens. Each token is passed by reference so updates are persisted when passed to the parser. When [`async`](#async) mode is enabled, the return value is awaited. Otherwise the return value is ignored.
 
+Returning a token or an array from `walkTokens` does not replace the current token. To insert, remove, or replace tokens before the walk, use the [`processAllTokens` hook](#hooks).
+
 `marked.use()` can be called multiple times with different `walkTokens` functions. Each function will be called in order, starting with the function that was assigned *last*.
 
 **Example:** Overriding heading tokens to start at h2.
@@ -276,6 +278,30 @@ console.log(marked.parse('# heading 2\n\n## heading 3'));
 ```html
 <h2>heading 2</h2>
 <h3>heading 3</h3>
+```
+
+**Example:** Changing the text of regular links and autolinks.
+
+The default renderer uses a regular link's child tokens for its label. For an autolink such as `<help@example.com>` or a bare GFM URL, it uses the link token's own `text`. Check `token.autolink` as well as `token.type === 'text'` to handle both.
+
+```js
+import { Marked } from 'marked';
+
+const md = new Marked({
+  walkTokens(token) {
+    if (token.type === 'text' || token.autolink) {
+      token.text = token.text.replace('help@example.com', 'Contact us');
+    }
+  }
+});
+
+console.log(md.parseInline('[help@example.com](mailto:help@example.com) or <help@example.com>'));
+```
+
+**Output:**
+
+```html
+<a href="mailto:help@example.com">Contact us</a> or <a href="mailto:help@example.com">Contact us</a>
 ```
 
 ***
@@ -399,6 +425,43 @@ console.log(marked.parse(`
 ```html
 <a href="http://example.com">test link</a>
 <p><a href="http://example.com">test link</a></p>
+```
+
+**Example:** Replace one top-level token with multiple tokens
+
+In `processAllTokens`, splice the replacement tokens into the existing list and return it. This keeps properties such as the block token list's reference definitions. The subsequent `walkTokens` callback visits the replacement headings.
+
+```js
+import { Marked } from 'marked';
+
+/** @type {string[]} */
+const headings = [];
+const marked = new Marked({
+  hooks: {
+    processAllTokens(tokens) {
+      const index = tokens.findIndex((token) =>
+        token.type === 'heading' && token.raw.trim() === '## Setup and usage');
+      if (index !== -1) {
+        tokens.splice(index, 1, ...marked.lexer('## Setup\n\n## Usage'));
+      }
+      return tokens;
+    },
+  },
+  walkTokens(token) {
+    if (token.type === 'heading') headings.push(token.text);
+  },
+});
+
+console.log(marked.parse('## Setup and usage', { async: false }).trim());
+console.log(headings.join(', '));
+```
+
+**Output:**
+
+```text
+<h2>Setup</h2>
+<h2>Usage</h2>
+Setup, Usage
 ```
 
 **Example:** Mask underline characters inside Mathjax content delimited by `$`
@@ -696,7 +759,7 @@ The parser takes tokens as input and calls the renderer functions.
 
 <h2 id="extend">Access to Lexer and Parser</h2>
 
-You also have direct access to the lexer and parser if you so desire. The lexer and parser options are the same as passed to `marked.setOptions()` except they have to be full options objects, they don't get merged with the current or default options.
+You can also call the lexer and parser directly. When you omit the options argument, they use the current Marked defaults. If you pass an options object, it replaces those defaults for that call. To override one option while keeping the current defaults, spread `marked.defaults` first: `{ ...marked.defaults, breaks: true }`.
 
 ``` js
 const tokens = marked.lexer(markdown, options);
