@@ -602,6 +602,10 @@ The renderer function has access to the parser in the `this` object, which can b
 **Example:** <a name="custom-extensions-example"></a>Add a custom syntax to generate `<dl>` description lists.
 
 ``` js
+import { Marked } from 'marked';
+
+const marked = new Marked();
+
 const descriptionList = {
   name: 'descriptionList',
   level: 'block',                                     // Is this a block-level or inline-level tokenizer?
@@ -655,11 +659,10 @@ function walkTokens(token) {                        // Post-processing on the co
 }
 marked.use({ extensions: [descriptionList, description], walkTokens });
 
-// EQUIVALENT TO:
-
-marked.use({ extensions: [descriptionList] });
-marked.use({ extensions: [description]     });
-marked.use({ walkTokens })
+// These three calls are equivalent to the single call above.
+// marked.use({ extensions: [descriptionList] });
+// marked.use({ extensions: [description] });
+// marked.use({ walkTokens });
 
 console.log(marked.parse('A Description List:\n'
                  + ':   Topic 1   :  Description 1\n'
