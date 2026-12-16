@@ -779,7 +779,23 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // Mask out reflinks
     if (this.tokens.links && src.includes('[')) {
       const reflinkSearch = this.tokenizer.rules.inline.reflinkSearch;
-      const maskReflink = (match0: string): string => {
+      const maskReflink = (match0: string, ...args: unknown[]): string => {
+        // An escaped opening bracket never starts a link, so the emphasis
+        // inside it still applies (`\[*foo*]` with a `*foo*` definition is
+        // `[<em>foo</em>]`, not a masked span). Count the backslashes before
+        // the bracket: an odd run escapes it, an even run is literal text
+        // before a real link. For an image the bracket follows the `!`, so
+        // an escaped `!` still leaves a real link to mask.
+        const offset = args.at(-2) as number;
+        const str = args.at(-1) as string;
+        const bracketIndex = offset + (match0.charAt(0) === '!' ? 1 : 0);
+        let backslashes = 0;
+        while (str[bracketIndex - backslashes - 1] === '\\') {
+          backslashes++;
+        }
+        if (backslashes % 2 === 1) {
+          return match0;
+        }
         const refStart = match0.lastIndexOf('[');
         if (!Object.hasOwn(this.tokens.links, normalizeLabel(match0.slice(refStart + 1, -1), this.options.pedantic))) {
           return match0;
