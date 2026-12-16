@@ -106,6 +106,59 @@ describe('marked unit', () => {
 
       assert.strictEqual(marked.parse('- a\n  [foo]: /url\n\n  b\n  ===\n'), '<ul>\n<li>a\n[foo]: /url\n<h1>b</h1>\n</li>\n</ul>\n');
     });
+
+    it('should still match setext heading after custom html tokenizer returns undefined', () => {
+      marked.use({
+        tokenizer: {
+          html() {
+            return undefined;
+          },
+        },
+      });
+      const html = marked.parse('- a\n  <div\n  b\n  ===\n');
+      assert.strictEqual(html, '<ul>\n<li>a\n&lt;div<h1>b</h1>\n</li>\n</ul>\n');
+    });
+
+    it('should still match setext heading after custom multi-line text tokenizer', () => {
+      marked.use({
+        tokenizer: {
+          text(src) {
+            const match = /^[^\n]+\n# h\n/.exec(src);
+            if (match) {
+              return {
+                type: 'text',
+                raw: match[0],
+                text: match[0],
+                tokens: this.lexer.inline(match[0]),
+              };
+            }
+            return false;
+          },
+        },
+      });
+      const html = marked.parse('- a\n  x\n  # h\n  b\n  ===\n');
+      assert.strictEqual(html, '<ul>\n<li>a\nx\n# h\n<h1>b</h1>\n</li>\n</ul>\n');
+    });
+
+    it('should still match setext heading after custom block tokenizer returns text token', () => {
+      marked.use({
+        tokenizer: {
+          heading(src) {
+            if (src.startsWith('# h\n')) {
+              return {
+                type: 'text',
+                raw: '# h\n',
+                text: '# h',
+                tokens: this.lexer.inline('# h'),
+              };
+            }
+            return false;
+          },
+        },
+      });
+      const html = marked.parse('- a\n  # h\n  b\n  ===\n');
+      assert.strictEqual(html, '<ul>\n<li>a# h<h1>b</h1>\n</li>\n</ul>\n');
+    });
   });
 
   describe('fenced code info string whitespace', () => {
@@ -1128,59 +1181,6 @@ used extension2 walked</p>
       const html = marked.parse('text');
       assert.strictEqual(extension.tokenizer.paragraph.mock.calls[0].arguments[0], 'text');
       assert.strictEqual(html, '<p>extension</p>\n');
-    });
-
-    it('should still match setext heading after custom html tokenizer returns undefined', () => {
-      marked.use({
-        tokenizer: {
-          html() {
-            return undefined;
-          },
-        },
-      });
-      const html = marked.parse('- a\n  <div\n  b\n  ===\n');
-      assert.strictEqual(html, '<ul>\n<li>a\n&lt;div<h1>b</h1>\n</li>\n</ul>\n');
-    });
-
-    it('should still match setext heading after custom multi-line text tokenizer', () => {
-      marked.use({
-        tokenizer: {
-          text(src) {
-            const match = /^[^\n]+\n# h\n/.exec(src);
-            if (match) {
-              return {
-                type: 'text',
-                raw: match[0],
-                text: match[0],
-                tokens: this.lexer.inline(match[0]),
-              };
-            }
-            return false;
-          },
-        },
-      });
-      const html = marked.parse('- a\n  x\n  # h\n  b\n  ===\n');
-      assert.strictEqual(html, '<ul>\n<li>a\nx\n# h\n<h1>b</h1>\n</li>\n</ul>\n');
-    });
-
-    it('should still match setext heading after custom block tokenizer returns text token', () => {
-      marked.use({
-        tokenizer: {
-          heading(src) {
-            if (src.startsWith('# h\n')) {
-              return {
-                type: 'text',
-                raw: '# h\n',
-                text: '# h',
-                tokens: this.lexer.inline('# h'),
-              };
-            }
-            return false;
-          },
-        },
-      });
-      const html = marked.parse('- a\n  # h\n  b\n  ===\n');
-      assert.strictEqual(html, '<ul>\n<li>a# h<h1>b</h1>\n</li>\n</ul>\n');
     });
 
     it('should use walkTokens', () => {

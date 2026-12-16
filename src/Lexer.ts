@@ -32,9 +32,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   inlineQueue: { src: string, tokens: Token[] }[];
 
   tokenizer: _Tokenizer<ParserOutput, RendererOutput>;
-  private useLheadingSkip: boolean;
-  private lheadingLineInterrupt: RegExp;
-  private lheadingContInterrupt: RegExp;
+  #useLheadingSkip: boolean | undefined;
 
   constructor(options?: MarkedOptions<ParserOutput, RendererOutput>) {
     // TokensList cannot be created in one go
@@ -73,17 +71,6 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
     }
     this.tokenizer.rules = rules;
-    this.useLheadingSkip = !this.options.pedantic
-      && this.tokenizer.lheading === _Tokenizer.prototype.lheading
-      && this.tokenizer.space === _Tokenizer.prototype.space
-      && this.tokenizer.code === _Tokenizer.prototype.code
-      && this.tokenizer.hr === _Tokenizer.prototype.hr
-      && this.tokenizer.list === _Tokenizer.prototype.list
-      && this.tokenizer.html === _Tokenizer.prototype.html
-      && this.tokenizer.def === _Tokenizer.prototype.def
-      && this.tokenizer.text === _Tokenizer.prototype.text;
-    this.lheadingLineInterrupt = this.options.gfm ? other.lheadingLineInterruptGfm : other.lheadingLineInterrupt;
-    this.lheadingContInterrupt = this.options.gfm ? other.lheadingContInterruptGfm : other.lheadingContInterrupt;
   }
 
   /**
@@ -202,7 +189,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           lastToken.raw += (lastToken.raw.endsWith('\n') ? '' : '\n') + token.raw;
           lastToken.text += '\n' + token.text;
           this.inlineQueue.at(-1)!.src = lastToken.text;
-          if (lheadingBlocked && this.lheadingContInterrupt.test('\n' + token.raw)) {
+          if (lheadingBlocked && (this.options.gfm ? other.lheadingContInterruptGfm : other.lheadingContInterrupt).test('\n' + token.raw)) {
             lheadingBlocked = false;
           }
         } else {
@@ -268,7 +255,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           lastToken.raw += (lastToken.raw.endsWith('\n') ? '' : '\n') + token.raw;
           lastToken.text += '\n' + token.raw;
           this.inlineQueue.at(-1)!.src = lastToken.text;
-          if (lheadingBlocked && token.raw.includes('\n') && this.lheadingContInterrupt.test(token.raw)) {
+          if (lheadingBlocked && token.raw.includes('\n') && (this.options.gfm ? other.lheadingContInterruptGfm : other.lheadingContInterrupt).test(token.raw)) {
             lheadingBlocked = false;
           }
         } else {
@@ -341,15 +328,28 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       // text
       if (token = this.tokenizer.text(src)) {
         src = src.substring(token.raw.length);
-        if (this.useLheadingSkip && src.indexOf('\n', 1) !== -1) {
-          if (lheadingBlocked) {
-            if (this.lheadingLineInterrupt.test(token.raw) || (this.options.gfm && token.raw.includes('\n') && this.lheadingContInterrupt.test(token.raw))) {
-              lheadingBlocked = false;
+        if (src.indexOf('\n', 1) !== -1) {
+          this.#useLheadingSkip ??= !this.options.pedantic
+            && this.tokenizer.lheading === _Tokenizer.prototype.lheading
+            && this.tokenizer.space === _Tokenizer.prototype.space
+            && this.tokenizer.code === _Tokenizer.prototype.code
+            && this.tokenizer.hr === _Tokenizer.prototype.hr
+            && this.tokenizer.list === _Tokenizer.prototype.list
+            && this.tokenizer.html === _Tokenizer.prototype.html
+            && this.tokenizer.def === _Tokenizer.prototype.def
+            && this.tokenizer.text === _Tokenizer.prototype.text;
+          if (this.#useLheadingSkip) {
+            const lineInterrupt = this.options.gfm ? other.lheadingLineInterruptGfm : other.lheadingLineInterrupt;
+            const contInterrupt = this.options.gfm ? other.lheadingContInterruptGfm : other.lheadingContInterrupt;
+            if (lheadingBlocked) {
+              if (lineInterrupt.test(token.raw) || (this.options.gfm && token.raw.includes('\n') && contInterrupt.test(token.raw))) {
+                lheadingBlocked = false;
+              }
+            } else if (!other.lheadingStartBlocker.test(token.raw)
+              && !lineInterrupt.test(token.raw)
+              && !(this.options.gfm && token.raw.includes('\n') && contInterrupt.test(token.raw))) {
+              lheadingBlocked = true;
             }
-          } else if (!other.lheadingStartBlocker.test(token.raw)
-            && !this.lheadingLineInterrupt.test(token.raw)
-            && !(this.options.gfm && token.raw.includes('\n') && this.lheadingContInterrupt.test(token.raw))) {
-            lheadingBlocked = true;
           }
         }
         const lastToken = tokens.at(-1);
