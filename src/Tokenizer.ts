@@ -124,27 +124,71 @@ function indentCodeCompensation(raw: string, text: string, rules: Rules, canExpa
     .join('\n');
 }
 
-// The code fence left open after a line of a list item: '' if none, or '?' once the item
-// holds a nested container or HTML, where a fence-like line may not be a fence
-function trackFence(fence: string, line: string, rules: Rules) {
-  if (fence === '?') {
-    return fence;
+// The block a list item's own lines leave open, to tell whether a lazy line can continue it
+interface ItemBlockState {
+  // code fence left open, or '' if none
+  fence: string;
+  // end condition of the html block left open, or null if none
+  html: RegExp | null;
+  // whether the last line was paragraph text
+  paragraph: boolean;
+  // set once the item holds a nested container, whose blocks are not tracked
+  unsure: boolean;
+}
+
+// Update state with the next line of a list item, its item indentation removed
+function trackItemBlock(state: ItemBlockState, line: string, rules: Rules) {
+  if (state.unsure) {
+    return;
   }
-  if (fence) {
+  if (state.fence) {
     const cap = rules.other.blockquoteFenceClose.exec(line);
-    return cap && cap[1][0] === fence[0] && cap[1].length >= fence.length ? '' : fence;
+    if (cap && cap[1][0] === state.fence[0] && cap[1].length >= state.fence.length) {
+      state.fence = '';
+    }
+    return;
   }
-  let i = 0;
-  while (i < 3 && line[i] === ' ') {
-    i++;
+  const blank = rules.other.blankLine.test(line);
+  if (state.html) {
+    if (state.html === rules.other.blankLine ? blank : state.html.test(line)) {
+      state.html = null;
+    }
+    return;
   }
-  if (line[i] === '<' || rules.other.blockquoteStart.test(line) || rules.other.blockquoteListItemStart.test(line)) {
-    return '?';
+  if (blank) {
+    state.paragraph = false;
+    return;
   }
-  if (line[i] !== '`' && line[i] !== '~') {
-    return '';
+  const indent = line.search(rules.other.nonSpaceChar);
+  if (indent >= 4) {
+    // indented code, or paragraph text if it continues a paragraph
+    return;
   }
-  return rules.other.blockquoteFenceOpen.exec(line)?.[1] ?? '';
+  const first = line[indent];
+  if (((first === '-' || first === '_' || first === '*') && rules.block.hr.test(line))
+    || (state.paragraph && rules.other.listSetextUnderline.test(line))) {
+    state.paragraph = false;
+    return;
+  }
+  if (first === '>' || (state.paragraph ? rules.other.listInterruptsParagraph : rules.other.blockquoteListItemStart).test(line)) {
+    state.unsure = true;
+    return;
+  }
+  let html = false;
+  if (first === '<') {
+    const start = rules.other.listHtmlBlockStart.exec(line);
+    if (start) {
+      const end = rules.other.listHtmlBlockEnds[start.slice(1).findIndex(Boolean)];
+      state.html = end.test(line) ? null : end;
+      html = true;
+    } else if (rules.other.htmlBeginRegex(4).test(line) || (!state.paragraph && rules.block.html.test(line))) {
+      state.html = rules.other.blankLine;
+      html = true;
+    }
+  } else if (first === '`' || first === '~') {
+    state.fence = rules.other.blockquoteFenceOpen.exec(line)?.[1] ?? '';
+  }
+  state.paragraph = !html && !state.fence && !(first === '#' && rules.block.heading.test(line));
 }
 
 // Drop the list item and blockquote markers that open nested blocks at the start of a line
@@ -587,9 +631,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           let textPad = 0;
           // Where the lines of itemContents not yet checked for textCol start
           let textChecked = 0;
-          // Code fence the item's lines leave open (see trackFence), and where its unchecked lines start
-          let fence = '';
-          let fenceChecked = 0;
+          // Code fence or html block the item's lines leave open, and where its unchecked lines start
+          const blockState: ItemBlockState = { fence: '', html: null, paragraph: false, unsure: false };
+          let blockChecked = 0;
 
           // Check if following lines should be included in List Item
           while (src) {
@@ -644,13 +688,13 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 break;
               }
 
-              // Only paragraph text has lazy continuation lines, so a line inside an open code fence ends the item
-              if (!this.options.pedantic && !lineIsLazy && fence !== '?') {
-                for (const added of itemContents.slice(fenceChecked).split('\n')) {
-                  fence = trackFence(fence, added, this.rules);
+              // Only paragraph text has lazy continuation lines, so a line inside an open code fence or html block ends the item
+              if (!this.options.pedantic && !lineIsLazy && !blockState.unsure) {
+                for (const added of itemContents.slice(blockChecked).split('\n')) {
+                  trackItemBlock(blockState, added, this.rules);
                 }
-                fenceChecked = itemContents.length + 1;
-                if (fence && fence !== '?') {
+                blockChecked = itemContents.length + 1;
+                if (blockState.html || blockState.fence) {
                   break;
                 }
               }
@@ -755,7 +799,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               itemContents += '\n' + continuation;
               textChecked = itemContents.length + 1;
               // a lazy line is paragraph text, so it can not open a fence or a container
-              fenceChecked = textChecked;
+              blockChecked = textChecked;
+              blockState.paragraph = true;
               lineIsLazy = true;
             }
 

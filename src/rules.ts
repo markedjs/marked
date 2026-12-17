@@ -127,6 +127,10 @@ export const other = {
   blockquoteBeginRegex: cachedIndentRegex((indent: number) => new RegExp(`^ {0,${indent}}>`)),
   // list item and blockquote markers that open nested blocks at the start of a line, as in `- > # heading`
   nestedContainerMarkers: /^(?: {0,3}(?:(?:[*+-]|\d{1,9}[.)])[ \t]+|>[ \t]?))+/,
+  // html block types 1 to 5 by their start condition, each ended by the matching listHtmlBlockEnds entry;
+  // types 6 and 7 end at a blank line instead
+  listHtmlBlockStart: /^ {0,3}(?:(<(?:script|pre|style|textarea)(?:[\s>]|$))|(<!--)|(<\?)|(<![A-Za-z])|(<!\[CDATA\[))/i,
+  listHtmlBlockEnds: [/<\/(?:script|pre|style|textarea)>/i, /-->/, /\?>/, />/, /\]\]>/],
   // text that might start a block other than a paragraph (or a table) once its indentation is removed
   listTextInterrupt: /^(?:[><]|#{1,6}(?:[ \t]|$)|```|~~~|(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)|(?:=+|-+)[ \t]*$|(?:[-*_][ \t]*){3,}$)|\|/,
 };
