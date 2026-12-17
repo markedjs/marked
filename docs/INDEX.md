@@ -96,7 +96,7 @@ By default the marked cli will look for a config file in your home directory in 
 
 echo '{ "breaks": true }' > config.json
 
-$ marked -s 'line1\nline2' -c config.json
+$ printf 'line1\nline2\n' | marked -c config.json
 <p>line1<br>line2</p>
 ```
 
@@ -162,6 +162,7 @@ We actively support the usability of Marked in super-fast markdown transformatio
 | [Homebrewery](https://homebrewery.naturalcrit.com/)             | The Homebrewery is a tool for making authentic looking D&D content using Markdown. It is distributed under the terms of the MIT.             |
 | [marked_reader](https://github.com/CNOCTAVE/marked_reader)          | marked_reader is an open source Markdown reader packed by Electron. |
 | [AtlasDocs](https://atlasdocs.io/en/markdown-to-html)             | Free document tools that run entirely in the browser; uses Marked to turn Markdown into HTML, PDF and DOCX without uploading files. |
+| [markdownview](https://markdownview.net/)             | Free online Markdown viewer that runs in the browser; uses Marked to render .md files with a live preview and to convert Markdown to PDF, PNG and plain text. |
 
 <h2 id="security">Security</h2>
 

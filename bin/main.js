@@ -36,17 +36,28 @@ export async function main(nodeProcess) {
     const __dirname = dirname(fileURLToPath(import.meta.url));
     const helpText = await readFile(resolve(__dirname, '../man/marked.1.md'), 'utf8');
 
-    await new Promise(res => {
+    const fallback = await new Promise(res => {
       const manProcess = spawn('man', [resolve(__dirname, '../man/marked.1')], options);
-      nodeProcess.on('SIGINT', () => {
+      let failed = false;
+      let interrupted = false;
+      const forwardInterrupt = () => {
+        interrupted = true;
         manProcess.kill('SIGINT');
-      });
+      };
+      nodeProcess.on('SIGINT', forwardInterrupt);
 
       manProcess.on('error', () => {
-        console.log(helpText);
+        failed = true;
       })
-        .on('close', res);
+        .once('close', (code) => {
+          nodeProcess.off('SIGINT', forwardInterrupt);
+          res(!interrupted && (failed || (code !== null && code !== 0)));
+        });
     });
+
+    if (fallback) {
+      console.log(helpText);
+    }
   }
 
   async function version() {
@@ -68,18 +79,20 @@ export async function main(nodeProcess) {
     let config;
     let opt;
     let noclobber;
+    let argValue;
 
     function getArg() {
       let arg = argv.shift();
+      argValue = undefined;
 
       if (arg.indexOf('--') === 0) {
         // e.g. --opt
-        arg = arg.split('=');
-        if (arg.length > 1) {
+        const eqIndex = arg.indexOf('=');
+        if (eqIndex !== -1) {
           // e.g. --opt=val
-          argv.unshift(arg.slice(1).join('='));
+          argValue = arg.slice(eqIndex + 1);
+          arg = arg.slice(0, eqIndex);
         }
-        arg = arg[0];
       } else if (arg[0] === '-') {
         if (arg.length > 2) {
           // e.g. -abc
@@ -97,20 +110,42 @@ export async function main(nodeProcess) {
       return arg;
     }
 
+    function getOptionValue(option) {
+      if (argValue !== undefined) {
+        return argValue;
+      }
+      if (argv.length === 0) {
+        throw new Error(`marked: option '${option}' requires an argument`);
+      }
+      return argv.shift();
+    }
+
+    function getFileOptionValue(option) {
+      const value = getOptionValue(option);
+      if (value === '') {
+        throw new Error(`marked: option '${option}' requires a non-empty file path`);
+      }
+      return value;
+    }
+
     while (argv.length) {
+      if (argv[0] === '--') {
+        files.push(...argv.slice(1));
+        break;
+      }
       arg = getArg();
       switch (arg) {
         case '-o':
         case '--output':
-          output = argv.shift();
+          output = getFileOptionValue(arg);
           break;
         case '-i':
         case '--input':
-          input = argv.shift();
+          input = getFileOptionValue(arg);
           break;
         case '-s':
         case '--string':
-          string = argv.shift();
+          string = getOptionValue(arg);
           break;
         case '-t':
         case '--tokens':
@@ -118,7 +153,7 @@ export async function main(nodeProcess) {
           break;
         case '-c':
         case '--config':
-          config = argv.shift();
+          config = getFileOptionValue(arg);
           break;
         case '-n':
         case '--no-clobber':
@@ -133,17 +168,19 @@ export async function main(nodeProcess) {
         default:
           if (arg.indexOf('--') === 0) {
             opt = camelize(arg.replace(/^--(no-)?/, ''));
-            if (!(opt in marked.defaults)) {
+            if (!Object.hasOwn(marked.defaults, opt)) {
               continue;
             }
             if (arg.indexOf('--no-') === 0) {
               cliOptions[opt] = typeof marked.defaults[opt] !== 'boolean'
                 ? null
                 : false;
+            } else if (typeof marked.defaults[opt] === 'boolean') {
+              cliOptions[opt] = argValue === undefined
+                ? true
+                : argValue !== 'false';
             } else {
-              cliOptions[opt] = typeof marked.defaults[opt] !== 'boolean'
-                ? argv.shift()
-                : true;
+              cliOptions[opt] = getOptionValue(arg);
             }
           } else {
             files.push(arg);
@@ -180,7 +217,8 @@ export async function main(nodeProcess) {
         // try require for json
         markedConfig = require(configFile);
       } catch(err) {
-        if (err.code !== 'ERR_REQUIRE_ESM' && err.code !== 'ERR_REQUIRE_ASYNC_MODULE') {
+        const code = err?.code;
+        if (code !== 'ERR_REQUIRE_ESM' && code !== 'ERR_REQUIRE_ASYNC_MODULE') {
           throw err;
         }
         // must import esm
@@ -237,7 +275,27 @@ export async function main(nodeProcess) {
       }
     }
 
-    nodeProcess.stdout.write(html + '\n');
+    const { stdout } = nodeProcess;
+    await new Promise((resolve, reject) => {
+      function onWriteError(err) {
+        if (err.code === 'EPIPE') {
+          resolve();
+        } else {
+          reject(err);
+        }
+      }
+
+      // A failed write calls the callback and also emits an 'error' event.
+      stdout.once('error', onWriteError);
+      stdout.write(html + '\n', (err) => {
+        if (err) {
+          onWriteError(err);
+        } else {
+          stdout.off('error', onWriteError);
+          resolve();
+        }
+      });
+    });
   }
 
   /**
@@ -279,11 +337,12 @@ export async function main(nodeProcess) {
     await start(nodeProcess.argv.slice(2));
     nodeProcess.exit(0);
   } catch(err) {
-    if (err.code === 'ENOENT') {
-      nodeProcess.stderr.write('marked: ' + err.path + ': No such file or directory');
-    } else {
-      nodeProcess.stderr.write(err.message);
-    }
+    const message = err?.code === 'ENOENT'
+      ? 'marked: ' + err.path + ': No such file or directory'
+      : String(err?.message ?? err ?? 'marked: command failed without an error message');
+    await new Promise(resolve => {
+      nodeProcess.stderr.write(message, resolve);
+    });
     return nodeProcess.exit(1);
   }
 }

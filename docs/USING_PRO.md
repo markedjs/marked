@@ -47,7 +47,7 @@ You can also supply multiple `extension` objects at once.
 ```js
 marked.use(myExtension, extension2, extension3);
 
-\\ EQUIVALENT TO:
+// EQUIVALENT TO:
 
 marked.use(myExtension);
 marked.use(extension2);
@@ -144,6 +144,7 @@ marked.use({
 - <code>**code**(token: *Tokens.Code*): *string*</code>
 - <code>**blockquote**(token: *Tokens.Blockquote*): *string*</code>
 - <code>**html**(token: *Tokens.HTML | Tokens.Tag*): *string*</code>
+- <code>**def**(token: *Tokens.Def*): *string*</code>
 - <code>**heading**(token: *Tokens.Heading*): *string*</code>
 - <code>**hr**(token: *Tokens.Hr*): *string*</code>
 - <code>**list**(token: *Tokens.List*): *string*</code>
@@ -237,7 +238,7 @@ console.log(marked.parse('$ latex code $\n\n` other code `'));
 - <code>**emStrong**(src: *string*, maskedSrc: *string*, prevChar: *string*): *Tokens.Em | Tokens.Strong*</code>
 - <code>**codespan**(src: *string*): *Tokens.Codespan*</code>
 - <code>**br**(src: *string*): *Tokens.Br*</code>
-- <code>**del**(src: *string*): *Tokens.Del*</code>
+- <code>**del**(src: *string*, maskedSrc: *string*, prevChar: *string*): *Tokens.Del*</code>
 - <code>**autolink**(src: *string*): *Tokens.Link*</code>
 - <code>**url**(src: *string*): *Tokens.Link*</code>
 - <code>**inlineText**(src: *string*): *Tokens.Text*</code>
@@ -249,6 +250,8 @@ The Tokens.* properties can be found [here](https://github.com/markedjs/marked/b
 <h2 id="walk-tokens">Walk Tokens : <code>walkTokens</code></h2>
 
 The walkTokens function gets called with every token. Child tokens are called before moving on to sibling tokens. Each token is passed by reference so updates are persisted when passed to the parser. When [`async`](#async) mode is enabled, the return value is awaited. Otherwise the return value is ignored.
+
+Returning a token or an array from `walkTokens` does not replace the current token. To insert, remove, or replace tokens before the walk, use the [`processAllTokens` hook](#hooks).
 
 `marked.use()` can be called multiple times with different `walkTokens` functions. Each function will be called in order, starting with the function that was assigned *last*.
 
@@ -273,8 +276,32 @@ console.log(marked.parse('# heading 2\n\n## heading 3'));
 **Output:**
 
 ```html
-<h2 id="heading-2">heading 2</h2>
-<h3 id="heading-3">heading 3</h3>
+<h2>heading 2</h2>
+<h3>heading 3</h3>
+```
+
+**Example:** Changing the text of regular links and autolinks.
+
+The default renderer uses a regular link's child tokens for its label. For an autolink such as `<help@example.com>` or a bare GFM URL, it uses the link token's own `text`. Check `token.autolink` as well as `token.type === 'text'` to handle both.
+
+```js
+import { Marked } from 'marked';
+
+const md = new Marked({
+  walkTokens(token) {
+    if (token.type === 'text' || token.autolink) {
+      token.text = token.text.replace('help@example.com', 'Contact us');
+    }
+  }
+});
+
+console.log(md.parseInline('[help@example.com](mailto:help@example.com) or <help@example.com>'));
+```
+
+**Output:**
+
+```html
+<a href="mailto:help@example.com">Contact us</a> or <a href="mailto:help@example.com">Contact us</a>
 ```
 
 ***
@@ -289,10 +316,14 @@ Hooks are methods that hook into some part of marked. The following hooks are av
 | `postprocess(html: string): string` | Process html after marked has finished parsing. |
 | `processAllTokens(tokens: Token[]): Token[]` | Process all tokens before walk tokens. |
 | `emStrongMask(src: string): string` | Mask part of the content that should not be interpreted as Markdown em/strong delimiters. |
-| `provideLexer(): (src: string, options?: MarkedOptions) => Token[]` | Provide function to tokenize markdown. |
-| `provideParser(): (tokens: Token[], options?: MarkedOptions) => string` | Provide function to parse tokens. |
+| `provideLexer(block?: boolean): (src: string, options?: MarkedOptions) => Token[]` | Provide the function that tokenizes Markdown. |
+| `provideParser(block?: boolean): (tokens: Token[], options?: MarkedOptions) => ParserOutput` | Provide the function that parses tokens. |
 
 `marked.use()` can be called multiple times with different `hooks` functions. Each function will be called in order, starting with the function that was assigned *last*.
+
+For `provideLexer` and `provideParser`, Marked passes `true` for `parse()` and `false` for `parseInline()`. Unlike the other hooks, each provider must return a function, and Marked uses only the function returned by the most recently registered provider. To use Marked's built-in behavior, return `Lexer.lex` or `Parser.parse` for block mode and `Lexer.lexInline` or `Parser.parseInline` for inline mode.
+
+When you pass a custom `Hooks` subclass, Marked invokes hooks on that original instance rather than cloning it so private class fields (`#field`) continue to work. Because `this.options` and `this.block` are updated directly on that instance, overlapping parses (such as concurrent async or nested calls) sharing the same subclass instance will overwrite them. For concurrent or nested parsing, create separate `Marked` instances with their own `Hooks` instances, pass a new `Hooks` subclass instance per parse call, or register a plain object with `marked.use({ hooks: { ... } })` (which Marked clones per parse, using closure variables for private state).
 
 **Example:** Set options based on [front-matter](https://www.npmjs.com/package/front-matter)
 
@@ -362,17 +393,19 @@ import { marked, Lexer } from 'marked';
 
 let refLinks = {};
 
-// Override function
 function processAllTokens(tokens) {
-  refLinks = tokens.links;
+  // Inline tokens have no links map. Keep the definitions from block parsing.
+  if ('links' in tokens) {
+    refLinks = tokens.links;
+  }
   return tokens;
 }
 
-function provideLexer(src, options) {
+function provideLexer(block) {
   return (src, options) => {
     const lexer = new Lexer(options);
     lexer.tokens.links = refLinks;
-    return this.block ? lexer.lex(src) : lexer.inlineTokens(src);
+    return block ? lexer.lex(src) : lexer.inlineTokens(src);
   };
 }
 
@@ -383,6 +416,7 @@ marked.parse(`
 [test]: http://example.com
 `);
 
+console.log(marked.parseInline('[test link][test]'));
 console.log(marked.parse(`
 [test link][test]
 `));
@@ -391,7 +425,45 @@ console.log(marked.parse(`
 **Output:**
 
 ```html
+<a href="http://example.com">test link</a>
 <p><a href="http://example.com">test link</a></p>
+```
+
+**Example:** Replace one top-level token with multiple tokens
+
+In `processAllTokens`, splice the replacement tokens into the existing list and return it. This keeps properties such as the block token list's reference definitions. The subsequent `walkTokens` callback visits the replacement headings.
+
+```js
+import { Marked } from 'marked';
+
+/** @type {string[]} */
+const headings = [];
+const marked = new Marked({
+  hooks: {
+    processAllTokens(tokens) {
+      const index = tokens.findIndex((token) =>
+        token.type === 'heading' && token.raw.trim() === '## Setup and usage');
+      if (index !== -1) {
+        tokens.splice(index, 1, ...marked.lexer('## Setup\n\n## Usage'));
+      }
+      return tokens;
+    },
+  },
+  walkTokens(token) {
+    if (token.type === 'heading') headings.push(token.text);
+  },
+});
+
+console.log(marked.parse('## Setup and usage', { async: false }).trim());
+console.log(headings.join(', '));
+```
+
+**Output:**
+
+```text
+<h2>Setup</h2>
+<h2>Usage</h2>
+Setup, Usage
 ```
 
 **Example:** Mask underline characters inside Mathjax content delimited by `$`
@@ -415,6 +487,38 @@ console.log(marked.parse(`_The formula is $a_ b=c_ d$._`));
 <p><em>The formula is $a_ b=c_ d$.</em></p>
 ```
 
+**Example:** Return HTML paired with each top-level token
+
+```js
+import { Marked, Parser } from 'marked';
+
+const marked = new Marked({
+  hooks: {
+    provideParser(block) {
+      if (!block) return Parser.parseInline;
+
+      return (tokens, options) => {
+        const parser = new Parser(options);
+        return tokens.map((token) => ({
+          type: token.type,
+          html: parser.parse([token]),
+        }));
+      };
+    },
+  },
+});
+
+console.log(marked.parse('# Title'));
+console.log(marked.parseInline('**bold**'));
+```
+
+**Output:**
+
+```text
+[ { type: 'heading', html: '<h1>Title</h1>\n' } ]
+<strong>bold</strong>
+```
+
 ***
 
 <h2 id="extensions">Custom Extensions : <code>extensions</code></h2>
@@ -425,7 +529,7 @@ You may supply an `extensions` array to the `options` object. This array can con
 <dt><code><strong>name</strong></code></dt>
 <dd>A string used to identify the token that will be handled by this extension.
 
-If the name matches an existing extension name, or an existing method in the tokenizer/renderer methods listed above, they will override the previously assigned behavior, with priority on the extension that was assigned **last**. An extension can return `false` to fall back to the previous behavior.</dd>
+Renderer extensions for the same token name are tried in reverse registration order. Returning `false` passes the token to the previous renderer, or to the built-in renderer if the token has one.</dd>
 
 <dt><code><strong>level</strong></code></dt>
 <dd>A string to determine when to run the extension tokenizer. Must be equal to 'block' or 'inline'.
@@ -437,10 +541,14 @@ An **inline-level** extension will be handled inside each block-level token, bef
 <dt><code><strong>start</strong>(<i>string</i> src)</code></dt>
 <dd>A function that returns the index of the next potential start of the custom token.
 
-The index can be the result of a <code>src.match().index</code>, or even a simple <code>src.indexOf()</code>. Marked will use this function to ensure that it does not skip over any text that should be part of the custom token.</dd>
+The index can come from a match's <code>index</code> property or from <code>src.indexOf()</code>. Return <code>-1</code> or <code>undefined</code> if there is no match.
+
+<code>start</code> is a hint for where to stop consuming a paragraph (for block extensions) or plain text (for inline extensions) so Marked can try the extension tokenizer. It does not split other built-in tokens, such as fenced code blocks or inline code spans.</dd>
 
 <dt><code><strong>tokenizer</strong>(<i>string</i> src, <i>array</i> tokens)</code></dt>
 <dd>A function that reads string of Markdown text and returns a generated token. The token pattern should be found at the beginning of the <code>src</code> string. Accordingly, if using a Regular Expression to detect a token, it should be anchored to the string start (`^`). The <code>tokens</code> parameter contains the array of tokens that have been generated by the lexer up to that point, and can be used to access the previous token, for instance.
+
+At each level, Marked tries custom tokenizers in reverse registration order, even when their names differ. The first one that returns a token wins. Return nothing to let Marked try the next tokenizer.
 
 The return value should be an object with the following parameters:
 
@@ -494,6 +602,10 @@ The renderer function has access to the parser in the `this` object, which can b
 **Example:** <a name="custom-extensions-example"></a>Add a custom syntax to generate `<dl>` description lists.
 
 ``` js
+import { Marked } from 'marked';
+
+const marked = new Marked();
+
 const descriptionList = {
   name: 'descriptionList',
   level: 'block',                                     // Is this a block-level or inline-level tokenizer?
@@ -547,11 +659,10 @@ function walkTokens(token) {                        // Post-processing on the co
 }
 marked.use({ extensions: [descriptionList, description], walkTokens });
 
-// EQUIVALENT TO:
-
-marked.use({ extensions: [descriptionList] });
-marked.use({ extensions: [description]     });
-marked.use({ walkTokens })
+// These three calls are equivalent to the single call above.
+// marked.use({ extensions: [descriptionList] });
+// marked.use({ extensions: [description] });
+// marked.use({ walkTokens });
 
 console.log(marked.parse('A Description List:\n'
                  + ':   Topic 1   :  Description 1\n'
@@ -653,7 +764,7 @@ The parser takes tokens as input and calls the renderer functions.
 
 <h2 id="extend">Access to Lexer and Parser</h2>
 
-You also have direct access to the lexer and parser if you so desire. The lexer and parser options are the same as passed to `marked.setOptions()` except they have to be full options objects, they don't get merged with the current or default options.
+You can also call the lexer and parser directly. When you omit the options argument, they use the current Marked defaults. If you pass an options object, it replaces those defaults for that call. To override one option while keeping the current defaults, spread `marked.defaults` first: `{ ...marked.defaults, breaks: true }`.
 
 ``` js
 const tokens = marked.lexer(markdown, options);
@@ -774,6 +885,6 @@ console.log(html);
     }
   }
 ]
-<h1 id="heading">heading</h1>
+<h1>heading</h1>
 <p>  <a href="#heading" title="heading">link</a></p>
 ```

@@ -27,6 +27,12 @@ function expectInlineTokens({ md, options, tokens, links = {} }) {
 
 describe('Lexer', () => {
   describe('rules', () => {
+    it('should not scan lazy lines after an initial quoted code line', () => {
+      const rule = new Lexer().tokenizer.rules.block.blockquote;
+      assert.strictEqual(rule.exec('>     y\n    x\n>     y\n')[0], '>     y\n');
+      assert.strictEqual(rule.exec('> a\n>     y\n    x\n')[0], '> a\n>     y\n    x\n');
+    });
+
     it('should create indentation regexes for zero indent', () => {
       const {
         nextBulletRegex,
@@ -329,6 +335,31 @@ lheading 2
     });
   });
 
+  describe('rejected table headers', () => {
+    it('does not scan table body rows after a header-column mismatch', () => {
+      const lexer = new Lexer({ gfm: true });
+      let bodyScans = 0;
+      const originalTable = lexer.tokenizer.rules.block.table;
+      lexer.tokenizer.rules = {
+        ...lexer.tokenizer.rules,
+        block: {
+          ...lexer.tokenizer.rules.block,
+          table: { exec(src) { bodyScans++; return originalTable.exec(src); } },
+        },
+      };
+      assert.strictEqual(lexer.tokenizer.table('a|b\n-|-|-\n1|2|3\n4|5|6'), undefined);
+      assert.strictEqual(bodyScans, 0);
+    });
+
+    it('still scans and tokenizes the body of a valid table', () => {
+      const lexer = new Lexer({ gfm: true });
+      const table = lexer.tokenizer.table('a|b\n-|-\n1|2\n3|4');
+      assert.strictEqual(table.type, 'table');
+      assert.strictEqual(table.rows.length, 2);
+      assert.deepEqual(table.rows.map(row => row.map(cell => cell.text)), [['1', '2'], ['3', '4']]);
+    });
+  });
+
   describe('table', () => {
     it('pipe table', () => {
       expectTokens({
@@ -575,6 +606,14 @@ a | b
           },
         ],
       });
+    });
+
+    it('strips markers from text when replaying lazy list continuations', () => {
+      const [token] = new Lexer().lex('> - a\nlazy\n> - b\nlazy\n');
+      assert.strictEqual(token.type, 'blockquote');
+      if (token.type === 'blockquote') {
+        assert.strictEqual(token.text, '- a\nlazy\n- b\nlazy');
+      }
     });
 
     it('trim newline in text', () => {
@@ -956,6 +995,45 @@ paragraph
                 raw: 'paragraph',
                 text: 'paragraph',
                 escaped: false,
+              },
+            ],
+          },
+        ],
+      });
+    });
+
+    it('keeps Unicode whitespace at the end of the last item', () => {
+      expectTokens({
+        md: '- a\u00a0',
+        tokens: [
+          {
+            type: 'list',
+            raw: '- a\u00a0',
+            ordered: false,
+            start: '',
+            loose: false,
+            items: [
+              {
+                type: 'list_item',
+                raw: '- a\u00a0',
+                task: false,
+                loose: false,
+                text: 'a\u00a0',
+                tokens: [
+                  {
+                    type: 'text',
+                    raw: 'a\u00a0',
+                    text: 'a\u00a0',
+                    tokens: [
+                      {
+                        type: 'text',
+                        raw: 'a\u00a0',
+                        text: 'a\u00a0',
+                        escaped: false,
+                      },
+                    ],
+                  },
+                ],
               },
             ],
           },
@@ -1772,6 +1850,17 @@ paragraph
             { type: 'html', raw: '<div>', inLink: false, inRawBlock: false, block: false, text: '<div>' },
             { type: 'text', raw: 'html', text: 'html', escaped: false },
             { type: 'html', raw: '</div>', inLink: false, inRawBlock: false, block: false, text: '</div>' },
+          ],
+        });
+      });
+
+      it('closerless emphasis run inside inline raw html stays one text token', () => {
+        expectInlineTokens({
+          md: '<code>a_b*c~d > 1</code>',
+          tokens: [
+            { type: 'html', raw: '<code>', inLink: false, inRawBlock: true, block: false, text: '<code>' },
+            { type: 'text', raw: 'a_b*c~d > 1', text: 'a_b*c~d > 1', escaped: true },
+            { type: 'html', raw: '</code>', inLink: false, inRawBlock: false, block: false, text: '</code>' },
           ],
         });
       });
