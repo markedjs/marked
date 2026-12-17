@@ -836,17 +836,26 @@ console.log(html);
 ``` bash
 [
   {
+    type: "space",
+    raw: "\n"
+  },
+  {
     type: "heading",
-    raw: "  # heading\n\n",
+    raw: "  # heading",
     depth: 1,
     text: "heading",
     tokens: [
       {
         type: "text",
         raw: "heading",
-        text: "heading"
+        text: "heading",
+        escaped: false
       }
     ]
+  },
+  {
+    type: "space",
+    raw: "\n\n"
   },
   {
     type: "paragraph",
@@ -856,19 +865,21 @@ console.log(html);
       {
         type: "text",
         raw: "  ",
-        text: "  "
+        text: "  ",
+        escaped: false
       },
       {
         type: "link",
         raw: "[link][1]",
-        text: "link",
         href: "#heading",
         title: "heading",
+        text: "link",
         tokens: [
           {
             type: "text",
             raw: "link",
-            text: "link"
+            text: "link",
+            escaped: false
           }
         ]
       }
@@ -877,6 +888,13 @@ console.log(html);
   {
     type: "space",
     raw: "\n\n"
+  },
+  {
+    type: "def",
+    tag: "1",
+    raw: "  [1]: #heading \"heading\"\n",
+    href: "#heading",
+    title: "heading"
   },
   links: {
     "1": {
