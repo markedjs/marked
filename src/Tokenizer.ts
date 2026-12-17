@@ -902,7 +902,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       // of it. `trimTrailingBlankLines` drops that newline with the blank lines,
       // so restore it in the emitted text. `raw` is how much source the lexer
       // consumed, and stays as it is.
-      const text = raw === cap[0] || raw.endsWith('\n') ? raw : raw + '\n';
+      const text = raw === cap[0] ? raw : raw + '\n';
       const token: Tokens.HTML = {
         type: 'html',
         block: true,
