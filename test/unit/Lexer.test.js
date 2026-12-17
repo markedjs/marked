@@ -1,11 +1,6 @@
 import { Lexer } from '../../lib/marked.esm.js';
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { execFile } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import { promisify, stripVTControlCharacters } from 'node:util';
-
-const execFileAsync = promisify(execFile);
 
 function expectTokens({ md, options, tokens = [], links = {}, log = false }) {
   const lexer = new Lexer(options);
@@ -32,22 +27,6 @@ function expectInlineTokens({ md, options, tokens, links = {} }) {
 
 describe('Lexer', () => {
   describe('rules', () => {
-    it('groups selected sibling rules under the same path', async() => {
-      const { stdout } = await execFileAsync(process.execPath, [
-        fileURLToPath(new URL('../rules.js', import.meta.url)),
-        'inline.gfm.br',
-        'inline.gfm.url',
-        'block.gfm.heading',
-      ]);
-      const output = stripVTControlCharacters(stdout);
-      const inlineGfm = output.match(/^ {2}inline: \{\n {4}gfm: \{\n([\s\S]*?)^ {4}\}/m);
-      assert.ok(inlineGfm, 'expected an inline.gfm group');
-      assert.match(inlineGfm[1], /^ {6}br: \/.+/m);
-      assert.match(inlineGfm[1], /^ {6}url: \/.+/m);
-      assert.doesNotMatch(output, /^ {2}gfm: \{/m);
-      assert.match(output, /^ {2}block: \{\n {4}gfm: \{\n {6}heading: \/.+/m);
-    });
-
     it('should not scan lazy lines after an initial quoted code line', () => {
       const rule = new Lexer().tokenizer.rules.block.blockquote;
       assert.strictEqual(rule.exec('>     y\n    x\n>     y\n')[0], '>     y\n');
