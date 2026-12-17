@@ -2,7 +2,7 @@
   "name": "marked",
   "description": "A markdown parser built for speed",
   "author": "Christopher Jeffrey",
-  "version": "18.4.1",
+  "version": "18.4.2",
   "type": "module",
   "main": "./lib/marked.esm.js",
   "module": "./lib/marked.esm.js",
@@ -68,7 +68,7 @@
     "marked-man": "^2.1.1",
     "recheck": "^4.6.2",
     "rimraf": "^6.1.4",
-    "semantic-release": "26.0.1",
+    "semantic-release": "26.0.2",
     "titleize": "^4.0.0",
     "typescript": "6.0.3"
   },
@@ -97,5 +97,8 @@
   },
   "engines": {
     "node": ">= 20"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
   }
 }
