@@ -171,12 +171,14 @@ pre {
 
   /* Hide sidebar by default on mobile */
   .sidebar {
+    visibility: hidden;
     transform: translateX(-100%);
-    transition: transform 0.3s ease;
+    transition: transform 0.3s ease, visibility 0.3s;
   }
 
   /* Show sidebar when menu is open */
   .sidebar.mobile-open {
+    visibility: visible;
     transform: translateX(0);
   }
 

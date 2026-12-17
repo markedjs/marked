@@ -29,7 +29,7 @@ function edit(regex: string | RegExp, opt = '') {
   return obj;
 }
 
-// use a default variable to ensure the regex is evaluated on client an not removed by minifiers
+// use a default variable to ensure the regex is evaluated on client and not removed by minifiers
 const supportsLookbehind = ((a = '') => {
 try {
   return !!new RegExp('(?<=1)(?<!1)' + a);
@@ -46,7 +46,6 @@ const gfmTableHeader = '^ *([^\\n ].*)\\n' // Header
 export const other = {
   codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm,
   listInterruptsParagraph: /^ {0,3}(?:[*+-]|0{0,8}1[.)])[ \t]+[^ \t\n]/,
-  outputLinkReplace: /\\([\[\]])/g,
   indentCodeCompensation: /^( {1,3})(?:`{3}|~{3})/,
   beginningSpace: /^[ \t]{1,3}/,
   endingHash: /#$/,
@@ -57,6 +56,7 @@ export const other = {
   newLineCharGlobal: /\n/g,
   tabCharGlobal: /\t/g,
   leadingSpaceTab: /^[ \t]+/,
+  leadingSpaceTabGlobal: /^[ \t]+/gm,
   multipleSpaceGlobal: /\s+/g,
   multipleSpaceTabGlobal: /[ \t\r\n]+/g,
   blankLine: /^[ \t]*$/,
@@ -74,6 +74,7 @@ export const other = {
   blockquoteListItemStart: /^ {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)/,
   nestedBlockMarker: /^ {0,3}(?:(?:[*+-]|\d{1,9}[.)])(?: |$)|> ?)/,
   listSetextUnderline: /^ {0,3}(?:=+|-+)[ \t]*$/,
+  setextContinuationIndent: /\n[ \t]+/g,
   listReplaceNesting: /^ {1,4}(?=( {4})*[^ ])/g,
   listIsTask: /^\[[ xX]\][ \t]+\S/,
   listReplaceTask: /^\[[ xX]\][ \t]+/,
@@ -95,7 +96,7 @@ export const other = {
   startAngleBracket: /^</,
   endAngleBracket: />$/,
   pedanticHrefTitle: /^([^'"]*[^\s])\s+(['"])(.*)\2/,
-  unicodeAlphaNumeric: /[\p{L}\p{N}]/u,
+  unicodeAlphaNumeric: /[\p{L}\p{N}\p{M}\p{Cf}]/u,
   numericCharacterReference: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));/,
   numericCharacterReferenceOrAmpersand: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g,
   escapeTest: /[&<>"']/,
@@ -187,7 +188,7 @@ const def = edit(/^ {0,3}\[(label)\]: *(?:\n[ \t]*)?([^<\s][^\s]*|<(?:\\.|[^\n<>
   // An escaped delimiter is part of the title, so a backslash must consume the
   // next character. An optional closer (`\"?`) lets that character backtrack
   // into the closing quote (`[foo]: /url "t\"` is not a title).
-  .replace('title', /(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\\n]|\n(?!\n))*'|\((?:\\[\s\S]|[^()\\])*\))/)
+  .replace('title', /(?:"(?:\\[^\n]|\\(?=\n)|[^"\\\n]|\n(?![ \t]*\n))*"|'(?:\\[^\n]|\\(?=\n)|[^'\\\n]|\n(?![ \t]*\n))*'|\((?:\\[^\n]|\\(?=\n)|[^()\\\n]|\n(?![ \t]*\n))*\))/)
   .getRegex();
 
 const list = edit(/^(bull)([ \t][^\n]*?)?(?:\n|$)/)
@@ -197,14 +198,14 @@ const list = edit(/^(bull)([ \t][^\n]*?)?(?:\n|$)/)
 const _comment = /<!--(?:-?>|[\s\S]*?(?:-->|$))/;
 const html = edit(
   '^ {0,3}(?:' // optional indentation
-+ '<(script|pre|style|textarea)(?:[\\s>]|$)[\\s\\S]*?(?:</\\1>[^\\n]*\\n*|$)' // (1)
++ '<(script|pre|style|textarea)(?:[\\s>]|$)[\\s\\S]*?(?:</(?:script|pre|style|textarea)>[^\\n]*\\n*|$)' // (1) the end tag need not match the start tag
 + '|comment[^\\n]*(\\n+|$)' // (2)
-+ '|<\\?[\\s\\S]*?(?:\\?>[^\\n]*\\n*|$)' // (3)
++ '|<(?=\\?)[\\s\\S]*?(?:\\?>[^\\n]*\\n*|$)' // (3) the ? of <? can start the closing ?>
 + '|<![A-Z][\\s\\S]*?(?:>[^\\n]*\\n*|$)' // (4)
 + '|<!\\[CDATA\\[[\\s\\S]*?(?:\\]\\]>[^\\n]*\\n*|$)' // (5)
 + '|</?(tag)(?:[ \\t]+|\\n|/?>|$)[\\s\\S]*?(?:(?:\\n[ \t]*)+\\n|$)' // (6)
 + '|<(?!(?:script|pre|style|textarea)(?![a-z0-9-]))([a-z][a-z0-9-]*)(?:attribute)*?[ \\t]*/?>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n[ \t]*)+\\n|$)' // (7) open tag
-+ '|</[a-z][a-z0-9-]*\\s*>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n[ \t]*)+\\n|$)' // (7) closing tag
++ '|</[a-z][a-z0-9-]*[ \\t]*>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n[ \t]*)+\\n|$)' // (7) closing tag
 + ')', 'i')
   .replace('comment', _comment)
   .replace('tag', _tag)
@@ -224,11 +225,11 @@ const createParagraph = (listInterrupt: RegExp, headingInterruptRegex: RegExp = 
 
 // only non-empty lists starting from 1 can interrupt paragraphs
 const paragraph = createParagraph(other.listInterruptsParagraph);
+const listStartsBlock = / {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|\n|$)/;
 // inside a blockquote a bare list marker (any number) starts a sibling list,
 // so it must not be lazily continued as paragraph text (unlike a top level
 // paragraph, where an empty list cannot interrupt)
-const blockquoteListInterrupt = / {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|\n|$)/;
-const blockquoteParagraph = createParagraph(blockquoteListInterrupt);
+const blockquoteParagraph = createParagraph(listStartsBlock);
 
 // a line with only whitespace after the marker is blank, so it must not start a
 // paragraph that lazily continues onto the next line
@@ -277,7 +278,7 @@ const gfmTable = edit(gfmTableHeader
   .replace('blockquote', ' {0,3}>')
   .replace('code', '(?: {4}| {0,3}\t)[^\\n]')
   .replace('fences', ' {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)')
-  .replace('list', ' {0,3}(?:[*+-]|0{0,8}1[.)])[ \\t]') // any bullet ends the table rows
+  .replace('list', listStartsBlock)
   .replace('html', _htmlInterrupt) // tables can be interrupted by html blocks of types (1) to (6)
   .getRegex();
 
@@ -307,7 +308,7 @@ const legacyLheading = createLheading(legacyHeadingInterrupt, /bull /);
 
 const blockPedantic: Record<BlockKeys, RegExp> = {
   ...blockNormal,
-  blockquote: createBlockquote(createParagraph(blockquoteListInterrupt, legacyHeadingInterrupt)),
+  blockquote: createBlockquote(createParagraph(listStartsBlock, legacyHeadingInterrupt)),
   html: edit(
     '^ *(?:comment(?: *\\n|\\s*$)'
     + '|<(tag)[\\s\\S]+?</\\1>(?: *\\n{2,}|\\s*$)' // closed tag
@@ -330,7 +331,6 @@ const blockPedantic: Record<BlockKeys, RegExp> = {
     .replace('|fences', '')
     .replace('|list', '')
     .replace('|html', '')
-    .replace('|tag', '')
     .replace('lheading', legacyLheading) // last, so the replacements above do not match inside it
     .getRegex(),
 };
@@ -367,7 +367,10 @@ const blockSkip = edit(/link|precode-code|html/, 'g')
   .replace('link', /\[(?:[^\[\]`]|(?<a>`+)[^`]+\k<a>(?!`))*?\]\((?:\\[\s\S]|[^\\\(\)]|\((?:\\[\s\S]|[^\\\(\)])*\))*\)/)
   .replace('precode-', supportsLookbehind ? '(?<!`)()' : '(^^|[^`])')
   .replace('code', /(?<b>`+)[^`]+\k<b>(?!`)/)
-  .replace('html', /<(?! )[^<>]*?>/)
+  // A `<` whose next angle bracket is another `<` is matched alone, so
+  // raw html that holds a `<` (`<!-- <br> -->`, `<a title="<">`) is still
+  // found. The caller checks that it really is html.
+  .replace('html', /<(?! )(?:[^<>]*?>|(?=[^<>]*<))/)
   .getRegex();
 
 const emStrongLDelimCore = /^(?:\*+(?:((?!\*)punct)|([^\s*]))?)|^_+(?:((?!_)punct)|([^\s_]))?/;
@@ -483,9 +486,8 @@ const delRDelim = edit(delRDelimCore, 'gu')
   .replace(/punct/g, _punctuation)
   .getRegex();
 
-const anyPunctuation = edit(/\\(punct)/, 'gu')
-  .replace(/punct/g, _punctuation)
-  .getRegex();
+// CommonMark backslash escapes apply only to ASCII punctuation.
+const anyPunctuation = /\\([!"#$%&'()*+,\-./:;<=>?@\[\]\\^_`{|}~])/g;
 
 // `anyPunctuation` for the em/strong mask. A backslash is literal inside a code
 // span, so a code span (matched like `inline.code`), or a backtick run that
@@ -503,7 +505,7 @@ const autolink = edit(/^<(scheme:[^ \x00-\x1f<>]*|email)>/)
 const _inlineComment = edit(_comment).replace('(?:-->|$)', '-->').getRegex();
 const tag = edit(
   '^comment'
-    + '|^</[a-zA-Z][a-zA-Z0-9-]*\\s*>' // self-closing tag
+    + '|^</[a-zA-Z][a-zA-Z0-9-]*\\s*>' // closing tag
     + '|^<[a-zA-Z][a-zA-Z0-9-]*(?:attribute)*?\\s*/?>' // open tag
     + '|^<\\?[\\s\\S]*?\\?>' // processing instruction, e.g. <?php ?>
     + '|^<![a-zA-Z]+\\s[\\s\\S]*?>' // declaration, e.g. <!DOCTYPE html>
@@ -587,7 +589,8 @@ const reflinkSearch = edit('reflink|nolink(?!\\()', 'g')
   .getRegex();
 
 const _caseInsensitiveProtocol = /[hH][tT][tT][pP][sS]?|[fF][tT][pP]/;
-const _extendedEmail = /[A-Za-z0-9._+-]+@[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])/;
+const _emailDomain = /[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])/;
+const _extendedEmail = edit(/[A-Za-z0-9._+-]+@domain/).replace('domain', _emailDomain).getRegex();
 const _extendedEmailProtocol = edit(/(?:mailto:email|xmpp:email(?:\/[A-Za-z0-9@.]+)?)/)
   .replace(/email/g, _extendedEmail)
   .getRegex();
@@ -597,13 +600,13 @@ const _extendedEmailProtocol = edit(/(?:mailto:email|xmpp:email(?:\/[A-Za-z0-9@.
  */
 
 const inlineNormal = {
-  _backpedal: noopTest, // only used for GFM url
   anyPunctuation,
   anyPunctuationOutsideCode,
   autolink,
   blockSkip,
   br,
   code: inlineCode,
+  // Retained for Lexer.rules backwards compatibility; Tokenizer.del uses delLDelim/delRDelim.
   del: noopTest,
   delLDelim: noopTest,
   delRDelim: noopTest,
@@ -644,6 +647,31 @@ const inlinePedantic: Record<InlineKeys, RegExp> = {
  * GFM Inline Grammar
  */
 
+// Direct Tokenizer calls still need the email stops. Inside the lexer a
+// single forward scan finds them for the whole run, including in breaks mode.
+function gfmText(withEmails: boolean) {
+  return edit(/^(?:emailHead[^a-zA-Z0-9](?=emailProtocol)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|emailAhead[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|protocolStart(?:protocol):\/\/|wwwStart|$)|[^ ](?= {2,}\n)|[^a-zA-Z0-9](?=emailProtocol)emailTail)))/)
+    .replace('emailHead', withEmails ? /[A-Za-z0-9.+-]+(?=@)|/ : '')
+    .replace('emailAhead', withEmails ? /(?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)|/ : '')
+    .replace('emailTail', withEmails ? /|[^a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-](?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)/ : '')
+    // GFM: a protocol autolink does not start right after a letter, which would make that letter part of
+    // the scheme. Without lookbehind support, keep stopping at every `protocol://`.
+    .replace('protocolStart', supportsLookbehind ? '(?<![a-zA-Z])' : '')
+    .replace('protocol', _caseInsensitiveProtocol)
+    .replace(/emailProtocol/g, /(?:mailto|xmpp):/)
+    // GFM: a www autolink starts only at the beginning of a line, after whitespace or after
+    // `*`, `_`, `~` or `(`. Without lookbehind support, keep stopping at every `www.`.
+    .replace('wwwStart', supportsLookbehind ? '(?<![^\\s*_~(])www\\.' : 'www\\.')
+    .getRegex();
+}
+
+function breaksText(text: RegExp) {
+  return edit(text)
+    .replace('\\b_', '\\b_| {2,}\\n')
+    .replace(/\{2,\}/g, '*')
+    .getRegex();
+}
+
 const inlineGfm: Record<InlineKeys, RegExp> = {
   ...inlineNormal,
   emStrongRDelimAst: emStrongRDelimAstGfm,
@@ -653,20 +681,11 @@ const inlineGfm: Record<InlineKeys, RegExp> = {
   url: edit(/^emailProtocol|^((?:protocol):\/\/|www\.)(?:[a-zA-Z0-9\-]+\.?)+[^\s<]*|^email/)
     .replace('emailProtocol', _extendedEmailProtocol)
     .replace('protocol', _caseInsensitiveProtocol)
-    .replace('email', /[A-Za-z0-9._+-]+(@)[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])/)
+    .replace('email', edit(_extendedEmail).replace('@', '(@)').getRegex())
     .getRegex(),
-  _backpedal: /(?:[^?!.,:;*_'"~()&]+|\([^)]*\)|&(?![a-zA-Z0-9]+;$)|[?!.,:;*_'"~)]+(?!$))+/,
+  // Retained for Lexer.rules backwards compatibility; Tokenizer.del uses delLDelim/delRDelim.
   del: /^(~~?)(?=[^\s~])((?:\\[\s\S]|[^\\])*?(?:\\[\s\S]|[^\s~\\]))\1(?=[^~]|$)/,
-  text: edit(/^(?:[A-Za-z0-9.+-]+(?=@)|[^a-zA-Z0-9](?=emailProtocol)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|(?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)|[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|protocolStart(?:protocol):\/\/|wwwStart|$)|[^ ](?= {2,}\n)|[^a-zA-Z0-9](?=emailProtocol)|[^a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-](?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@))))/)
-    // GFM: a protocol autolink does not start right after a letter, which would make that letter part of
-    // the scheme. Without lookbehind support, keep stopping at every `protocol://`.
-    .replace('protocolStart', supportsLookbehind ? '(?<![a-zA-Z])' : '')
-    .replace('protocol', _caseInsensitiveProtocol)
-    .replace(/emailProtocol/g, /(?:mailto|xmpp):/)
-    // GFM: a www autolink starts only at the beginning of a line, after whitespace or after
-    // `*`, `_`, `~` or `(`. Without lookbehind support, keep stopping at every `www.`.
-    .replace('wwwStart', supportsLookbehind ? '(?<![^\\s*_~(])www\\.' : 'www\\.')
-    .getRegex(),
+  text: gfmText(true),
 };
 
 /**
@@ -676,11 +695,27 @@ const inlineGfm: Record<InlineKeys, RegExp> = {
 const inlineBreaks: Record<InlineKeys, RegExp> = {
   ...inlineGfm,
   br: edit(br).replace('{2,}', '*').getRegex(),
-  text: edit(inlineGfm.text)
-    .replace('\\b_', '\\b_| {2,}\\n')
-    .replace(/\{2,\}/g, '*')
-    .getRegex(),
+  text: breaksText(inlineGfm.text),
 };
+
+// Internal companions to the public GFM rules. Only try the start of each
+// local-part run, leaving the domain available to start another address.
+const gfmEmail = {
+  bare: edit(/(^|[^A-Za-z0-9._+-])[A-Za-z0-9._+-]+(?=@domain)/, 'g')
+    .replace('domain', _emailDomain)
+    .getRegex(),
+  urlStart: edit(/^(?:(?:protocol):\/\/|www\.[a-zA-Z0-9-]|(?:mailto|xmpp):)/)
+    .replace('protocol', _caseInsensitiveProtocol)
+    .getRegex(),
+  text: gfmText(false),
+};
+const breaksEmail = { ...gfmEmail, text: breaksText(gfmEmail.text) };
+
+export function getEmailRules(rules: Rules['inline']) {
+  if (rules.url !== inlineGfm.url) return;
+  if (rules.text === inlineGfm.text) return gfmEmail;
+  if (rules.text === inlineBreaks.text) return breaksEmail;
+}
 
 /**
  * exports
