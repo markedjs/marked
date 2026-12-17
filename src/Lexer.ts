@@ -5,6 +5,40 @@ import { beginEmStrongDelCloserScan, cachedCloseableEmStrongCharsAfter, cachedLa
 import type { Token, TokensList, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
+const activeLexers = new WeakSet<object>();
+
+function lexTokens<ParserOutput, RendererOutput>(src: string, inline: false, options?: MarkedOptions<ParserOutput, RendererOutput>): TokensList;
+function lexTokens<ParserOutput, RendererOutput>(src: string, inline: true, options?: MarkedOptions<ParserOutput, RendererOutput>): Token[];
+function lexTokens<ParserOutput, RendererOutput>(src: string, inline: boolean, options?: MarkedOptions<ParserOutput, RendererOutput>): TokensList | Token[] {
+  const opt = options || _defaults;
+  const tokenizer = opt.tokenizer;
+  if (inline && src.includes('\r')) {
+    src = src.replace(other.carriageReturn, '\n');
+  }
+  if (!tokenizer && !opt.extensions && !opt.hooks?.emStrongMask) {
+    const lexer = new _Lexer<ParserOutput, RendererOutput>(options);
+    return inline ? lexer.inlineTokens(src) : lexer.lex(src);
+  }
+
+  const previousLexer = tokenizer?.lexer;
+  const previousOptions = tokenizer?.options;
+  const previousRules = tokenizer?.rules;
+  const lexer = new _Lexer<ParserOutput, RendererOutput>(options);
+
+  activeLexers.add(lexer);
+  try {
+    return inline ? lexer.inlineTokens(src) : lexer.lex(src);
+  } finally {
+    activeLexers.delete(lexer);
+    // A nested lex can reuse the tokenizer while its caller is still lexing.
+    if (tokenizer && previousLexer && previousOptions && previousRules && activeLexers.has(previousLexer)) {
+      tokenizer.lexer = previousLexer;
+      tokenizer.options = previousOptions;
+      tokenizer.rules = previousRules;
+    }
+  }
+}
+
 /**
  * Block Lexer
  */
@@ -86,19 +120,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * Static Lex Method
    */
   static lex<ParserOutput = string, RendererOutput = string>(src: string, options?: MarkedOptions<ParserOutput, RendererOutput>) {
-    const lexer = new _Lexer<ParserOutput, RendererOutput>(options);
-    return lexer.lex(src);
+    return lexTokens(src, false, options);
   }
 
   /**
    * Static Lex Inline Method
    */
   static lexInline<ParserOutput = string, RendererOutput = string>(src: string, options?: MarkedOptions<ParserOutput, RendererOutput>) {
-    const lexer = new _Lexer<ParserOutput, RendererOutput>(options);
-    if (src.includes('\r')) {
-      src = src.replace(other.carriageReturn, '\n');
-    }
-    return lexer.inlineTokens(src);
+    return lexTokens(src, true, options);
   }
 
   /**
