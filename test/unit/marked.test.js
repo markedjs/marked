@@ -44,6 +44,23 @@ describe('marked unit', () => {
     });
   });
 
+  describe('list item lazy line after a setext heading or table', () => {
+    it('ends the item when the built-in tokenizers make the heading or table', () => {
+      assert.strictEqual(marked.parse('- title\n  ===\noutside'), '<ul>\n<li><h1>title</h1>\n</li>\n</ul>\n<p>outside</p>\n');
+      assert.strictEqual(marked.parse('- a|b\n  -|-\noutside'), '<ul>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n</table>\n</li>\n</ul>\n<p>outside</p>\n');
+    });
+
+    it('keeps the lazy line when the lheading tokenizer is overridden', () => {
+      marked.use({ tokenizer: { lheading() {} } });
+      assert.strictEqual(marked.parse('- title\n  ===\noutside'), '<ul>\n<li>title\n===\noutside</li>\n</ul>\n');
+    });
+
+    it('keeps the lazy line when the table tokenizer is overridden', () => {
+      marked.use({ tokenizer: { table() {} } });
+      assert.strictEqual(marked.parse('- a|b\n  -|-\noutside'), '<ul>\n<li>a|b\n-|-\noutside</li>\n</ul>\n');
+    });
+  });
+
   describe('fenced code info string whitespace', () => {
     it('preserves metadata while trimming only ASCII spaces and tabs', () => {
       const token = marked.lexer('~~~ \t\u00a0js meta\u00a0 \t\nx\n~~~')[0];

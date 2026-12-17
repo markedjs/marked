@@ -124,10 +124,17 @@ function indentCodeCompensation(raw: string, text: string, rules: Rules, canExpa
     .join('\n');
 }
 
+// A link reference definition at the start of src, as the def tokenizer takes it
+function execDef(src: string, rules: Rules) {
+  const def = rules.block.def.exec(src);
+  // outside angle brackets a link destination holds only balanced parentheses
+  return def && (rules.other.startAngleBracket.test(def[2]) || findClosingBracket(def[2], '()') === -1) ? def : null;
+}
+
 // The text left after the link reference definitions a paragraph starts with
 function stripDefs(para: string, rules: Rules) {
   let def;
-  while (para && (def = rules.block.def.exec(para))) {
+  while (para && (def = execDef(para, rules))) {
     para = para.slice(def[0].length);
   }
   return para;
@@ -146,27 +153,29 @@ function skipNestedMarkers(line: string, hr: RegExp, rules: Rules) {
 // What the checked lines of a list item show about the block a lazy line would continue
 interface ItemLines {
   // Column of the paragraph text the item's last line surely continues; -1 if unsure
-  textCol: number;
+  col: number;
   // Indent that keeps a lazy setext underline after indented text in that paragraph
-  textPad: number;
+  pad: number;
   // Whether the item's last line is the underline of a setext heading
-  endsWithSetextHeading: boolean;
-  // The paragraph text at textCol, whose leading link reference definitions an underline does not make a heading
-  textPara: string;
+  heading: boolean;
+  // The paragraph text at col, whose leading link reference definitions an underline does not make a heading
+  para: string;
+  // Whether para is known to hold paragraph text after its definitions
+  real: boolean;
   // The last line of that paragraph text, which a delimiter row can turn into the header of a GFM table
-  textLine: string;
+  line: string;
   // Whether the last checked line is in a GFM table, whose rows are not paragraph text
-  inTable: boolean;
+  table: boolean;
   // Containers the last checked line is in, inside the item: -1 for a blockquote, otherwise the
   // indent of a nested list item's content from where its container's content starts
   path: number[];
   // Number of those containers holding a fence or html block that may hold every later line in them; -1 if there is none.
-  // Pedantic lists are not checked
+  // Pedantic lists, and lists whose lheading or table tokenizer is overridden, are not checked
   fence: number;
   // The opening of that fence if it is a code fence, whose closing line ends it
-  fenceOpen: string;
+  open: string;
   // Whether the last of those containers is a list item with no content yet, so a blank line ends it
-  emptyItem: boolean;
+  empty: boolean;
 }
 
 // Check lines of a list item, which are relative to its content column `indent`
@@ -197,16 +206,16 @@ function trackItemLines(item: ItemLines, lines: string, indent: number, rules: R
     }
     let block = expanded.slice(pos);
     let blockIndent = block.search(other.nonSpaceChar);
-    item.endsWithSetextHeading = false;
+    item.heading = false;
     if (item.fence >= 0 && matched >= item.fence) {
-      const close = item.fenceOpen && other.blockquoteFenceClose.exec(block);
-      if (close && close[1][0] === item.fenceOpen[0] && close[1].length >= item.fenceOpen.length) {
+      const close = item.open && other.blockquoteFenceClose.exec(block);
+      if (close && close[1][0] === item.open[0] && close[1].length >= item.open.length) {
         item.fence = -1;
-        item.fenceOpen = '';
+        item.open = '';
       }
       continue;
     }
-    if (item.inTable) {
+    if (item.table) {
       // A table row goes on in the same containers until a blank line, indented code or another block
       if (matched === item.path.length && blockIndent >= 0 && blockIndent < 4) {
         const row = block.slice(blockIndent);
@@ -214,48 +223,57 @@ function trackItemLines(item: ItemLines, lines: string, indent: number, rules: R
           continue;
         }
       }
-      item.inTable = false;
+      item.table = false;
     }
-    if (item.textCol >= 0 && blockIndent >= 0) {
-      // A delimiter row in all the containers of the paragraph turns its last line into a table header
-      if (gfm && matched === item.path.length && blockIndent < 4) {
-        const header = other.tableHeader.exec(`${item.textLine}\n${block}`);
-        if (header && stripDefs(item.textPara, rules) && !rules.block.def.test(item.textLine) && other.tableDelimiter.test(header[2])
-          && splitCells(header[1]).length === header[2].replace(other.tableAlignChars, '').split('|').length) {
-          item.inTable = true;
-          item.textCol = -1;
-          continue;
-        }
-      }
-      // An underline in all the containers of the paragraph makes it a setext heading. If the
-      // paragraph may be a link reference definition, the underline may go on with it instead
-      if (matched === item.path.length && blockIndent < 4 && other.listSetextUnderline.test(block)) {
-        if (stripDefs(item.textPara, rules)) {
-          item.endsWithSetextHeading = true;
-          item.textCol = -1;
-          continue;
-        }
-        // After only definitions the underline starts paragraph text
-        item.textPara = '';
-      }
+    if (item.col >= 0 && blockIndent >= 0) {
+      const text = block.slice(blockIndent);
       // Indented code and plain text cannot interrupt a paragraph, so the line goes on with it, lazily if it
       // skips some containers. Only a list that could interrupt the paragraph itself starts after all of them
-      const text = block.slice(blockIndent);
-      if (blockIndent > 3 || !(other.listTextInterrupt.test(text) || htmlBeginRegex.test(text)
-        || (matched < item.path.length ? other.nestedBlockMarker : other.listInterruptsParagraph).test(text))) {
+      const goesOn = blockIndent > 3 || !(other.listTextInterrupt.test(text) || htmlBeginRegex.test(text)
+        || (matched < item.path.length ? other.nestedBlockMarker : other.listInterruptsParagraph).test(text));
+      if (matched === item.path.length && blockIndent < 4) {
+        // A delimiter row in all the containers of the paragraph turns its last line into a table header.
+        // The table tokenizer gets the row's own tabs, which a delimiter row cannot hold
+        const header = gfm && !other.tabAfterText.test(added) && other.tableHeader.exec(`${item.line}\n${block}`);
+        const tableHeader = header && !execDef(item.line, rules) && other.tableDelimiter.test(header[2])
+          && splitCells(header[1]).length === header[2].replace(other.tableAlignChars, '').split('|').length;
+        // An underline in all the containers of the paragraph makes it a setext heading
+        const underline = other.listSetextUnderline.test(block);
+        // A list item or html block that cannot interrupt a paragraph, as in `[a]: /url\n2. b`, starts after only definitions
+        const blockStart = goesOn && (other.nestedBlockMarker.test(text) || rules.block.html.test(text));
+        // So whether a line starts a block, a table or a heading depends on what para holds past its link
+        // reference definitions. A paragraph is checked until it shows text, so they are not scanned again and again
+        if (!item.real && (tableHeader || underline || blockStart)) {
+          item.real = !!stripDefs(item.para, rules);
+          if (!item.real) {
+            // Otherwise the line starts paragraph text
+            item.para = '';
+            if (blockStart) {
+              item.col = -1;
+            }
+          }
+        }
+        if (item.real && (tableHeader || underline)) {
+          item.table = !!tableHeader;
+          item.heading = !tableHeader;
+          item.col = -1;
+          continue;
+        }
+      }
+      if (item.col >= 0 && goesOn) {
         // Indented code is not checked as a table header, since the code tokenizer adds it to the text first
-        item.textLine = blockIndent > 3 ? '' : text;
-        item.textPara = item.textPara ? `${item.textPara}\n${text}` : text;
+        item.line = blockIndent > 3 ? '' : text;
+        item.para = item.para ? `${item.para}\n${text}` : text;
         continue;
       }
     }
-    item.textCol = -1;
+    item.col = -1;
     // A blank line ends the blockquotes it skips, and a list item that has no content yet
-    item.path.length = blockIndent < 0 && item.emptyItem && matched === item.path.length ? matched - 1 : matched;
-    item.emptyItem = false;
+    item.path.length = blockIndent < 0 && item.empty && matched === item.path.length ? matched - 1 : matched;
+    item.empty = false;
     // List item and blockquote markers open nested blocks
     item.fence = -1;
-    item.fenceOpen = '';
+    item.open = '';
     let marker;
     while (!rules.block.hr.test(block) && (marker = other.nestedBlockMarker.exec(block))) {
       const start = pos;
@@ -265,8 +283,8 @@ function trackItemLines(item: ItemLines, lines: string, indent: number, rules: R
       } else {
         // The content of an item starts at its text, or one space after the marker if it is empty or starts with indented code
         const padding = expanded.slice(pos).search(other.nonSpaceChar);
-        item.emptyItem = padding < 0;
-        pos += padding > 3 ? 0 : item.emptyItem ? +!marker[0].endsWith(' ') : padding;
+        item.empty = padding < 0;
+        pos += padding > 3 ? 0 : item.empty ? +!marker[0].endsWith(' ') : padding;
         item.path.push(pos - start);
       }
       block = expanded.slice(pos);
@@ -277,14 +295,15 @@ function trackItemLines(item: ItemLines, lines: string, indent: number, rules: R
     }
     const text = block.slice(blockIndent);
     if (!other.listTextInterrupt.test(text) && !rules.block.html.test(text)) {
-      item.textCol = pos + blockIndent;
-      item.textLine = text;
-      item.textPara = text;
+      item.col = pos + blockIndent;
+      item.line = text;
+      item.para = text;
+      item.real = false;
       // A nested block's tokenizer handles the underline as its own lazy line
-      item.textPad = item.path.length ? 0 : item.textCol + 4;
+      item.pad = item.path.length ? 0 : item.col + 4;
     } else if ('`~<'.includes(text[0])) { // a fence or html block may hold every later line
       item.fence = item.path.length;
-      item.fenceOpen = other.blockquoteFenceOpen.exec(text)?.[1] ?? '';
+      item.open = other.blockquoteFenceOpen.exec(text)?.[1] ?? '';
     }
   }
 }
@@ -722,19 +741,22 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
           // A lazy line continues a paragraph, so it is not checked for the start of a block
           let lineIsLazy = false;
-          // Where the lines of itemContents not yet checked for textCol start
+          // Where the lines of itemContents not yet checked for col start
           let textChecked = 0;
           const tracked: ItemLines = {
-            textCol: -1,
-            textPad: 0,
-            endsWithSetextHeading: false,
-            textPara: '',
-            textLine: '',
-            inTable: false,
+            col: -1,
+            pad: 0,
+            heading: false,
+            para: '',
+            real: false,
+            line: '',
+            table: false,
             path: [],
-            fence: this.options.pedantic ? 0 : -1,
-            fenceOpen: '',
-            emptyItem: false,
+            // Pedantic lists are not checked, nor lists whose setext heading or table tokenizer
+            // is overridden, since the lines then may not end up in those blocks
+            fence: this.options.pedantic || this.lheading !== _Tokenizer.prototype.lheading || this.table !== _Tokenizer.prototype.table ? 0 : -1,
+            open: '',
+            empty: false,
           };
 
           // Check if following lines should be included in List Item
@@ -791,13 +813,13 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               }
 
               // Check each line added since the last lazy line once
-              if ((tracked.fence !== 0 || tracked.fenceOpen) && textChecked <= itemContents.length) {
+              if ((tracked.fence !== 0 || tracked.open) && textChecked <= itemContents.length) {
                 trackItemLines(tracked, itemContents.slice(textChecked), indent, this.rules, !!this.options.gfm, htmlBeginRegex);
                 textChecked = itemContents.length + 1;
               }
 
               // Only paragraph text has lazy continuation lines, so a line inside an open code fence ends the item
-              if (tracked.fence >= 0 && tracked.fenceOpen) {
+              if (tracked.fence >= 0 && tracked.open) {
                 break;
               }
 
@@ -818,7 +840,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               // could make it look like the start of a block, so it is not checked
               const indented = !lineIsLazy && lastBlock.replace(this.rules.other.tabCharGlobal, '    ').search(this.rules.other.nonSpaceChar) >= 4;
               if (!lineIsLazy) {
-                if (indented && tracked.textCol < 0) { // indented code block
+                if (indented && tracked.col < 0) { // indented code block
                   break;
                 }
                 if (fencesBeginRegex.test(lastBlock)) {
@@ -834,7 +856,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   break;
                 }
                 // A lazy line cannot go on with a setext heading or a table
-                if (tracked.endsWithSetextHeading || tracked.inTable) {
+                if (tracked.heading || tracked.table) {
                   break;
                 }
                 if (!this.options.pedantic) {
@@ -854,9 +876,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 && this.rules.other.listSetextUnderline.test(nextLine)
                 && (indented || lineIsLazy || (!nextLine.includes('\t') && this.rules.block.lheading.test(`${line}\n${nextLine}`)));
               // After indented paragraph text, indent it past where a block could start.
-              // A nested block (textPad 0) handles the underline as its own lazy line, so it is not padded
+              // A nested block (pad 0) handles the underline as its own lazy line, so it is not padded
               let continuation = setextContinuation
-                ? ' '.repeat(indented ? tracked.textPad : (tracked.textCol >= 0 && !tracked.textPad ? 0 : 4)) + nextLine.trimStart()
+                ? ' '.repeat(indented ? tracked.pad : (tracked.col >= 0 && !tracked.pad ? 0 : 4)) + nextLine.trimStart()
                 : nextLine;
               const nestedItem = !this.options.pedantic && !lineIsLazy && nextLineWithoutTabs.startsWith('    ')
                 ? this.rules.block.list.exec(line)
@@ -876,14 +898,15 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               itemContents += '\n' + continuation;
               textChecked = itemContents.length + 1;
               lineIsLazy = true;
-              const lazyText = nextLine.trim();
+              // Only spaces and tabs are indentation, so other whitespace stays as text
+              const lazyText = nextLine.replace(this.rules.other.spaceTabEnds, '');
               // An indented lazy line can't start a table header
-              tracked.textLine = nextLineWithoutTabs.startsWith('    ') ? '' : lazyText;
-              tracked.textPara += '\n' + lazyText;
+              tracked.line = nextLineWithoutTabs.startsWith('    ') ? '' : lazyText;
+              tracked.para += '\n' + lazyText;
               // A lazy line that goes on with no paragraph text leaves the blocks after it unknown
-              if (tracked.textCol < 0) {
+              if (tracked.col < 0) {
                 tracked.fence = 0;
-                tracked.fenceOpen = '';
+                tracked.open = '';
               }
             }
 
@@ -1038,13 +1061,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   def(src: string): Tokens.Def | undefined {
-    const cap = this.rules.block.def.exec(src);
+    const cap = execDef(src, this.rules);
     if (cap) {
-      // outside angle brackets a link destination holds only balanced parentheses
-      if (!this.rules.other.startAngleBracket.test(cap[2]) && findClosingBracket(cap[2], '()') !== -1) {
-        return;
-      }
-
       const tag = normalizeLabel(cap[1], this.options.pedantic);
       const href = cap[2] ? cap[2].replace(this.rules.other.hrefBrackets, '$1').replace(this.rules.inline.anyPunctuation, '$1') : '';
       const title = cap[3] ? cap[3].substring(1, cap[3].length - 1).replace(this.rules.inline.anyPunctuation, '$1') : cap[3];

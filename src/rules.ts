@@ -129,6 +129,9 @@ export const other = {
   nestedContainerMarkers: /^(?: {0,3}(?:(?:[*+-]|\d{1,9}[.)])[ \t]+|>[ \t]?))+/,
   // text that starts a block other than a paragraph or a list once its indentation is removed
   listTextInterrupt: /^(?:>|#{1,6}(?:[ \t]|$)|`{3,}(?=[^`]*$)|~~~|(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$)/,
+  // a tab after the text of a line starts, which no table delimiter row holds
+  tabAfterText: /[^ \t].*\t/,
+  spaceTabEnds: /^[ \t]+|[ \t]+$/g,
 };
 
 /**

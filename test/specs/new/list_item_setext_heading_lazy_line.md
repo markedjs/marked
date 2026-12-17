@@ -460,3 +460,40 @@ outside
 	b | c
      ---|---
 outside
+
+- a | b
+  ---	|---
+outside
+
++ [a]: /url
+  2. foo
+  ===
+outside
+
+* [a]: /url
+  -
+  ===
+outside
+
+- [a]: /url
+  <span>
+  ===
+outside
+
++ [a]: /u)
+  ===
+outside
+
+* [a]: /u)|b
+  ---|---
+outside
+
+- a
+ [b]: /url|c
+  ---|---
+outside
+
++ first
+ x| 
+  :---
+outside
