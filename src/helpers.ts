@@ -59,20 +59,11 @@ export function cleanUrl(href: string) {
 }
 
 export function splitCells(tableRow: string, count?: number) {
-  // ensure that every cell-delimiting pipe has a space
-  // before it to distinguish it from an escaped pipe
+  // Only pipes preceded by an even number of backslashes separate cells.
   const row = tableRow.replace(other.findPipe, (match, offset, str) => {
-    let escaped = false;
-    let curr = offset;
-    while (--curr >= 0 && str[curr] === '\\') escaped = !escaped;
-    if (escaped) {
-      // odd number of slashes means | is escaped
-      // so we leave it alone
-      return '|';
-    } else {
-      // add space before unescaped |
-      return ' |';
-    }
+    let start = offset;
+    while (str[start - 1] === '\\') start--;
+    return (offset - start) % 2 ? '|' : ' |';
   });
   const cells = row.split(other.splitPipe);
 
@@ -85,11 +76,8 @@ export function splitCells(tableRow: string, count?: number) {
   }
 
   if (count) {
-    if (cells.length > count) {
-      cells.splice(count);
-    } else {
-      while (cells.length < count) cells.push('');
-    }
+    if (cells.length > count) cells.length = count;
+    while (cells.length < count) cells.push('');
   }
 
   for (let i = 0; i < cells.length; i++) {
@@ -117,28 +105,10 @@ export function splitCells(tableRow: string, count?: number) {
  * @param c
  * @param invert Remove suffix of non-c chars instead. Default falsey.
  */
-export function rtrim(str: string, c: string, invert?: boolean) {
-  const l = str.length;
-  if (l === 0) {
-    return '';
-  }
-
-  // Length of suffix matching the invert condition.
-  let suffLen = 0;
-
-  // Step left until we fail to match the invert condition.
-  while (suffLen < l) {
-    const currChar = str.charAt(l - suffLen - 1);
-    if (currChar === c && !invert) {
-      suffLen++;
-    } else if (currChar !== c && invert) {
-      suffLen++;
-    } else {
-      break;
-    }
-  }
-
-  return str.slice(0, l - suffLen);
+export function rtrim(str: string, c: string, invert = false) {
+  let end = str.length;
+  while (end > 0 && (str[end - 1] === c) !== invert) end--;
+  return str.slice(0, end);
 }
 
 /**
@@ -515,95 +485,61 @@ export function expandTabs(line: string, indent = 0) {
   return expanded;
 }
 
+export function closesFence(line: string, fence: string, rules: typeof other) {
+  const close = rules.blockquoteFenceClose.exec(line)?.[1];
+  return close && close[0] === fence[0] && close.length >= fence.length;
+}
+
 /**
- * Expands the tabs in block quote markers and the indentation after them to spaces, with tab
- * stops measured from the start of the line. Inside fenced code the indentation is code content,
- * so a tab there stays literal. Lines from the first list item on are returned as is, because
- * the item's columns and the fences inside it are not tracked here.
+ * Expand tabs in quote markers and indentation in place, counting columns
+ * from the start of the source line. Leave fenced code content intact.
+ * Stop at the first list item, whose tokenizer handles its own indentation.
  */
 export function expandBlockquoteTabs(lines: string[]) {
-  let fence: { marker: string, depth: number } | undefined;
-  let inListItem = false;
-  return lines.map((line) => {
-    if (inListItem) {
-      return line;
-    }
-    const { depth, expanded, keptIndent, content } = splitBlockquoteLine(line, fence?.depth ?? Infinity);
-    if (fence?.depth !== depth) {
-      fence = undefined;
-    }
-    if (fence) {
-      const close = other.blockquoteFenceClose.exec(content)?.[1];
-      if (!close || close[0] !== fence.marker[0] || close.length < fence.marker.length) {
-        return keptIndent;
+  let fence = '';
+  let fenceDepth = 0;
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n];
+    let prefix = '';
+    let depth = 0;
+    let start = 0;
+    let col = 0;
+    let content = 0;
+    let i = 0;
+    // Read marker indentation up to the first possible code column.
+    for (; i < line.length && col < content + 4; i++) {
+      if (line[i] === ' ' || line[i] === '\t') {
+        col += line[i] === ' ' ? 1 : 4 - col % 4;
+      } else if (line[i] === '>' && (!fence || depth < fenceDepth)) {
+        prefix += ' '.repeat(col - prefix.length) + '>';
+        col++;
+        depth++;
+        start = i + 1;
+        content = col + Number(line[start] === ' ' || line[start] === '\t');
+      } else {
+        break;
       }
-      fence = undefined;
-      return expanded;
     }
-    inListItem = other.blockquoteListItemStart.test(content);
-    if (inListItem) {
-      return line;
+    if (depth !== fenceDepth) fence = '';
+    const expanded = depth ? prefix + ' '.repeat(col - prefix.length) + line.slice(i) : line;
+    const text = expanded.slice(content);
+    if (fence) {
+      if (!closesFence(text, fence, other)) {
+        // A tab straddling the optional space after '>' leaves spaces in
+        // the code. Preserve all other tabs inside the fence verbatim.
+        if (line[start] === '\t' && prefix.length % 4 !== 3) {
+          prefix += ' '.repeat(4 - prefix.length % 4);
+          start++;
+        }
+        lines[n] = prefix + line.slice(start);
+        continue;
+      }
+      fence = '';
+    } else {
+      if (other.blockquoteListItemStart.test(text)) break;
+      fence = other.blockquoteFenceOpen.exec(text)?.[1] ?? '';
+      fenceDepth = depth;
     }
-    const open = other.blockquoteFenceOpen.exec(content)?.[1];
-    if (open) {
-      fence = { marker: open, depth };
-    }
-    return expanded;
-  });
-}
-
-/**
- * Reads the `>` markers at the start of a line. `expanded` has the tabs in them and in the
- * content's first four columns of indentation expanded, `keptIndent` only the tab that the
- * optional space after the last marker cuts into, and `content` is what follows the markers.
- */
-function splitBlockquoteLine(line: string, maxDepth: number) {
-  let i = 0;
-  let col = 0;
-  let depth = 0;
-  let contentCol = 0;
-  let prefix = '';
-
-  while (depth < maxDepth) {
-    let j = i;
-    let markerCol = col;
-    while (line[j] === ' ' || line[j] === '\t') {
-      markerCol += tabWidth(line[j], markerCol);
-      j++;
-    }
-    if (line[j] !== '>' || markerCol - contentCol > 3) {
-      break;
-    }
-    prefix += ' '.repeat(markerCol - col) + '>';
-    depth++;
-    i = j + 1;
-    col = markerCol + 1;
-    contentCol = line[i] === ' ' || line[i] === '\t' ? col + 1 : col;
+    lines[n] = expanded;
   }
-
-  if (depth === 0) {
-    return { depth, expanded: line, keptIndent: line, content: line };
-  }
-
-  let indent = '';
-  let keptIndent = '';
-  while ((line[i] === ' ' || line[i] === '\t') && col < contentCol + 4) {
-    const added = tabWidth(line[i], col);
-    indent += ' '.repeat(added);
-    keptIndent += col < contentCol && added > 1 ? ' '.repeat(added) : line[i];
-    col += added;
-    i++;
-  }
-
-  const rest = line.slice(i);
-  return {
-    depth,
-    expanded: prefix + indent + rest,
-    keptIndent: prefix + keptIndent + rest,
-    content: ' '.repeat(Math.max(0, col - contentCol)) + rest,
-  };
-}
-
-function tabWidth(char: string, col: number) {
-  return char === '\t' ? 4 - (col % 4) : 1;
 }

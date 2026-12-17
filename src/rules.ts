@@ -68,11 +68,13 @@ export const other = {
   doubleBlankLine: /\n[ \t]*\n[ \t]*$/,
   textIndentedContinuation: /^(?:\n(?: {4}| {0,3}\t)[ \t]*[^ \t\n][^\n]*)+/,
   blockquoteStart: /^ {0,3}>/,
+  // Custom quote tokenizers may still use these Setext and marker rules.
   // Neutralize a lazy setext underline, including one with trailing tabs.
   // CommonMark §4.3 allows those tabs on a real underline, so the same class
   // has to be recognized here or a lazy `===\t` becomes a heading.
   blockquoteSetextReplace: /\n {0,3}((?:=+|-+)[ \t]*)(?=\n|$)/g,
   blockquoteSetextReplace2: /^ {0,3}>[ \t]?/gm,
+  // Retained for custom tokenizers that expand tabs after a quote marker.
   blockquoteMarkerWhitespace: /^( {0,3}>)(\t[ \t]*)/gm,
   blockquoteFenceOpen: /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/,
   blockquoteFenceClose: /^ {0,3}(`{3,}|~{3,})[ \t]*$/,
@@ -219,8 +221,15 @@ const createParagraph = (listInterrupt: RegExp, headingInterruptRegex: RegExp = 
   .getRegex();
 
 // only non-empty lists starting from 1 can interrupt paragraphs
-export const paragraph = createParagraph(other.listInterruptsParagraph);
-export const gfmParagraph = createParagraph(other.listInterruptsParagraph, headingInterrupt, true);
+const paragraph = createParagraph(other.listInterruptsParagraph);
+const gfmParagraph = createParagraph(other.listInterruptsParagraph, headingInterrupt, true);
+
+// A failed delimiter cannot start a second table in the same paragraph.
+// Custom paragraph rules still decide where to stop.
+export function getParagraphRule(rule: RegExp) {
+  return rule === gfmParagraph ? paragraph : rule;
+}
+
 const listStartsBlock = / {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|\n|$)/;
 // inside a blockquote a bare list marker (any number) starts a sibling list,
 // so it must not be lazily continued as paragraph text (unlike a top level

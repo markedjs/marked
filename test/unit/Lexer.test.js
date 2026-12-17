@@ -336,6 +336,50 @@ lheading 2
   });
 
   describe('rejected table headers', () => {
+    it('checks a rejected table header only once before falling back to a paragraph', () => {
+      const lexer = new Lexer({ gfm: true });
+      const { block, other, inline } = lexer.tokenizer.rules;
+      let scans = 0;
+      const tableHeader = new RegExp(other.tableHeader);
+      tableHeader.exec = (src) => {
+        scans++;
+        return other.tableHeader.exec(src);
+      };
+      lexer.tokenizer.rules = { block, inline, other: { ...other, tableHeader } };
+      const src = 'a\n|--|--|\n|\t-\t|-|';
+      const [token] = lexer.lex(src);
+      assert.strictEqual(token.type, 'paragraph');
+      assert.strictEqual(token.raw, src);
+      assert.strictEqual(scans, 1);
+      assert.strictEqual(lexer.state.rejectedTable, undefined);
+    });
+
+    it('keeps the rejected header when an extension clips the paragraph after it', () => {
+      const marked = new Marked({
+        extensions: [{
+          name: 'at',
+          level: 'block',
+          start(src) {
+            return src.indexOf('@');
+          },
+          tokenizer(src) {
+            if (src.startsWith('@')) return { type: 'html', raw: '@', text: '@' };
+          },
+        }],
+      });
+      const src = 'a\n|--|--|\n|\t-\t|-|\n@';
+      assert.deepEqual(marked.lexer(src).map(t => t.type), ['paragraph', 'html']);
+    });
+
+    it('does not reuse a rejected table for different paragraph input', () => {
+      const lexer = new Lexer({ gfm: true });
+      assert.strictEqual(lexer.tokenizer.table('a\n|--|--|\n|\t-\t|-|'), undefined);
+      const token = lexer.tokenizer.paragraph('a\nb | c\n-- | --');
+      assert.strictEqual(token.raw, 'a');
+      lexer.lex('a\n---');
+      assert.strictEqual(lexer.state.rejectedTable, undefined);
+    });
+
     it('respects a custom paragraph rule after a header-column mismatch', () => {
       const lexer = new Lexer({ gfm: true });
       const src = 'a|b\n-|-|-\n1|2|3';
