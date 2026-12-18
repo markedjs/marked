@@ -200,10 +200,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         const lastToken = tokens.at(-1);
         if (token.raw.length === 1 && lastToken !== undefined) {
           // if there's a single \n as a spacer, it's terminating the last line,
-          // so move it there so that we don't get unnecessary paragraph tags
-          lastToken.raw += '\n';
+          // so move it there so that we don't get unnecessary paragraph tags.
+          // At the end of the src given to blockTokens, which includes nested
+          // block content, the single character can be a space or tab instead.
+          lastToken.raw += token.raw;
           if (lastToken === this.#lastRawToken) {
-            this.#lastRawEndsWithNewline = true;
+            this.#lastRawEndsWithNewline = token.raw === '\n';
           }
         } else {
           tokens.push(token);
