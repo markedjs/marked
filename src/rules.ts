@@ -667,7 +667,6 @@ function gfmText(withEmails: boolean) {
 
 function breaksText(text: RegExp) {
   return edit(text)
-    .replace('\\b_', '\\b_| {2,}\\n')
     .replace(/\{2,\}/g, '*')
     .getRegex();
 }
