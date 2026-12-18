@@ -1218,11 +1218,18 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const link = links[normalizeLabel(cap[2] || cap[1], this.options.pedantic)];
       if (!link) {
         const text = cap[0].charAt(0);
-        return {
-          type: 'text',
-          raw: text,
-          text,
-        };
+        return this.lexer.state.inRawBlock
+          ? {
+            type: 'text',
+            raw: text,
+            text,
+            escaped: true,
+          }
+          : {
+            type: 'text',
+            raw: text,
+            text,
+          };
       }
       return outputLink(cap, link, cap[0], this.lexer, this.rules);
     }
