@@ -5,6 +5,20 @@ import { beginEmStrongDelCloserScan, cachedCloseableEmStrongCharsAfter, cachedLa
 import type { Token, TokensList, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
+function isEscaped(source: string, offset: number): boolean {
+  let start = offset;
+  while (source[start - 1] === '\\') start--;
+  return (offset - start) % 2 !== 0;
+}
+
+// A lone '<' can start HTML containing another '<'. Cache each kind of
+// closing delimiter only when we encounter its opener.
+function missingHtmlCloser(src: string, start: number, closers: number[]): boolean {
+  return (src.startsWith('<!--', start) && (closers[0] ??= src.lastIndexOf('-->')) < start)
+    || (src.startsWith('<?', start) && (closers[1] ??= src.lastIndexOf('?>')) < start)
+    || (src.startsWith('<![CDATA[', start) && (closers[2] ??= src.lastIndexOf(']]>')) < start);
+}
+
 /**
  * Block Lexer
  */
@@ -382,23 +396,60 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       return false;
     }
 
-    const linkRule = this.tokenizer.rules.inline.link;
-    for (const match of text.matchAll(this.tokenizer.rules.inline.blockSkip)) {
-      // blockSkip also matches code spans and html, and the `!` of an image is
-      // left out of the match, so read the character before it.
-      if (linkRule.test(match[0]) && text.charAt(match.index - 1) !== '!') {
-        return true;
+    const { link, blockSkip, tag, autolink, reflinkSearch } = this.tokenizer.rules.inline;
+    const lastGt = text.lastIndexOf('>');
+    let closers: number[] | undefined;
+    let visible = '';
+    let last = 0;
+    let match: RegExpExecArray | null;
+    blockSkip.lastIndex = 0;
+    while ((match = blockSkip.exec(text))) {
+      // Without lookbehind the code span match includes its preceding character.
+      const start = match.index + (match[2] ? match[2].length : 0);
+      if (text.charAt(start) === '<') {
+        // As in #maskBlocks, only real tags and autolinks hide brackets.
+        if (start > lastGt || isEscaped(text, start) || (match[0] === '<' && missingHtmlCloser(text, start, closers ??= []))) {
+          blockSkip.lastIndex = start + 1;
+          continue;
+        }
+        const rest = text.slice(start);
+        const html = tag.exec(rest) || autolink.exec(rest);
+        if (!html) {
+          blockSkip.lastIndex = start + 1;
+          continue;
+        }
+        blockSkip.lastIndex = start + html[0].length;
+      } else if (text.charAt(start) === '[') {
+        // An invalid destination can still contain a reference link.
+        if (!link.test(match[0])) {
+          blockSkip.lastIndex = start + 1;
+          continue;
+        }
+        if (text.charAt(start - 1) !== '!') {
+          blockSkip.lastIndex = 0;
+          return true;
+        }
+      } else if (isEscaped(text, start)) {
+        // An escaped backtick cannot open a code span.
+        blockSkip.lastIndex = start + 1;
+        continue;
+      }
+      // Brackets in code, tags and inline images do not start nested links.
+      if (text.slice(start, blockSkip.lastIndex).includes('[')) {
+        // A space could turn a label containing code into a defined shortcut.
+        visible += text.slice(last, start) + '[]';
+        last = blockSkip.lastIndex;
       }
     }
+    if (last) text = visible + text.slice(last);
 
-    for (const match of text.matchAll(this.tokenizer.rules.inline.reflinkSearch)) {
-      const match0 = match[0];
-      const refStart = match0.lastIndexOf('[');
-      if (match0.charAt(0) === '!' || !Object.hasOwn(this.tokens.links, normalizeLabel(match0.slice(refStart + 1, -1), this.options.pedantic))) {
+    // reflinkSearch captures [text][label] or the label of [label] and [label][].
+    for (const [raw, linkText, label, shortcut] of text.matchAll(reflinkSearch)) {
+      if (raw.charAt(0) === '!' || !Object.hasOwn(this.tokens.links, normalizeLabel(label ?? shortcut, this.options.pedantic))) {
         continue;
       }
       // a candidate holding a link is not a link either, so it does not count
-      if (refStart > 1 && this.#linkInText(match0.slice(1, refStart - 1))) {
+      if (linkText && this.#linkInText(linkText)) {
         continue;
       }
       return true;
@@ -775,17 +826,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       const start = match.index + (match[2] ? match[2].length : 0);
       let end = match.index + match[0].length;
       if (src.charAt(start) === '<') {
-        // blockSkip matches a lone `<` when another `<` comes before the next
-        // `>`, so html that holds a `<` is found too. A comment, processing
-        // instruction or CDATA section there needs its own closer further on;
-        // skip the check without one, so unclosed `<!--` runs stay linear.
-        if (match[0] === '<') {
-          closers ??= [originalSrc.lastIndexOf('-->'), originalSrc.lastIndexOf('?>'), originalSrc.lastIndexOf(']]>')];
-        }
-        if (start > lastGt || (closers && match[0] === '<' && (
-          (originalSrc.startsWith('<!--', start) && closers[0] < start)
-          || (originalSrc.startsWith('<?', start) && closers[1] < start)
-          || (originalSrc.startsWith('<![CDATA[', start) && closers[2] < start)))) {
+        if (start > lastGt || (match[0] === '<' && missingHtmlCloser(originalSrc, start, closers ??= []))) {
           blockSkip.lastIndex = start + 1;
           continue;
         }
@@ -816,24 +857,25 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // Mask out reflinks
     if (this.tokens.links && src.includes('[')) {
       const reflinkSearch = this.tokenizer.rules.inline.reflinkSearch;
-      const maskReflink = (match0: string): string => {
-        const refStart = match0.lastIndexOf('[');
-        if (!Object.hasOwn(this.tokens.links, normalizeLabel(match0.slice(refStart + 1, -1), this.options.pedantic))) {
-          return match0;
-        }
+      const maskReflink = (match0: string, text = '', label = '', shortcut = '', offset: number, source: string): string => {
+        const image = match0[0] === '!';
+        const escaped = !image && isEscaped(source, offset);
+        if (escaped && !label) return match0;
+
+        const ref = label || shortcut;
+        const defined = Object.hasOwn(this.tokens.links, normalizeLabel(ref, this.options.pedantic));
         // CommonMark: "Links may not contain other links, at any level of
-        // nesting." A candidate whose text already holds one never becomes a
-        // link, so flattening the whole span would hide the emphasis that
-        // does still apply inside it. Mask the links it holds instead.
+        // nesting." If the outer reference is undefined or contains a link,
+        // only mask the references inside it that actually resolve.
         // Images are exempt: their text is flattened into an alt attribute.
-        if (refStart > 1 && match0.charAt(0) !== '!') {
-          const text = match0.slice(1, refStart - 1);
-          if (this.#linkInText(text)) {
-            return '[' + text.replace(reflinkSearch, maskReflink)
-              + '][' + 'a'.repeat(match0.length - refStart - 2) + ']';
-          }
+        // An escaped opener leaves both the inner references and the trailing
+        // [label] free to resolve independently.
+        if (escaped || (text.includes('[') && (!defined || (!image && this.#linkInText(text))))) {
+          const opener = image ? '![' : '[';
+          return opener + text.replace(reflinkSearch, maskReflink)
+            + '][' + (defined ? 'a'.repeat(ref.length) : ref) + ']';
         }
-        return '[' + 'a'.repeat(match0.length - 2) + ']';
+        return defined ? '[' + 'a'.repeat(match0.length - 2) + ']' : match0;
       };
       maskedSrc = maskedSrc.replace(reflinkSearch, maskReflink);
     }
