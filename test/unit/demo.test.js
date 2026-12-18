@@ -37,7 +37,7 @@ async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onPo
   element('#outputType').value = 'preview';
   element('#markedVersion').add = () => {};
 
-  runInNewContext(demo, {
+  const context = {
     document: {
       documentElement: { ...element('html'), setAttribute() {} },
       getElementById: () => null,
@@ -63,7 +63,7 @@ async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onPo
       }
 
       reply(data) {
-        this.onmessage({ data: { id: this.request.id, task: this.request.task, time: 1, ...data } });
+        this.onmessage({ data: clone({ id: this.request.id, task: this.request.task, time: 1, ...data }) });
       }
 
       terminate() {
@@ -76,7 +76,10 @@ async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onPo
       return callback;
     },
     clearTimeout: callback => warnings.delete(callback),
-  });
+  };
+  // Worker messages are cloned into the receiving window's realm.
+  const clone = runInNewContext('value => JSON.parse(JSON.stringify(value))', context);
+  runInNewContext(demo, context);
   await nextTurn();
   return { elements, panes, workers, warnings, poll: () => poll() };
 }
@@ -127,6 +130,104 @@ describe('demo', () => {
       first.reply({ parsed: 'Stale result' });
       first.onerror(new Error('Stale failure'));
       assert.equal(elements['#html'].value, 'New result');
+    });
+
+    it('loads defaults before parsing on startup without replacing the Worker', async() => {
+      const requests = [];
+      const { workers } = await loadDemo({
+        search: '?text=Hello&version=master',
+        onPost: worker => requests.push(worker.request),
+      });
+      const [worker] = workers;
+      assert.deepEqual(requests.map(request => request.task), ['defaults']);
+      worker.reply({ defaults: { gfm: true } });
+      await nextTurn();
+
+      assert.equal(workers.length, 1);
+      assert.ok(!worker.terminated);
+      assert.deepEqual(requests.map(request => request.task), ['defaults', 'parse']);
+      assert.equal(requests[1].options.gfm, true);
+    });
+
+    it('parses Clear defaults once when the Worker replies before polling', async() => {
+      const requests = [];
+      const { elements, workers, poll } = await loadDemo({
+        search: '?text=Hello&version=master&options={"gfm":false}',
+        onPost: worker => requests.push(worker.request),
+      });
+      const [worker] = workers;
+      worker.reply({ parsed: 'Initial preview' });
+      elements['#clear'].click();
+      assert.deepEqual(requests.map(request => request.task), ['parse', 'defaults']);
+
+      worker.reply({ defaults: { gfm: true } });
+      await nextTurn();
+      poll();
+
+      assert.equal(workers.length, 1);
+      assert.ok(!worker.terminated);
+      assert.deepEqual(requests.map(request => request.task), ['parse', 'defaults', 'parse']);
+      assert.equal(requests[2].markdown, '');
+      assert.equal(requests[2].options.gfm, true);
+    });
+
+    it('keeps options edited while Clear is loading defaults', async() => {
+      const { elements, workers: [worker], poll } = await loadDemo();
+      worker.reply({ parsed: 'Initial preview' });
+      elements['#clear'].click();
+      assert.equal(worker.request.task, 'defaults');
+
+      elements['#options'].value = '{"breaks":true}';
+      elements['#options'].input();
+      worker.reply({ defaults: { breaks: false } });
+      await nextTurn();
+      assert.equal(elements['#options'].value, '{"breaks":true}');
+      poll();
+      assert.equal(worker.request.options.breaks, true);
+    });
+
+    it('discards Clear defaults after another parser is selected', async() => {
+      const { elements, workers: [worker], poll } = await loadDemo({
+        search: '?text=Hello&options={"gfm":false}',
+      });
+      worker.reply({ parsed: 'Initial preview' });
+      elements['#clear'].click();
+      assert.equal(worker.request.version, '../');
+
+      elements['#markedVersion'].value = 'commonmark';
+      elements['#markedVersion'].change();
+      worker.reply({ defaults: { gfm: true } });
+      await nextTurn();
+      poll();
+      assert.equal(worker.request.version, 'commonmark');
+      assert.equal(elements['#options'].value, '{"gfm":false}');
+      assert.equal(worker.request.options.gfm, false);
+    });
+
+    it('updates the preview when Clear finishes loading defaults after a parse', async() => {
+      const { elements, workers: [worker], poll } = await loadDemo({
+        search: '?text=Hello&options={"gfm":false}',
+      });
+      worker.reply({ parsed: 'Initial preview' });
+      elements['#clear'].click();
+      const defaults = worker.request;
+      assert.equal(defaults.task, 'defaults');
+
+      elements['#markdown'].value = '- [x] Item';
+      elements['#markdown'].input();
+      poll();
+      assert.equal(worker.request.task, 'parse');
+      assert.equal(worker.request.options.gfm, false);
+      const oldParse = worker.request;
+      worker.reply({ parsed: 'Old preview' });
+
+      worker.reply({ id: defaults.id, task: defaults.task, defaults: { gfm: true } });
+      await nextTurn();
+      poll();
+      assert.equal(JSON.parse(elements['#options'].value).gfm, true);
+      assert.notEqual(worker.request.id, oldParse.id);
+      assert.equal(worker.request.markdown, '- [x] Item');
+      assert.equal(worker.request.options.gfm, true);
     });
 
     it('keeps a slow request pending and renders its late reply', async() => {
@@ -216,6 +317,28 @@ describe('demo', () => {
         link: elements['#permalink'].href,
       };
     }
+
+    it('opens long HTML output at the top and preserves the scroll position on edits', async() => {
+      const { elements, panes, workers: [worker], poll } = await loadDemo({
+        search: '?text=Hello&options={}&outputType=html',
+      });
+      const pane = panes.find(pane => pane.id === 'html');
+      pane.clientHeight = 100;
+      pane.scrollTop = 0;
+      Object.defineProperty(pane, 'scrollHeight', {
+        get: () => Math.max(pane.clientHeight, elements['#html'].value.length),
+      });
+
+      worker.reply({ parsed: 'a'.repeat(500) });
+      assert.equal(pane.scrollTop, 0);
+
+      pane.scrollTop = 200;
+      elements['#markdown'].value = 'Updated';
+      elements['#markdown'].input();
+      poll();
+      worker.reply({ parsed: 'b'.repeat(900) });
+      assert.equal(pane.scrollTop, 400);
+    });
 
     it('opens the editor and parses the initial text when history updates are blocked', async() => {
       const { elements, workers } = await loadDemo({
