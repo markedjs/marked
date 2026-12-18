@@ -570,7 +570,17 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (firstChar === '*' || firstChar === '_') {
         const pos = maskedSrc.length - src.length;
         const lastCloser = cachedLastPossibleEmStrongCloserIndex(this.tokenizer, maskedSrc, firstChar);
-        if (lastCloser <= pos) {
+        // A bare GFM email can begin with `_`. The unmatched-delimiter
+        // shortcut must leave that span intact so `url()` can consume the
+        // complete address, including its leading underscore.
+        let emailCoversPos = false;
+        if (firstChar === '_' && emails && !this.state.inLink) {
+          while (email && email.index + email[0].length <= pos) {
+            email = emails.next().value;
+          }
+          emailCoversPos = !!email && email.index + email[1].length <= pos;
+        }
+        if (lastCloser <= pos && !emailCoversPos) {
           // No closer lies ahead, so the whole run is literal text.
           let runEnd = 1;
           while (runEnd < src.length && src.charCodeAt(runEnd) === firstChar.charCodeAt(0)) runEnd++;
@@ -595,17 +605,6 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           // missed. The remaining delimiters fall through to emStrong unchanged.
           // Counting every closer ahead (some may be spent elsewhere) only ever
           // keeps more delimiters, so output is unchanged.
-          let emailCoversPos = false;
-          if (firstChar === '_' && emails && !this.state.inLink) {
-            // A bare email autolink can begin with `_`, and tokenizer.url
-            // consumes the whole address linearly, so collapsing surplus `_`
-            // here would truncate it. Advance the shared email iterator to the
-            // first match reaching pos and leave such a run to url().
-            while (email && email.index + email[0].length <= pos) {
-              email = emails.next().value;
-            }
-            emailCoversPos = !!email && email.index + email[1].length <= pos;
-          }
           if (!emailCoversPos) {
             let runEnd = 1;
             while (runEnd < src.length && src.charCodeAt(runEnd) === firstChar.charCodeAt(0)) runEnd++;
