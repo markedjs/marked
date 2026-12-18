@@ -304,6 +304,7 @@ export async function main(nodeProcess) {
       });
     });
   }
+
   function getStdin() {
     return new Promise((resolve, reject) => {
       const stdin = nodeProcess.stdin;

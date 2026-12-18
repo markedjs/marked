@@ -112,27 +112,32 @@ function execMarked({ args = '', stdin = '', stdout = '', stderr = '' }) {
 
 describe('bin/marked', () => {
   describe('help', () => {
+    function mockManSpawn(t, proc, { code, signal = null, cannotSpawn = false, interrupt = false }) {
+      const man = new EventEmitter();
+      man.kill = t.mock.fn();
+      const spawn = t.mock.method(childProcess, 'spawn', () => {
+        queueMicrotask(() => {
+          if (interrupt) proc.emit('SIGINT');
+          if (cannotSpawn) man.emit('error', new Error('man not found'));
+          man.emit('close', code, signal);
+        });
+        return man;
+      });
+      syncBuiltinESMExports();
+      t.after(() => {
+        spawn.mock.restore();
+        syncBuiltinESMExports();
+      });
+      return man;
+    }
+
     function testMan({ code, signal = null, cannotSpawn = false, interrupt = false, fallback = false }) {
       return async(t) => {
         const mocks = createMocks();
         const process = Object.assign(new EventEmitter(), mocks.process, {
           argv: ['node', 'marked', '--help'],
         });
-        const man = new EventEmitter();
-        man.kill = t.mock.fn();
-        const spawn = t.mock.method(childProcess, 'spawn', () => {
-          queueMicrotask(() => {
-            if (interrupt) process.emit('SIGINT');
-            if (cannotSpawn) man.emit('error', new Error('man not found'));
-            man.emit('close', code, signal);
-          });
-          return man;
-        });
-        syncBuiltinESMExports();
-        t.after(() => {
-          spawn.mock.restore();
-          syncBuiltinESMExports();
-        });
+        const man = mockManSpawn(t, process, { code, signal, cannotSpawn, interrupt });
         const log = t.mock.method(console, 'log', () => {});
 
         await main(process);
@@ -172,24 +177,13 @@ describe('bin/marked', () => {
       const proc = Object.assign(new EventEmitter(), mocks.process, {
         argv: ['node', 'marked', '--help'],
       });
-      const man = new EventEmitter();
-      man.kill = t.mock.fn();
-      const spawn = t.mock.method(childProcess, 'spawn', () => {
-        queueMicrotask(() => {
-          man.emit('error', new Error('man not found'));
-          man.emit('close', -2, null);
-        });
-        return man;
-      });
-      syncBuiltinESMExports();
-      t.after(() => {
-        spawn.mock.restore();
-        syncBuiltinESMExports();
-      });
+      mockManSpawn(t, proc, { code: -2, cannotSpawn: true });
+      const log = t.mock.method(console, 'log', () => {});
 
       await main(proc);
 
       const helpText = await readFile(new URL('../../man/marked.1.md', import.meta.url), 'utf8');
+      assert.strictEqual(log.mock.calls.length, 0);
       assert.deepStrictEqual(events, ['flushed', 'exit']);
       assert.strictEqual(mocks.stdout, helpText + '\n');
       assert.strictEqual(mocks.stderr, '');
@@ -198,9 +192,11 @@ describe('bin/marked', () => {
 
     it('exits quietly on EPIPE during help fallback', async(t) => {
       const mocks = createMocks();
+      let writes = 0;
       mocks.process.stdout = new Writable({
         decodeStrings: false,
         write(_str, _encoding, callback) {
+          writes++;
           const err = new Error('broken pipe');
           err.code = 'EPIPE';
           callback(err);
@@ -209,23 +205,13 @@ describe('bin/marked', () => {
       const proc = Object.assign(new EventEmitter(), mocks.process, {
         argv: ['node', 'marked', '--help'],
       });
-      const man = new EventEmitter();
-      man.kill = t.mock.fn();
-      const spawn = t.mock.method(childProcess, 'spawn', () => {
-        queueMicrotask(() => {
-          man.emit('error', new Error('man not found'));
-          man.emit('close', -2, null);
-        });
-        return man;
-      });
-      syncBuiltinESMExports();
-      t.after(() => {
-        spawn.mock.restore();
-        syncBuiltinESMExports();
-      });
+      mockManSpawn(t, proc, { code: -2, cannotSpawn: true });
+      const log = t.mock.method(console, 'log', () => {});
 
       await main(proc);
 
+      assert.strictEqual(writes, 1);
+      assert.strictEqual(log.mock.calls.length, 0);
       assert.strictEqual(mocks.stderr, '');
       assert.strictEqual(mocks.code, 0);
     });
@@ -266,30 +252,37 @@ describe('bin/marked', () => {
         mocks.code = code;
         events.push('exit');
       });
+      const log = t.mock.method(console, 'log', () => {});
 
       await main(mocks.process);
 
       const pkg = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'));
+      assert.strictEqual(log.mock.calls.length, 0);
       assert.deepStrictEqual(events, ['flushed', 'exit']);
       assert.strictEqual(mocks.stdout, pkg.version + '\n');
       assert.strictEqual(mocks.stderr, '');
       assert.strictEqual(mocks.code, 0);
     });
 
-    it('exits quietly on EPIPE for --version', async() => {
+    it('exits quietly on EPIPE for --version', async(t) => {
       const mocks = createMocks();
+      let writes = 0;
       mocks.process.argv = ['node', 'marked', '--version'];
       mocks.process.stdout = new Writable({
         decodeStrings: false,
         write(_str, _encoding, callback) {
+          writes++;
           const err = new Error('broken pipe');
           err.code = 'EPIPE';
           callback(err);
         },
       });
+      const log = t.mock.method(console, 'log', () => {});
 
       await main(mocks.process);
 
+      assert.strictEqual(writes, 1);
+      assert.strictEqual(log.mock.calls.length, 0);
       assert.strictEqual(mocks.stderr, '');
       assert.strictEqual(mocks.code, 0);
     });
