@@ -442,6 +442,12 @@ describe('bin/marked', () => {
       assert.deepStrictEqual(result[0].tokens.map(token => token.type), ['text', 'br', 'text']);
     });
 
+    it('applies the preprocess hook from the config file', async() => {
+      const result = await tokens(['--config', fixturePath('bin-config-preprocess.js')], 'TITLE');
+      assert.strictEqual(result[0].type, 'heading');
+      assert.strictEqual(result[0].text, 'Example');
+    });
+
     it('uses a tokenizer from the config file', async() => {
       const result = await tokens(['--config', fixturePath('bin-config-tokenizer.js')], '`test`');
       assert.strictEqual(result[0].tokens[0].type, 'codespan');
