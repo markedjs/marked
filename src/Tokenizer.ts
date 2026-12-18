@@ -137,6 +137,19 @@ function expandIndent(line: string, column: number, other: Rules['other']) {
   return line.includes('\t') ? line.replace(other.leadingSpaceTab, ws => expandTabs(ws, column)) : line;
 }
 
+// Whether text holds char that a backslash does not escape, as what closes an open link reference definition
+function hasUnescaped(text: string, char: string) {
+  for (let i = -1; (i = text.indexOf(char, i + 1)) >= 0;) {
+    let j = i;
+    while (text[--j] === '\\');
+    // j stops before the backslashes, so an even number of them leaves i - j odd
+    if ((i - j) % 2) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function firstLine(src: string) {
   const end = src.indexOf('\n');
   return end < 0 ? src : src.slice(0, end);
@@ -283,7 +296,7 @@ function trackItemLines(item: ItemLines, lines: string, indent: number, rules: R
       if (item.col >= 0 && goesOn) {
         item.line = text;
         item.para = item.para ? `${item.para}\n${text}` : text;
-        if (text.includes(item.pend)) {
+        if (hasUnescaped(text, item.pend)) {
           item.pend = '';
         }
         continue;
@@ -833,7 +846,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               const lazyText = trimTrailingSpaceTabNewline(nextLine.replace(this.rules.other.leadingSpaceTab, ''));
               tracked.line = lazyText;
               tracked.para += '\n' + lazyText;
-              if (lazyText.includes(tracked.pend)) {
+              if (hasUnescaped(lazyText, tracked.pend)) {
                 tracked.pend = '';
               }
               // A lazy line that goes on with no paragraph text leaves the blocks after it unknown
