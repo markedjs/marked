@@ -260,8 +260,14 @@ export async function main(nodeProcess) {
     }
 
     const options = { ...marked.defaults, ...cliOptions };
+    let tokenInput = data;
+    if (tokens && options.hooks) {
+      options.hooks.options = options;
+      options.hooks.block = true;
+      tokenInput = await options.hooks.preprocess(data);
+    }
     const html = tokens
-      ? JSON.stringify(marked.lexer(data, options), null, 2)
+      ? JSON.stringify(marked.lexer(tokenInput, options), null, 2)
       : await marked.parse(data, options);
 
     if (output) {

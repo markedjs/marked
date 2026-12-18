@@ -437,6 +437,12 @@ describe('bin/marked', () => {
       assert.strictEqual(result[0].tokens[0].type, 'del');
     });
 
+    it('awaits and applies the preprocess hook from the config file', async() => {
+      const result = await tokens(['--config', fixturePath('bin-config-preprocess.js')], 'TITLE');
+      assert.strictEqual(result[0].type, 'heading');
+      assert.strictEqual(result[0].text, 'Example');
+    });
+
     it('uses options from the config file', async() => {
       const result = await tokens(['--config', fixturePath('bin-config.js')], 'line1\nline2');
       assert.deepStrictEqual(result[0].tokens.map(token => token.type), ['text', 'br', 'text']);
