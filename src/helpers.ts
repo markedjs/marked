@@ -518,17 +518,18 @@ export function expandTabs(line: string, indent = 0) {
 /**
  * Expands the tabs in block quote markers and the indentation after them to spaces, with tab
  * stops measured from the start of the line. Inside fenced code the indentation is code content,
- * so a tab there stays literal. Lines from the first list item on are returned as is, because
- * the item's columns and the fences inside it are not tracked here.
+ * so a tab there stays literal. Leave lists to the list tokenizer unless a tab in the quote's
+ * indentation would hide the first list marker after the quote marker is stripped.
  */
 export function expandBlockquoteTabs(lines: string[]) {
   let fence: { marker: string, depth: number } | undefined;
-  let inListItem = false;
+  let maxDepth = Infinity;
+  let itemIndent = 0;
   return lines.map((line) => {
-    if (inListItem) {
+    if (maxDepth === 0) {
       return line;
     }
-    const { depth, expanded, keptIndent, content } = splitBlockquoteLine(line, fence?.depth ?? Infinity);
+    const { depth, expanded, keptIndent, content, tabIndent } = splitBlockquoteLine(line, fence?.depth ?? maxDepth);
     if (fence?.depth !== depth) {
       fence = undefined;
     }
@@ -540,9 +541,27 @@ export function expandBlockquoteTabs(lines: string[]) {
       fence = undefined;
       return expanded;
     }
-    inListItem = other.blockquoteListItemStart.test(content);
-    if (inListItem) {
-      return line;
+    // A fence within the item belongs to the list tokenizer.
+    if (depth === maxDepth && content.search(other.nonSpaceChar) >= itemIndent) {
+      return expanded;
+    }
+    const marker = other.blockquoteListItemStart.exec(content)?.[0];
+    if (marker) {
+      if (maxDepth === Infinity && !tabIndent) {
+        maxDepth = 0;
+        return line;
+      }
+      // Measure continuations in the same columns as the first item. A further '>' can be
+      // literal code inside the item, so stop reading quote markers at this depth.
+      maxDepth = depth;
+      const markerWidth = marker.trimEnd().length;
+      const markerEnd = expanded.length - content.length + markerWidth;
+      const rest = expanded.slice(markerEnd).replace(other.leadingSpaceTab, whitespace => expandTabs(whitespace, markerEnd));
+      const padding = rest.search(other.nonSpaceChar);
+      itemIndent = markerWidth + (padding > 0 && padding <= 4 ? padding : 1);
+      // An empty marker can still be paragraph text. Expanding a trailing tab
+      // there would turn it into a hard line break.
+      return padding < 0 ? expanded : expanded.slice(0, markerEnd) + rest;
     }
     const open = other.blockquoteFenceOpen.exec(content)?.[1];
     if (open) {
@@ -587,8 +606,10 @@ function splitBlockquoteLine(line: string, maxDepth: number) {
 
   let indent = '';
   let keptIndent = '';
+  let tabIndent = false;
   while ((line[i] === ' ' || line[i] === '\t') && col < contentCol + 4) {
     const added = tabWidth(line[i], col);
+    tabIndent ||= col >= contentCol && line[i] === '\t';
     indent += ' '.repeat(added);
     keptIndent += col < contentCol && added > 1 ? ' '.repeat(added) : line[i];
     col += added;
@@ -598,6 +619,7 @@ function splitBlockquoteLine(line: string, maxDepth: number) {
   const rest = line.slice(i);
   return {
     depth,
+    tabIndent,
     expanded: prefix + indent + rest,
     keptIndent: prefix + keptIndent + rest,
     content: ' '.repeat(Math.max(0, col - contentCol)) + rest,
