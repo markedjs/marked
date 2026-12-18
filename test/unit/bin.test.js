@@ -442,6 +442,40 @@ describe('bin/marked', () => {
       assert.deepStrictEqual(result[0].tokens.map(token => token.type), ['text', 'br', 'text']);
     });
 
+    it('applies the preprocess hook from the config file', async() => {
+      const result = await tokens(['--config', fixturePath('bin-config-preprocess.js')], 'TITLE');
+      assert.strictEqual(result[0].type, 'heading');
+      assert.strictEqual(result[0].text, 'Example');
+    });
+
+    it('passes CLI options and block context through nested preprocess calls', async() => {
+      const result = await tokens([
+        '--config', fixturePath('bin-config-preprocess-context.js'), '--breaks',
+      ], 'TITLE');
+      assert.strictEqual(result[0].type, 'heading');
+      assert.strictEqual(result[0].text, 'Example');
+    });
+
+    it('does not run the preprocess hook when hooks are disabled', async() => {
+      const result = await tokens([
+        '--config', fixturePath('bin-config-preprocess.js'), '--no-hooks',
+      ], 'TITLE');
+      assert.strictEqual(result[0].type, 'paragraph');
+      assert.strictEqual(result[0].text, 'TITLE');
+    });
+
+    it('rejects --no-async when the config enables async hooks', async() => {
+      await assert.rejects(execFileAsync(process.execPath, [
+        resolve(import.meta.dirname, '../../bin/marked.js'),
+        '--tokens', '--config', fixturePath('bin-config-preprocess-async.mjs'),
+        '--no-async', '--string', 'TITLE',
+      ]), {
+        code: 1,
+        stdout: '',
+        stderr: 'marked(): The async option was set to true by an extension. Remove async: false from the parse options object to return a Promise.',
+      });
+    });
+
     it('uses a tokenizer from the config file', async() => {
       const result = await tokens(['--config', fixturePath('bin-config-tokenizer.js')], '`test`');
       assert.strictEqual(result[0].tokens[0].type, 'codespan');

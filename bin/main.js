@@ -260,8 +260,35 @@ export async function main(nodeProcess) {
     }
 
     const options = { ...marked.defaults, ...cliOptions };
+    let tokenData = data;
+    if (tokens) {
+      if (marked.defaults.async === true && cliOptions.async === false) {
+        throw new Error('marked(): The async option was set to true by an extension. Remove async: false from the parse options object to return a Promise.');
+      }
+      if (options.hooks) {
+        const hooks = options.hooks;
+        if (Object.getPrototypeOf(hooks) === marked.Hooks.prototype) {
+          options.hooks = Object.assign(Object.create(marked.Hooks.prototype), hooks);
+        }
+        const tokenHooks = options.hooks;
+        const hookOptions = tokenHooks.options;
+        const hookBlock = tokenHooks.block;
+        tokenHooks.options = options;
+        tokenHooks.block = true;
+        try {
+          tokenData = options.async
+            ? await tokenHooks.preprocess(data)
+            : tokenHooks.preprocess(data);
+        } finally {
+          if (tokenHooks === hooks) {
+            tokenHooks.options = hookOptions;
+            tokenHooks.block = hookBlock;
+          }
+        }
+      }
+    }
     const html = tokens
-      ? JSON.stringify(marked.lexer(data, options), null, 2)
+      ? JSON.stringify(marked.lexer(tokenData, options), null, 2)
       : await marked.parse(data, options);
 
     if (output) {
