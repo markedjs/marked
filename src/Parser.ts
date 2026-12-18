@@ -4,6 +4,9 @@ import { _defaults } from './defaults.ts';
 import type { MarkedToken, Token, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
+const BLOCK_TOKENS = new Set(['space', 'hr', 'heading', 'code', 'table', 'blockquote', 'list', 'checkbox', 'html', 'def', 'paragraph', 'text']);
+const INLINE_TOKENS = new Set(['escape', 'html', 'link', 'image', 'checkbox', 'strong', 'em', 'codespan', 'br', 'del', 'text']);
+
 /**
  * Parsing & Compiling
  */
@@ -42,17 +45,17 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
    */
   parse(tokens: Token[]): ParserOutput {
     this.renderer.parser = this;
+    const rendererExt = this.options.extensions?.renderers;
     let out = '';
 
     for (let i = 0; i < tokens.length; i++) {
       const anyToken = tokens[i];
 
       // Run any renderer extensions
-      const rendererExt = this.options.extensions?.renderers;
       if (rendererExt && Object.hasOwn(rendererExt, anyToken.type) && rendererExt[anyToken.type]) {
         const genericToken = anyToken as Tokens.Generic;
         const ret = rendererExt[genericToken.type].call({ parser: this }, genericToken);
-        if (ret !== false || !['space', 'hr', 'heading', 'code', 'table', 'blockquote', 'list', 'checkbox', 'html', 'def', 'paragraph', 'text'].includes(genericToken.type)) {
+        if (ret !== false || !BLOCK_TOKENS.has(genericToken.type)) {
           out += ret === false ? '' : ret ?? '';
           continue;
         }
@@ -111,13 +114,7 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
         }
 
         default: {
-          const errMsg = 'Token with "' + token.type + '" type was not found.';
-          if (this.options.silent) {
-            console.error(errMsg);
-            return '' as ParserOutput;
-          } else {
-            throw new Error(errMsg);
-          }
+          return this.#unknownTokenError(token.type);
         }
       }
     }
@@ -130,16 +127,17 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
    */
   parseInline(tokens: Token[], renderer: _Renderer<ParserOutput, RendererOutput> | _TextRenderer<RendererOutput> = this.renderer): ParserOutput {
     renderer.parser = this;
+    const rendererExt = this.options.extensions?.renderers;
     let out = '';
 
     for (let i = 0; i < tokens.length; i++) {
       const anyToken = tokens[i];
 
       // Run any renderer extensions
-      const rendererExt = this.options.extensions?.renderers;
       if (rendererExt && Object.hasOwn(rendererExt, anyToken.type) && rendererExt[anyToken.type]) {
-        const ret = rendererExt[anyToken.type].call({ parser: this }, anyToken);
-        if (ret !== false || !['escape', 'html', 'link', 'image', 'checkbox', 'strong', 'em', 'codespan', 'br', 'del', 'text'].includes(anyToken.type)) {
+        const genericToken = anyToken as Tokens.Generic;
+        const ret = rendererExt[genericToken.type].call({ parser: this }, genericToken);
+        if (ret !== false || !INLINE_TOKENS.has(genericToken.type)) {
           out += ret === false ? '' : ret ?? '';
           continue;
         }
@@ -193,16 +191,20 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
           break;
         }
         default: {
-          const errMsg = 'Token with "' + token.type + '" type was not found.';
-          if (this.options.silent) {
-            console.error(errMsg);
-            return '' as ParserOutput;
-          } else {
-            throw new Error(errMsg);
-          }
+          return this.#unknownTokenError(token.type);
         }
       }
     }
     return out as ParserOutput;
+  }
+
+  #unknownTokenError(type: string): ParserOutput {
+    const errMsg = 'Token with "' + type + '" type was not found.';
+    if (this.options.silent) {
+      console.error(errMsg);
+      return '' as ParserOutput;
+    } else {
+      throw new Error(errMsg);
+    }
   }
 }

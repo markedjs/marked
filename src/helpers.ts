@@ -292,7 +292,8 @@ const emStrongDelCloserHintStacks = new WeakMap<object, EmStrongDelCloserHintFra
 
 /**
  * Last indexes of `*` / `_` runs that can close emphasis or strong, and of
- * a `~` run that can close strikethrough.
+ * a `~` run that can close strikethrough. When `closerRunIndex` is provided,
+ * also populates `*` / `_` closer-run starts and run lengths for suffix sums.
  *
  * A run can close only when it is not preceded by ASCII whitespace or the
  * start of the string. The right-delim regexes accept a closer only in
@@ -301,7 +302,7 @@ const emStrongDelCloserHintStacks = new WeakMap<object, EmStrongDelCloserHintFra
  * Finding one only means "keep looking": CommonMark rules 9–10 and mid-run
  * openers are still applied in the loop (#4099).
  */
-function scanLastPossibleEmStrongDelClosers(src: string): EmStrongDelCloserHintFrame {
+function scanCloserRuns(src: string, closerRunIndex?: CloserRunIndex): EmStrongDelCloserHintFrame {
   const lastPossibleEmStrongCloserIndex: LastPossibleEmStrongCloserIndex = { '*': -1, _: -1 };
   let lastPossibleDelCloserIndex = -1;
   const len = src.length;
@@ -310,17 +311,23 @@ function scanLastPossibleEmStrongDelClosers(src: string): EmStrongDelCloserHintF
     if (ch !== '*' && ch !== '_' && ch !== '~') {
       continue;
     }
-    // A leading run has no predecessor, same as one after a line break.
-    const prev = i === 0 ? '\n' : src[i - 1];
     let j = i + 1;
     while (j < len && src[j] === ch) {
       j++;
     }
-    if (prev !== ' ' && prev !== '\t' && prev !== '\n' && prev !== '\r' && prev !== '\f') {
-      if (ch === '~') {
-        lastPossibleDelCloserIndex = i;
-      } else {
-        lastPossibleEmStrongCloserIndex[ch] = i;
+    // A leading run has no predecessor, same as one after a line break.
+    if (i > 0) {
+      const prev = src[i - 1];
+      if (prev !== ' ' && prev !== '\t' && prev !== '\n' && prev !== '\r' && prev !== '\f') {
+        if (ch === '~') {
+          lastPossibleDelCloserIndex = i;
+        } else {
+          lastPossibleEmStrongCloserIndex[ch] = i;
+          if (closerRunIndex) {
+            closerRunIndex.closerRunStarts[ch].push(i);
+            closerRunIndex.closerCharSuffix[ch].push(j - i);
+          }
+        }
       }
     }
     i = j - 1;
@@ -340,40 +347,20 @@ function scanLastPossibleEmStrongDelClosers(src: string): EmStrongDelCloserHintF
  * the per-pass scan above.
  */
 function buildCloserRunIndex(src: string): CloserRunIndex {
-  const closerRunStarts: { '*': number[]; _: number[] } = { '*': [], _: [] };
-  const closerRunLengths: { '*': number[]; _: number[] } = { '*': [], _: [] };
-  const len = src.length;
-  for (let i = 0; i < len; i++) {
-    const ch = src[i];
-    if (ch !== '*' && ch !== '_') {
-      continue;
-    }
-    // A leading run has no predecessor, same as one after a line break.
-    const prev = i === 0 ? '\n' : src[i - 1];
-    let j = i + 1;
-    while (j < len && src[j] === ch) {
-      j++;
-    }
-    if (prev !== ' ' && prev !== '\t' && prev !== '\n' && prev !== '\r' && prev !== '\f') {
-      closerRunStarts[ch].push(i);
-      closerRunLengths[ch].push(j - i);
-    }
-    i = j - 1;
-  }
+  const closerRunIndex: CloserRunIndex = {
+    closerRunStarts: { '*': [], _: [] },
+    closerCharSuffix: { '*': [], _: [] },
+  };
+  scanCloserRuns(src, closerRunIndex);
   // Suffix sums of closing characters, so a lookup can report how many closing
   // delimiters lie at or after a given index in O(log n).
-  const closerCharSuffix: { '*': number[]; _: number[] } = { '*': [], _: [] };
   for (const ch of ['*', '_'] as const) {
-    const lengths = closerRunLengths[ch];
-    const suffix = new Array<number>(lengths.length);
-    let acc = 0;
-    for (let k = lengths.length - 1; k >= 0; k--) {
-      acc += lengths[k];
-      suffix[k] = acc;
+    const suffix = closerRunIndex.closerCharSuffix[ch];
+    for (let k = suffix.length - 2; k >= 0; k--) {
+      suffix[k] += suffix[k + 1];
     }
-    closerCharSuffix[ch] = suffix;
   }
-  return { closerRunStarts, closerCharSuffix };
+  return closerRunIndex;
 }
 
 /**
@@ -382,7 +369,7 @@ function buildCloserRunIndex(src: string): CloserRunIndex {
  * `endEmStrongDelCloserScan` drops this frame when the inline pass ends.
  */
 export function beginEmStrongDelCloserScan(tokenizer: object, maskedSrc: string): void {
-  const frame = scanLastPossibleEmStrongDelClosers(maskedSrc);
+  const frame = scanCloserRuns(maskedSrc);
   const stack = emStrongDelCloserHintStacks.get(tokenizer);
   if (stack) {
     stack.push(frame);
@@ -406,17 +393,22 @@ export function endEmStrongDelCloserScan(tokenizer: object): void {
   }
 }
 
+function getActiveCloserHintFrame(tokenizer: object, maskedSrc: string): EmStrongDelCloserHintFrame | undefined {
+  const frame = emStrongDelCloserHintStacks.get(tokenizer)?.at(-1);
+  return frame?.maskedSrc === maskedSrc ? frame : undefined;
+}
+
+function getOrScanCloserHintFrame(tokenizer: object, maskedSrc: string): EmStrongDelCloserHintFrame {
+  return getActiveCloserHintFrame(tokenizer, maskedSrc) ?? scanCloserRuns(maskedSrc);
+}
+
 /**
  * Index in `maskedSrc` of the last `*` or `_` run that can close emphasis
  * or strong. Uses the active inline-pass scan when `maskedSrc` is that
  * pass's source; otherwise scans this string and discards the result.
  */
 export function cachedLastPossibleEmStrongCloserIndex(tokenizer: object, maskedSrc: string, delim: '*' | '_'): number {
-  const frame = emStrongDelCloserHintStacks.get(tokenizer)?.at(-1);
-  if (frame && frame.maskedSrc === maskedSrc) {
-    return frame.lastPossibleEmStrongCloserIndex[delim];
-  }
-  return scanLastPossibleEmStrongDelClosers(maskedSrc).lastPossibleEmStrongCloserIndex[delim];
+  return getOrScanCloserHintFrame(tokenizer, maskedSrc).lastPossibleEmStrongCloserIndex[delim];
 }
 
 /**
@@ -428,18 +420,12 @@ export function cachedLastPossibleEmStrongCloserIndex(tokenizer: object, maskedS
  * string and discards the result.
  */
 export function cachedCloseableEmStrongCharsAfter(tokenizer: object, maskedSrc: string, delim: '*' | '_', index: number): number {
-  const frame = emStrongDelCloserHintStacks.get(tokenizer)?.at(-1);
-  let runIndex: CloserRunIndex;
-  if (frame && frame.maskedSrc === maskedSrc) {
-    // Build once per active pass, on the first surplus-run lookup, and cache it
-    // on the frame so later lookups in the same pass reuse it.
-    if (!frame.closerRunIndex) {
-      frame.closerRunIndex = buildCloserRunIndex(maskedSrc);
-    }
-    runIndex = frame.closerRunIndex;
-  } else {
-    runIndex = buildCloserRunIndex(maskedSrc);
-  }
+  const frame = getActiveCloserHintFrame(tokenizer, maskedSrc);
+  // Build once per active pass, on the first surplus-run lookup, and cache it
+  // on the frame so later lookups in the same pass reuse it.
+  const runIndex = frame
+    ? (frame.closerRunIndex ??= buildCloserRunIndex(maskedSrc))
+    : buildCloserRunIndex(maskedSrc);
   const starts = runIndex.closerRunStarts[delim];
   // First run whose start is >= index (starts are ascending).
   let lo = 0;
@@ -461,11 +447,7 @@ export function cachedCloseableEmStrongCharsAfter(tokenizer: object, maskedSrc: 
  * source; otherwise scans this string and discards the result.
  */
 export function cachedLastPossibleDelCloserIndex(tokenizer: object, maskedSrc: string): number {
-  const frame = emStrongDelCloserHintStacks.get(tokenizer)?.at(-1);
-  if (frame && frame.maskedSrc === maskedSrc) {
-    return frame.lastPossibleDelCloserIndex;
-  }
-  return scanLastPossibleEmStrongDelClosers(maskedSrc).lastPossibleDelCloserIndex;
+  return getOrScanCloserHintFrame(tokenizer, maskedSrc).lastPossibleDelCloserIndex;
 }
 
 export function expandTabs(line: string, indent = 0) {
