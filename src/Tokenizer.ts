@@ -223,9 +223,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     }
     const cap = this.rules.block.code.exec(src);
     if (cap) {
+      // A whitespace-only last line at the end of input is a blank line too.
       const raw = this.options.pedantic
         ? cap[0]
-        : trimTrailingBlankLines(cap[0]);
+        : trimTrailingBlankLines(cap[0]).replace(this.rules.other.codeTrailingBlankLine, '');
       const text = raw.replace(this.rules.other.codeRemoveIndent, '');
       return {
         type: 'code',

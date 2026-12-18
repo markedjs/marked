@@ -45,6 +45,7 @@ const gfmTableHeader = '^ *([^\\n ].*)\\n' // Header
 
 export const other = {
   codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm,
+  codeTrailingBlankLine: /\n[ \t]+$/,
   listInterruptsParagraph: /^ {0,3}(?:[*+-]|0{0,8}1[.)])[ \t]+[^ \t\n]/,
   indentCodeCompensation: /^( {1,3})(?:`{3}|~{3})/,
   beginningSpace: /^[ \t]{1,3}/,
