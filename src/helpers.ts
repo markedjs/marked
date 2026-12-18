@@ -159,7 +159,11 @@ export function normalizeLabel(label: string, pedantic = false) {
   // reference have to normalize to the same key.
   // Keep the legacy pedantic whitespace handling unchanged.
   const spaces = pedantic ? other.multipleSpaceGlobal : other.multipleSpaceTabGlobal;
-  return label.trim().replace(spaces, ' ').toLowerCase().toUpperCase().toLowerCase();
+  const folded = label.trim().replace(spaces, ' ').toLowerCase();
+  if (folded.includes('\u0131')) {
+    return folded.split('\u0131').map(part => part.toUpperCase().toLowerCase()).join('\u0131');
+  }
+  return folded.toUpperCase().toLowerCase();
 }
 
 export function findClosingBracket(str: string, b: string) {

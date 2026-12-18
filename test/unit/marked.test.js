@@ -1597,4 +1597,18 @@ br
       assert.strictEqual(html.trim(), '<p><em>text</em></p>');
     });
   });
+
+  describe('reference link label case folding', () => {
+    it('keeps i and dotless \u0131 distinct when resolving reference links', () => {
+      const src = '[first][kir]\n\n[second][k\u0131r]\n\n[kir]: /first\n[k\u0131r]: /second';
+      const expected = '<p><a href="/first">first</a></p>\n<p><a href="/second">second</a></p>\n';
+      assert.strictEqual(marked.parse(src), expected);
+      assert.strictEqual(marked.parse(src, { gfm: false }), expected);
+    });
+
+    it('still folds other characters alongside dotless \u0131', () => {
+      const src = '[link][K\u0131R\u00df]\n\n[k\u0131rss]: /ok';
+      assert.strictEqual(marked.parse(src), '<p><a href="/ok">link</a></p>\n');
+    });
+  });
 });
