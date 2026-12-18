@@ -129,9 +129,9 @@ export const other = {
   nestedContainerMarkers: /^(?: {0,3}(?:(?:[*+-]|\d{1,9}[.)])[ \t]+|>[ \t]?))+/,
   // text that starts a block other than a paragraph or a list once its indentation is removed
   listTextInterrupt: /^(?:>|#{1,6}(?:[ \t]|$)|`{3,}(?=[^`]*$)|~~~|(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$)/,
-  // a tab after the text of a line starts, which no table delimiter row holds
-  tabAfterText: /[^ \t].*\t/,
-  spaceTabEnds: /^[ \t]+|[ \t]+$/g,
+  // the start of a link reference definition that later lines could still complete: an open label (no group),
+  // a label with no destination yet (group 1) or an open title (group 2)
+  defPrefix: /^ {0,3}\[(?:\\[\s\S]|[^\[\]\\])*(?:(\]:)[ \t]*(?:\n[ \t]*)?(?:(?:<(?:\\.|[^\n<>\\])*>|[^<\s]\S*)(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)("(?:\\[\s\S]|[^"\\])*|'(?:\\[\s\S]|[^'\\])*|\((?:\\[\s\S]|[^()\\])*))?)?$/,
 };
 
 /**

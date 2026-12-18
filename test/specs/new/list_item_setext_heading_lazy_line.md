@@ -497,3 +497,18 @@ outside
  x| 
   :---
 outside
+
+- > a | b
+  >	---|---
+outside
+
+* [a]: /url
+  "title
+  2. foo"
+  ===
+outside
+
++ [b
+  2. foo]: /url
+  ===
+outside

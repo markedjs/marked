@@ -59,6 +59,18 @@ describe('marked unit', () => {
       marked.use({ tokenizer: { table() {} } });
       assert.strictEqual(marked.parse('- a|b\n  -|-\noutside'), '<ul>\n<li>a|b\n-|-\noutside</li>\n</ul>\n');
     });
+
+    it('keeps tracking other blocks when the lheading or table tokenizer is overridden', () => {
+      marked.use({ tokenizer: { table() {} } });
+      assert.strictEqual(marked.parse('- ```\n  a\n  b\noutside'), '<ul>\n<li><pre><code>a\nb\n</code></pre>\n</li>\n</ul>\n<p>outside</p>\n');
+      assert.strictEqual(marked.parse('- a\n      b\noutside'), '<ul>\n<li>a\nb\noutside</li>\n</ul>\n');
+      assert.strictEqual(marked.parse('- title\n  ===\noutside'), '<ul>\n<li><h1>title</h1>\n</li>\n</ul>\n<p>outside</p>\n');
+    });
+
+    it('keeps tracking tables when the lheading tokenizer is overridden', () => {
+      marked.use({ tokenizer: { lheading() {} } });
+      assert.strictEqual(marked.parse('- a|b\n  -|-\noutside'), '<ul>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n</table>\n</li>\n</ul>\n<p>outside</p>\n');
+    });
   });
 
   describe('fenced code info string whitespace', () => {
