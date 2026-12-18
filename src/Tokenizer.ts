@@ -157,6 +157,14 @@ function skipNestedMarkers(line: string, hr: RegExp, rules: Rules) {
   return block;
 }
 
+/**
+ * CommonMark rules 9-10: runs of these lengths can pair when one of them can
+ * both open and close only if their sum is not a multiple of 3, unless both are.
+ */
+function canPairRuns(openLength: number, closeLength: number) {
+  return !!((openLength + closeLength) % 3 || !(openLength % 3 || closeLength % 3));
+}
+
 function isLabelEndInsideToken(src: string, label: string, labelStart: number, rules: Rules) {
   if (!label.includes('<')) {
     return false;
@@ -1268,6 +1276,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       // unicode Regex counts emoji as 1 char; spread into array for proper count (used multiple times below)
       const lLength = [...match[0]].length - 1;
       let rDelim, rLength, delimTotal = lLength, midDelimTotal = 0, midOpenTotal = 0, midOpenLength = 0, otherDelimIndex = 0;
+      let innerOpenLength = 0;
+      let innerClosed = false;
+      let midCountsStale = false;
       const otherDelim = delimChar === '*' ? '_' : '*';
 
       // Rules 9-10 count the whole run, and also apply when the opener could
@@ -1301,17 +1312,30 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         // `*a<strong>b</strong>`, not `<em>a**b*</em>` (rule 11: emphasis
         // cannot end with a literal `*`). A span of the other delimiter
         // character can remove that opener, so then keep the old pairing.
-        let closesMid = rLength <= midOpenTotal
-          && !!((midOpenLength + rLength) % 3 || !(midOpenLength % 3 || rLength % 3));
-        if (closesMid) {
+        let closesMid = rLength <= midOpenTotal && canPairRuns(midOpenLength, rLength);
+
+        // A left-and-right delimiter that a span opened inside this run can
+        // take closes that span, so rules 9-10 against this run do not apply
+        // to it (`*a **b**c*`). A span of the other delimiter character can
+        // change the pairing, and so can a delimiter that opened its own
+        // span inside this run (`*x**b **c**d** y*`), so then keep the old
+        // one. A mid-run opener keeps its early stop below, so `**a *b*c`
+        // does not scan to the end.
+        let closesInner = !closesRun && !midRun && !midOpenTotal && !midCountsStale && innerOpenLength > 0
+          && !this.options.pedantic && !!(match[5] || match[6]) && canPairRuns(innerOpenLength, rLength);
+        if (closesMid || closesInner) {
           while (otherDelimIndex < match.index && maskedSrc[otherDelimIndex] !== otherDelim) otherDelimIndex++;
-          closesMid = otherDelimIndex >= match.index;
+          if (otherDelimIndex < match.index) {
+            closesMid = false;
+            closesInner = false;
+          }
         }
 
         if (match[3] || match[4]) { // found another Left Delim
           delimTotal += rLength;
+          innerOpenLength = rLength;
           continue;
-        } else if (match[5] || match[6] || (openerCanClose && closesRun)) { // either Left or Right Delim
+        } else if ((!closesInner && (match[5] || match[6])) || (openerCanClose && closesRun)) { // either Left or Right Delim
           if (runLength % 3 && !((runLength + rLength) % 3)) { // CommonMark Emphasis Rules 9-10
             if (midRun && (match[5] || match[6])) {
               // A delimiter that can also open and cannot close this run
@@ -1338,9 +1362,26 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         // `*a**b** c*` gives `*a<strong>b</strong> c*` where CommonMark gives
         // `<em>a<strong>b</strong> c</em>`; scanning on would make emphasis
         // quadratic.
-        if (closesMid && delimTotal <= rLength) break;
+        if (closesMid && (innerClosed || delimTotal <= rLength)) {
+          // After a left-and-right delimiter closed an inner span, this
+          // closer only closes the span opened after it, and a later closer
+          // can still close the run (`*a **b**c**d** e*`). That lasts until
+          // this closer takes that span, so later pairs keep the early stop.
+          // A closer that does not end the run takes the span it closes.
+          if (delimTotal <= rLength && !innerClosed) break;
+          midDelimTotal -= rLength;
+          midOpenTotal -= rLength;
+          innerClosed = false;
+          continue;
+        }
 
         delimTotal -= rLength;
+        if (closesInner) innerClosed = true;
+        // A closer that takes a mid-run span here leaves the counts above
+        // that span, so stop trusting them (`*a *d *e**f** **x**y**z**`)
+        if (closesMid) midCountsStale = true;
+        // The inner opener this closer took is gone; the one below it is unknown
+        innerOpenLength = 0;
         // Closing part of this run also closes the openers inside it
         if (closesRun) midOpenTotal = 0;
 
