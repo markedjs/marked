@@ -71,7 +71,7 @@ lazy continuation</li>
 <ul>
 <li><ul>
 <li>a
-  b
+b
 ===
 lazy continuation</li>
 </ul>
@@ -86,8 +86,7 @@ lazy continuation</li>
 </ul>
 <p>lazy continuation</p>
 <ul>
-<li>
-<ul>
+<li><ul>
 <li>a
 b
 ===
@@ -96,8 +95,7 @@ lazy continuation</li>
 </li>
 </ul>
 <ul>
-<li>
-<ul>
+<li><ul>
 <li>a	b
 c
 ===
@@ -106,8 +104,7 @@ lazy continuation</li>
 </li>
 </ul>
 <ul>
-<li>
-<blockquote>
+<li><blockquote>
 <p>a
 b
 ===
@@ -116,8 +113,7 @@ lazy continuation</p>
 </li>
 </ul>
 <ul>
-<li>
-<blockquote>
+<li><blockquote>
 <p>a	b
 c
 ===
@@ -126,8 +122,7 @@ lazy continuation</p>
 </li>
 </ul>
 <ul>
-<li>
-<ul>
+<li><ul>
 <li>a | b
 c
 ===
@@ -136,8 +131,7 @@ lazy continuation</li>
 </li>
 </ul>
 <ul>
-<li>
-<ul>
+<li><ul>
 <li>===
 c
 ===
@@ -146,8 +140,7 @@ lazy continuation</li>
 </li>
 </ul>
 <ul>
-<li>
-<ul>
+<li><ul>
 <li>--
 c
 ===
@@ -156,8 +149,7 @@ lazy continuation</li>
 </li>
 </ul>
 <ul>
-<li>
-<blockquote>
+<li><blockquote>
 <p>a | b
 c
 ===
@@ -166,8 +158,7 @@ lazy continuation</p>
 </li>
 </ul>
 <ul>
-<li>
-<blockquote>
+<li><blockquote>
 <p>===
 c
 ===
@@ -176,8 +167,7 @@ lazy continuation</p>
 </li>
 </ul>
 <ul>
-<li>
-<blockquote>
+<li><blockquote>
 <p>--
 c
 ===
@@ -185,55 +175,161 @@ lazy continuation</p>
 </blockquote>
 </li>
 </ul>
-<ul><li><blockquote><p>a
+<ul>
+<li><blockquote>
+<p>a
 b | c
 d
 ===
-outside</p></blockquote></li></ul><ul><li><blockquote><p>a
+outside</p>
+</blockquote>
+</li>
+</ul>
+<ul>
+<li><blockquote>
+<p>a
 ===
 b
 ===
-outside</p></blockquote></li></ul><ul><li><blockquote><p>a
+outside</p>
+</blockquote>
+</li>
+</ul>
+<ul>
+<li><blockquote>
+<p>a
 --
 b
 ===
-outside</p></blockquote></li></ul><ul><li><ul><li>a
+outside</p>
+</blockquote>
+</li>
+</ul>
+<ul>
+<li><ul>
+<li>a
 b | c
 d
 ===
-outside</li></ul></li></ul><ul><li><ul><li>a
+outside</li>
+</ul>
+</li>
+</ul>
+<ul>
+<li><ul>
+<li>a
 ===
 b
 ===
-outside</li></ul></li></ul><ul><li><ul><li>a
+outside</li>
+</ul>
+</li>
+</ul>
+<ul>
+<li><ul>
+<li>a
 --
 b
 ===
-outside</li></ul></li></ul><ul><li><ul><li>a
+outside</li>
+</ul>
+</li>
+</ul>
+<ul>
+<li><ul>
+<li>a
 b | c
 d
 ===
-outside</li></ul></li></ul><ul><li><ul><li><p>a</p><p>b | c
+outside</li>
+</ul>
+</li>
+</ul>
+<ul>
+<li><ul>
+<li><p>a</p>
+<p>b | c
 d
 ===
-outside</p></li></ul></li></ul><ul><li><ul><li><p>a</p><p>===
+outside</p>
+</li>
+</ul>
+</li>
+</ul>
+<ul>
+<li><ul>
+<li><p>a</p>
+<p>===
 d
 ===
-outside</p></li></ul></li></ul><ul><li><ul><li><p>a</p><p>--
+outside</p>
+</li>
+</ul>
+</li>
+</ul>
+<ul>
+<li><ul>
+<li><p>a</p>
+<p>--
 d
 ===
-outside</p></li></ul></li></ul><ul><li><ul><li><h1>a</h1></li></ul><h1>b</h1></li></ul><p>outside</p><ul><li><blockquote><h1>a</h1></blockquote></li></ul><p>outside</p><ul><li><ul><li><blockquote><h1>a</h1></blockquote></li></ul></li></ul><p>outside</p><ul><li><blockquote><p>--</p></blockquote><hr />
-===
-outside</li></ul><ul><li><ul><li><blockquote><p>a
+outside</p>
+</li>
+</ul>
+</li>
+</ul>
+<ul>
+<li><ul>
+<li><h1>a</h1>
+</li>
+</ul>
+<h1>b</h1>
+</li>
+</ul>
+<p>outside</p>
+<ul>
+<li><blockquote>
+<h1>a</h1>
+</blockquote>
+</li>
+</ul>
+<p>outside</p>
+<ul>
+<li><ul>
+<li><blockquote>
+<h1>a</h1>
+</blockquote>
+</li>
+</ul>
+</li>
+</ul>
+<p>outside</p>
+<ul>
+<li><blockquote>
+<p>--</p>
+</blockquote>
+<hr>
+  ===
+outside</li>
+</ul>
+<ul>
+<li><ul>
+<li><blockquote>
+<p>a
 ===
 b
-outside</p></blockquote></li></ul></li></ul>
+outside</p>
+</blockquote>
+</li>
+</ul>
+</li>
+</ul>
 <ul>
 <li><blockquote>
 <blockquote>
 <p>a
 b
-    ===
+===
 outside</p>
 </blockquote>
 </blockquote>
@@ -244,7 +340,7 @@ outside</p>
 <blockquote>
 <p>a
 ===
-    ===
+===
 outside</p>
 </blockquote>
 </blockquote>
@@ -253,9 +349,9 @@ outside</p>
 <ul>
 <li><blockquote>
 <p>a
-    b
+b
 c
-    ===
+===
 outside</p>
 </blockquote>
 </li>
@@ -263,9 +359,9 @@ outside</p>
 <ul>
 <li><blockquote>
 <p>a
-	b
+b
 c
-    ===
+===
 outside</p>
 </blockquote>
 </li>
@@ -301,13 +397,12 @@ outside</p>
 <p>outside</p>
 <ul>
 <li><h2>b</h2>
-  | x
+| x
 &gt;
 outside</li>
 </ul>
 <ul>
-<li>
-<blockquote>
+<li><blockquote>
 <ul>
 <li>a
 b
@@ -318,8 +413,7 @@ outside</li>
 </li>
 </ul>
 <ul>
-<li>
-<blockquote>
+<li><blockquote>
 <ul>
 <li>a
 ===
@@ -330,11 +424,9 @@ outside</li>
 </li>
 </ul>
 <ul>
-<li>
-<blockquote>
+<li><blockquote>
 <ul>
-<li>
-<h1>a</h1>
+<li><h1>a</h1>
 ===
 outside</li>
 </ul>
@@ -342,16 +434,14 @@ outside</li>
 </li>
 </ul>
 <ul>
-<li>
-<blockquote>
+<li><blockquote>
 <p>===
 outside</p>
 </blockquote>
 </li>
 </ul>
 <ul>
-<li>
-<blockquote>
+<li><blockquote>
 <p>===
 outside</p>
 </blockquote>
@@ -362,10 +452,8 @@ outside</p>
 outside</li>
 </ul>
 <ul>
-<li>
-<ul>
-<li>
-<h1>b</h1>
+<li><ul>
+<li><h1>b</h1>
 </li>
 </ul>
 </li>
@@ -373,16 +461,14 @@ outside</li>
 <p>outside</p>
 <ul>
 <li>a
-2. &gt; b
-<blockquote>
+2. &gt; b<blockquote>
 <p>===
 outside</p>
 </blockquote>
 </li>
 </ul>
 <ul>
-<li>
-<blockquote>
+<li><blockquote>
 <ol>
 <li>===
 ===
@@ -392,15 +478,12 @@ outside</p>
 </li>
 </ul>
 <ul>
-<li>
-<ul>
-<li>
-<ul>
+<li><ul>
+<li><ul>
 <li>===</li>
 </ul>
 <ol start="2">
-<li>
-<pre><code></code></pre>
+<li><pre><code></code></pre>
 </li>
 </ol>
 </li>
@@ -409,8 +492,7 @@ outside</p>
 </ul>
 <p>outside</p>
 <ul>
-<li>b
-<ul>
+<li>b<ul>
 <li>a
 ===</li>
 </ul>
@@ -614,11 +696,17 @@ outside</li>
 </li>
 </ul>
 <ul>
-<li>a
-b | c
----|---
-outside</li>
+<li>a<table>
+<thead>
+<tr>
+<th>b</th>
+<th>c</th>
+</tr>
+</thead>
+</table>
+</li>
 </ul>
+<p>outside</p>
 <ul>
 <li>foo
 [b]: /url|c
@@ -710,22 +798,41 @@ outside</li>
 </li>
 </ul>
 <ol start="100">
-<li><p>a
-b | c
----|---
-outside</p>
-</li>
-<li><p>a
-b | c
----|---
-outside</p>
+<li>a<table>
+<thead>
+<tr>
+<th>b</th>
+<th>c</th>
+</tr>
+</thead>
+</table>
 </li>
 </ol>
+<p>outside</p>
+<ol start="100">
+<li>a<table>
+<thead>
+<tr>
+<th>b</th>
+<th>c</th>
+</tr>
+</thead>
+</table>
+</li>
+</ol>
+<p>outside</p>
 <ul>
-<li>a | b
----	|---
-outside</li>
+<li><table>
+<thead>
+<tr>
+<th>a</th>
+<th>b</th>
+</tr>
+</thead>
+</table>
+</li>
 </ul>
+<p>outside</p>
 <ul>
 <li><ol start="2">
 <li>foo
