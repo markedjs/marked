@@ -1220,7 +1220,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       if (lastPossibleEmStrongCloserIndex < emStrongCloserWindowStart) return;
       // Clip maskedSrc to same section of string as src (move to lexer?)
       maskedSrc = maskedSrc.slice(-1 * src.length + lLength);
-      const lastPossibleEmStrongCloserIndexInWindow = lastPossibleEmStrongCloserIndex - emStrongCloserWindowStart;
+      let lastPossibleEmStrongCloserIndexInWindow = lastPossibleEmStrongCloserIndex - emStrongCloserWindowStart;
       endReg.lastIndex = 0;
 
       while ((match = endReg.exec(maskedSrc)) !== null) {
@@ -1271,12 +1271,16 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           }
         }
 
-        // shortcut: where this closer would end the scan, this run stays
-        // unmatched even if a later closer could close it. Known gap:
-        // `*a**b** c*` gives `*a<strong>b</strong> c*` where CommonMark gives
-        // `<em>a<strong>b</strong> c</em>`; scanning on would make emphasis
-        // quadratic.
-        if (closesMid && delimTotal <= rLength) break;
+        // In `*a**b** c*` the second `**` closes only the inner span. Try
+        // just the next run for the outer span so unmatched openers don't
+        // repeatedly scan the rest of the paragraph.
+        if (closesMid && delimTotal <= rLength) {
+          if (rLength !== midOpenTotal || endReg.lastIndex > lastPossibleEmStrongCloserIndexInWindow) break;
+          midOpenTotal = 0;
+          midDelimTotal -= rLength;
+          lastPossibleEmStrongCloserIndexInWindow = maskedSrc.indexOf(delimChar, endReg.lastIndex);
+          continue;
+        }
 
         delimTotal -= rLength;
         // Closing part of this run also closes the openers inside it
