@@ -672,7 +672,8 @@ const inlineGfm: Record<InlineKeys, RegExp> = {
   emStrongLDelim: emStrongLDelimGfm,
   delLDelim,
   delRDelim,
-  url: edit(/^emailProtocol|^((?:protocol):\/\/|www\.)(?:[a-zA-Z0-9\-]+\.?)+[^\s<]*|^email/)
+  // `\p{L}` and `\p{N}` let an internationalized domain name start with any letter or digit, e.g. `https://öbb.at`
+  url: edit(/^emailProtocol|^((?:protocol):\/\/|www\.)(?:[\p{L}\p{N}\-]+\.?)+[^\s<]*|^email/u, 'u')
     .replace('emailProtocol', _extendedEmailProtocol)
     .replace('protocol', _caseInsensitiveProtocol)
     .replace('email', edit(_extendedEmail).replace('@', '(@)').getRegex())
