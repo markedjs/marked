@@ -1597,4 +1597,24 @@ br
       assert.strictEqual(html.trim(), '<p><em>text</em></p>');
     });
   });
+
+  describe('strikethrough after underscore or asterisk', () => {
+    it('recognizes strikethrough after an underscore before punctuation', () => {
+      assert.strictEqual(
+        marked.parse('Rename _~~-draft~~-final.png'),
+        '<p>Rename _<del>-draft</del>-final.png</p>\n',
+      );
+      assert.strictEqual(
+        marked.parse('Rename _~-draft~-final.png'),
+        '<p>Rename _<del>-draft</del>-final.png</p>\n',
+      );
+    });
+
+    it('recognizes strikethrough after an asterisk before punctuation', () => {
+      assert.strictEqual(
+        marked.parse('Rename *~~-draft~~-final.png'),
+        '<p>Rename *<del>-draft</del>-final.png</p>\n',
+      );
+    });
+  });
 });
