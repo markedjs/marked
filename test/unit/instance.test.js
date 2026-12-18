@@ -499,4 +499,108 @@ describe('Marked', () => {
     assert.strictEqual(instance.parse('# header'), 'custom heading');
     assert.strictEqual(instance.parse('ping'), '<p>PONG</p>\n');
   });
+
+  it('should not reuse cleared extensions in chained use() calls', () => {
+    const walked = [];
+    const extA = {
+      extensions: [
+        {
+          name: 'alpha',
+          level: 'inline',
+          start(src) {
+            return src.indexOf('ALPHA');
+          },
+          tokenizer(src) {
+            if (src.startsWith('ALPHA')) {
+              return {
+                type: 'alpha',
+                raw: 'ALPHA',
+                extra: [{ type: 'text', raw: 'a', text: 'a' }],
+              };
+            }
+          },
+          renderer() {
+            return 'A_OUT';
+          },
+          childTokens: ['extra'],
+        },
+      ],
+    };
+    const extB = {
+      extensions: [
+        {
+          name: 'beta',
+          level: 'inline',
+          start(src) {
+            return src.indexOf('BETA');
+          },
+          tokenizer(src) {
+            if (src.startsWith('BETA')) {
+              return { type: 'beta', raw: 'BETA' };
+            }
+          },
+          renderer() {
+            return 'B_OUT';
+          },
+        },
+      ],
+    };
+
+    const instance = new Marked(extA, { extensions: null }, extB);
+
+    assert.strictEqual(instance.parse('ALPHA BETA'), '<p>ALPHA B_OUT</p>\n');
+    assert.strictEqual(instance.defaults.extensions.renderers.alpha, undefined);
+    assert.strictEqual(instance.defaults.extensions.childTokens.alpha, undefined);
+    assert.strictEqual(instance.defaults.extensions.startInline.length, 1);
+
+    instance.walkTokens([{ type: 'alpha', raw: 'ALPHA', extra: [{ type: 'text', raw: 'a', text: 'a' }] }], (token) => {
+      walked.push(token.type);
+    });
+    assert.deepStrictEqual(walked, ['alpha']);
+  });
+
+  it('should still merge consecutive extension packs in one use() call', () => {
+    const instance = new Marked().use(
+      {
+        extensions: [
+          {
+            name: 'alpha',
+            level: 'inline',
+            start(src) {
+              return src.indexOf('ALPHA');
+            },
+            tokenizer(src) {
+              if (src.startsWith('ALPHA')) {
+                return { type: 'alpha', raw: 'ALPHA' };
+              }
+            },
+            renderer() {
+              return 'A_OUT';
+            },
+          },
+        ],
+      },
+      {
+        extensions: [
+          {
+            name: 'beta',
+            level: 'inline',
+            start(src) {
+              return src.indexOf('BETA');
+            },
+            tokenizer(src) {
+              if (src.startsWith('BETA')) {
+                return { type: 'beta', raw: 'BETA' };
+              }
+            },
+            renderer() {
+              return 'B_OUT';
+            },
+          },
+        ],
+      },
+    );
+
+    assert.strictEqual(instance.parse('ALPHA BETA'), '<p>A_OUT B_OUT</p>\n');
+  });
 });
