@@ -344,6 +344,10 @@ const _punctuationOrSpace = /[\s\p{P}\p{S}]/u;
 const _notPunctuationOrSpace = /[^\s\p{P}\p{S}]/u;
 const punctuation = edit(/^((?![*_])punctSpace)/, 'u')
   .replace(/punctSpace/g, _punctuationOrSpace).getRegex();
+// `punctuation` excludes `*` and `_` because they are emphasis delimiters. A `~~` run may follow
+// either of them (`_~~-draft~~`), and both are CommonMark punctuation for the flanking check.
+const punctuationForDel = edit(/^punctSpace/, 'u')
+  .replace(/punctSpace/g, _punctuationOrSpace).getRegex();
 
 /**
  * Opening punct/quotes excluded from pedantic LDelim nextChar so
@@ -611,6 +615,7 @@ const inlineNormal = {
   link,
   nolink,
   punctuation,
+  punctuationForDel,
   reflink,
   reflinkSearch,
   tag,
