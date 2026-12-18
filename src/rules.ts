@@ -136,8 +136,11 @@ export const other = {
   blockquoteBeginRegex: cachedIndentRegex((indent: number) => new RegExp(`^ {0,${indent}}>`)),
   // list item and blockquote markers that open nested blocks at the start of a line, as in `- > # heading`
   nestedContainerMarkers: /^(?: {0,3}(?:(?:[*+-]|\d{1,9}[.)])[ \t]+|>[ \t]?))+/,
-  // text that might start a block other than a paragraph (or a table) once its indentation is removed
-  listTextInterrupt: /^(?:[><]|#{1,6}(?:[ \t]|$)|```|~~~|(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)|(?:=+|-+)[ \t]*$|(?:[-*_][ \t]*){3,}$)|\|/,
+  // text that starts a block other than a paragraph or a list once its indentation is removed
+  listTextInterrupt: /^(?:>|#{1,6}(?:[ \t]|$)|`{3,}(?=[^`]*$)|~~~|(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$)/,
+  // the start of a link reference definition that later lines could still complete: an open label (no group),
+  // a label with no destination yet (group 1) or an open title (group 2)
+  defPrefix: /^ {0,3}\[(?:\\[\s\S]|[^\[\]\\])*(?:(\]:)[ \t]*(?:\n[ \t]*)?(?:(?:<(?:\\.|[^\n<>\\])*>|[^<\s]\S*)(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)("(?:\\[\s\S]|[^"\\])*|'(?:\\[\s\S]|[^'\\])*|\((?:\\[\s\S]|[^()\\])*))?)?$/,
 };
 
 /**
@@ -165,7 +168,7 @@ const _htmlInterrupt = edit(' {0,3}(?:</?(?:tag)(?:[ \\t]+|\\n|/?>)|<(?:(?:scrip
 // The underline may end with spaces or tabs (CommonMark §4.3). Internal
 // spaces or tabs still fail to match, and more than three spaces of indent
 // still do not.
-const lheadingCore = /^(?!bull |blockCode|fences|blockquote|heading|html)((?:.|\n(?![ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
+const lheadingCore = /^(?!bull[ \t]|blockCode|fences|blockquote|heading|html)((?:.|\n(?![ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
 const createLheading = (headingInterruptRegex: RegExp, listInterrupt: RegExp = other.listInterruptsParagraph) => edit(lheadingCore)
   .replace('listInterrupt', listInterrupt) // a list interrupts only where its marker can start a list
   .replace(/bull/g, bullet) // a list can start a block with any number
