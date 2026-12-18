@@ -1205,6 +1205,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     if (!nextChar || !prevChar || prevPunct) {
       // unicode Regex counts emoji as 1 char; spread into array for proper count (used multiple times below)
       const lLength = [...match[0]].length - 1;
+      let delimiterRuns = 0;
+      let partialOpener = 0;
       let rDelim, rLength, delimTotal = lLength, midDelimTotal = 0, midOpenTotal = 0, midOpenLength = 0, otherDelimIndex = 0;
       const otherDelim = delimChar === '*' ? '_' : '*';
 
@@ -1213,6 +1215,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const runLength = srcStart - runStart + lLength;
       const openerCanClose = !this.options.pedantic && !!runPrevChar.trim()
         && (!!nextChar || (delimChar === '*' && !runPrevPunct));
+      const canTrackPartialOpener = lLength > 1 && !this.options.pedantic && !openerCanClose && !midRun;
       if (delimChar !== '*' && delimChar !== '_') return;
       const endReg = delimChar === '*' ? this.rules.inline.emStrongRDelimAst : this.rules.inline.emStrongRDelimUnd;
       const lastPossibleEmStrongCloserIndex = cachedLastPossibleEmStrongCloserIndex(this, maskedSrc, delimChar);
@@ -1230,6 +1233,17 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         if (!rDelim) continue; // skip single * in __abc*abc__
 
         rLength = [...rDelim].length;
+        if (canTrackPartialOpener) {
+          delimiterRuns++;
+          // In a simple sequence such as **a* *b**, the first closer
+          // spends one delimiter from the original opener. The final
+          // closer also has to close the later one-character opener.
+          if (delimiterRuns === 1 && rLength === 1 && (match[1] || match[2])) {
+            partialOpener = lLength - 1;
+          } else if (delimiterRuns === 2 && !(rLength === 1 && (match[3] || match[4]))) {
+            partialOpener = 0;
+          }
+        }
 
         // A closer used up by spans opened inside this run does not pair with
         // the run, so rules 9-10 do not apply to it (`a**b *c* d**`).
@@ -1291,7 +1305,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         const raw = src.slice(0, lLength + match.index + lastCharLength + rLength);
 
         // Create `em` if smallest delimiter has odd char count. *a***
-        if (Math.min(lLength, rLength) % 2) {
+        const openerLength = partialOpener && delimiterRuns === 3 && (match[1] || match[2])
+          && maskedSrc.lastIndexOf(otherDelim, match.index) === -1
+          ? partialOpener
+          : lLength;
+        if (Math.min(openerLength, rLength) % 2) {
           const text = raw.slice(1, -1);
           return {
             type: 'em',
