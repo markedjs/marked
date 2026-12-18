@@ -111,6 +111,7 @@ or import esm module
 </script>
 ```
 
+<!-- spike-s3 -->
 ## License
 
 Copyright (c) 2018+, MarkedJS. (MIT License)
