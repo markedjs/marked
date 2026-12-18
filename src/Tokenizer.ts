@@ -171,6 +171,42 @@ function skipNestedMarkers(line: string, hr: RegExp, rules: Rules) {
   return block;
 }
 
+/**
+ * Find the `]` that ends the link text starting at `start`, or -1 when `src`
+ * alone can't tell. Code spans bind tighter than brackets, and a backtick run
+ * opens one only when a run of the same length follows, which the label regex
+ * cannot check. `src` is the regex match, so the work stays within what the
+ * regex already read; a run with no closer in it may close after it.
+ */
+function findLinkTextEnd(src: string, start: number): number {
+  let depth = 0;
+  for (let i = start; i < src.length; i++) {
+    const char = src[i];
+    if (char === '\\') {
+      i++;
+    } else if (char === '`') {
+      let runEnd = i + 1;
+      while (src[runEnd] === '`') runEnd++;
+      const length = runEnd - i;
+      let next = src.indexOf('`', runEnd);
+      while (next !== -1) {
+        let nextEnd = next + 1;
+        while (src[nextEnd] === '`') nextEnd++;
+        if (nextEnd - next === length) break;
+        next = src.indexOf('`', nextEnd);
+      }
+      if (next === -1) return -1;
+      i = next + length - 1;
+    } else if (char === '[') {
+      depth++;
+    } else if (char === ']') {
+      if (depth === 0) return i;
+      depth--;
+    }
+  }
+  return -1;
+}
+
 function isLabelEndInsideToken(src: string, label: string, labelStart: number, rules: Rules) {
   if (!label.includes('<')) {
     return false;
@@ -1067,9 +1103,22 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     }
     const first = src.charCodeAt(0);
     if (first !== 91 && first !== 33) return; // [ or !
-    const cap = this.rules.inline.link.exec(src);
+    let cap: string[] | null = this.rules.inline.link.exec(src);
     if (cap) {
       const labelStart = cap[0].charAt(0) === '!' ? 2 : 1;
+      if (!this.options.pedantic && cap[1].includes('`')) {
+        // The label regex can pair backtick runs of different lengths, so let
+        // the code spans inside the match decide where the link text ends.
+        // When the match can't tell (-1), keep the regex result.
+        const labelEnd = findLinkTextEnd(cap[0], labelStart);
+        if (labelEnd !== -1 && labelEnd !== labelStart + cap[1].length) {
+          const tail = this.rules.inline.linkTail.exec(src.slice(labelEnd));
+          if (!tail) {
+            return;
+          }
+          cap = [src.slice(0, labelEnd) + tail[0], src.slice(labelStart, labelEnd), tail[1], tail[2]];
+        }
+      }
       if (!this.options.pedantic && isLabelEndInsideToken(src, cap[1], labelStart, this.rules)) {
         return;
       }
