@@ -148,8 +148,8 @@ const newline = /^(?:[ \t]*(?:\n|$))+/;
 const blockCode = /^((?: {4}| {0,3}\t)[^\n]+(?:\n(?:[ \t]*(?:\n|$))*)?)+/;
 const fences = /^ {0,3}(`{3,}(?=[^`\n]*(?:\n|$))|~{3,})([^\n]*)(?:\n|$)(?:|([\s\S]*?)(?:\n|$))(?: {0,3}(?:(?=`)\1`*|(?=~)\1~*)[ \t]*(?=\n|$)|$)/;
 const hr = /^ {0,3}((?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/;
-// Only CR and LF terminate Markdown lines, not JavaScript's other line separators.
-const heading = /^ {0,3}(#{1,6})(?=[ \t\n]|$)([^\r\n]*)(?:\n+|$)/;
+// Lexer normalizes CRLF and CR to LF; Unicode line separators are heading text.
+const heading = /^ {0,3}(#{1,6})(?=[ \t\n]|$)([^\n]*)(?:\n+|$)/;
 // ATX openers require an ASCII space, tab, or line ending, not Unicode whitespace.
 const headingInterrupt = / {0,3}#{1,6}(?:[ \t\n]|$)/;
 const bullet = / {0,3}(?:[*+-]|\d{1,9}[.)])/;
@@ -167,7 +167,7 @@ const _htmlInterrupt = edit(' {0,3}(?:</?(?:tag)(?:[ \\t]+|\\n|/?>)|<(?:(?:scrip
 // spaces or tabs still fail to match, and more than three spaces of indent
 // still do not.
 const lheadingCore = /^(?!bull |blockCode|fences|blockquote|heading|html)((?:lineChar|\n(?![ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
-const createLheading = (headingInterruptRegex: RegExp, listInterrupt: RegExp = other.listInterruptsParagraph, lineChar: RegExp = /[^\r\n]/) => edit(lheadingCore)
+const createLheading = (headingInterruptRegex: RegExp, listInterrupt: RegExp = other.listInterruptsParagraph, lineChar: RegExp = /[^\n]/) => edit(lheadingCore)
   .replace('lineChar', lineChar)
   .replace('listInterrupt', listInterrupt) // a list interrupts only where its marker can start a list
   .replace(/bull/g, bullet) // a list can start a block with any number
