@@ -1003,7 +1003,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         }
       }
       let text = raw;
-      if (gfm && (more || isLazyDelimiter(src, state) || (state?.inBlockquote && state.lastToken?.type === 'text'))) {
+      // A list paragraph strips continuation indentation before inline parsing.
+      if (!this.options.pedantic && (more || state?.lastToken?.type === 'text' || (gfm && isLazyDelimiter(src, state)))) {
         text = raw.replace(other.leadingSpaceTabGlobal, '');
       } else if (more) {
         text = cap[0] + more.replace(other.codeRemoveIndent, '');
