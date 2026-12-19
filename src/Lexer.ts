@@ -324,15 +324,18 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         lheadingTableStop = 0;
       }
       if (!lheadingBlocked) {
-        this.state.lheadingTableStop = undefined;
         if (token = this.tokenizer.lheading(src)) {
           src = src.substring(token.raw.length);
           tokens.push(token);
           lheadingTableStop = 0;
           continue;
         }
-        lheadingTableStop = this.state.lheadingTableStop ?? 0;
-        this.state.lheadingTableStop = undefined;
+        if (this.state.lheadingTableStop) {
+          lheadingTableStop = this.state.lheadingTableStop;
+          this.state.lheadingTableStop = undefined;
+        } else {
+          lheadingTableStop = 0;
+        }
       }
 
       // top-level paragraph
