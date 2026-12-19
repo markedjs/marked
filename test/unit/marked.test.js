@@ -159,6 +159,30 @@ describe('marked unit', () => {
       const html = marked.parse('- a\n  # h\n  b\n  ===\n');
       assert.strictEqual(html, '<ul>\n<li>a# h<h1>b</h1>\n</li>\n</ul>\n');
     });
+
+    for (const [name, input, expected] of [
+      [
+        'pipe table delimiter',
+        '- a\n  h | y\n  --- | ---\n  b\n  ===\n',
+        '<ul>\n<li>a\nh | y<h1>--- | ---\nb</h1>\n</li>\n</ul>\n',
+      ],
+      [
+        'colon table delimiter',
+        '- a\n  h\n  :---\n  b\n  ===\n',
+        '<ul>\n<li>a\nh<h1>:---\nb</h1>\n</li>\n</ul>\n',
+      ],
+    ]) {
+      it(`preserves a heading when custom table tokenizer declines ${name}`, () => {
+        marked.use({
+          tokenizer: {
+            table() {
+              return undefined;
+            },
+          },
+        });
+        assert.strictEqual(marked.parse(input), expected);
+      });
+    }
   });
 
   describe('fenced code info string whitespace', () => {

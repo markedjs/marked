@@ -166,33 +166,27 @@ const _htmlInterrupt = edit(' {0,3}(?:</?(?:tag)(?:[ \\t]+|\\n|/?>)|<(?:(?:scrip
 // spaces or tabs still fail to match, and more than three spaces of indent
 // still do not.
 const lheadingCore = /^(?!bull |blockCode|fences|blockquote|heading|html)((?:.|\n(?![ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
-const createLheading = (core: RegExp, headingInterruptRegex: RegExp, tableRegex?: RegExp, listInterrupt: RegExp = _other.listInterruptsParagraph) => {
-  const r = edit(core)
+const createLheading = (core: RegExp, headingInterruptRegex: RegExp, listInterrupt: RegExp = _other.listInterruptsParagraph) => {
+  return edit(core)
     .replace('listInterrupt', listInterrupt)
     .replace(/bull/g, bullet)
     .replace(/blockCode/g, /(?: {4}| {0,3}\t)/)
     .replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/)
     .replace(/blockquote/g, / {0,3}>/)
     .replace(/heading/g, headingInterruptRegex)
-    .replace(/hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/);
-  return (tableRegex
-    ? r.replace(/table/g, tableRegex)
-    : r.replace(/\|table/g, ''))
+    .replace(/hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/)
     .replace(/html/g, _htmlInterrupt)
     .getRegex();
 };
 const lheading = createLheading(lheadingCore, headingInterrupt);
 const lheadingStartBlockerCore = /^(?:bull |blockCode)/;
-const lheadingInterruptCore = /^(?:[ \t]*(?:\n|$)|listInterrupt|fences|blockquote|heading|hr|html|table)/;
-const lheadingContInterruptCore = /\n(?:[ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html|table)/;
-const lheadingInterruptTable = / {0,3}\|?(?:[:\- \t]*\|)+[\:\- \t]*(?:\n|$)/;
+const lheadingInterruptCore = /^(?:[ \t]*(?:\n|$)|listInterrupt|fences|blockquote|heading|hr|html)/;
+const lheadingContInterruptCore = /\n(?:[ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html)/;
 export const other = {
   ..._other,
   lheadingStartBlocker: createLheading(lheadingStartBlockerCore, headingInterrupt),
   lheadingLineInterrupt: createLheading(lheadingInterruptCore, headingInterrupt),
-  lheadingLineInterruptGfm: createLheading(lheadingInterruptCore, headingInterrupt, lheadingInterruptTable),
   lheadingContInterrupt: createLheading(lheadingContInterruptCore, headingInterrupt),
-  lheadingContInterruptGfm: createLheading(lheadingContInterruptCore, headingInterrupt, lheadingInterruptTable),
 };
 const _paragraph = /^([^\n]+(?:\n(?!hr|heading|lheading|blockquote|fences|list|html|table|[ \t]+\n)[^\n]+)*)/;
 const blockText = /^[^\n]+/;
@@ -315,7 +309,7 @@ const blockGfm: Record<BlockKeys, RegExp> = {
  */
 
 const legacyHeadingInterrupt = / {0,3}#{1,6}(?:\s|$)/;
-const legacyLheading = createLheading(lheadingCore, legacyHeadingInterrupt, undefined, /bull /);
+const legacyLheading = createLheading(lheadingCore, legacyHeadingInterrupt, /bull /);
 
 const blockPedantic: Record<BlockKeys, RegExp> = {
   ...blockNormal,

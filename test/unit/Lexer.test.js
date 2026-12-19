@@ -56,6 +56,8 @@ describe('Lexer', () => {
     for (const [name, continuation] of [
       ['a multiline definition label', '  [foo\n  # bar]: /url\n'],
       ['a multiline definition title', '  [foo]: /url "\n  > q"\n'],
+      ['a multiline definition label with a colon table delimiter', '  [foo\n  h\n  :---\n  ]: /url\n'],
+      ['a multiline definition title with a colon table delimiter', '  [foo]: /url "\n  h\n  :---\n  "\n'],
     ]) {
       it(`recognizes a heading after merging ${name} into text`, () => {
         const [list] = Lexer.lex(`- a\n${continuation}  b\n  ===\n`);
@@ -64,6 +66,17 @@ describe('Lexer', () => {
         assert.strictEqual(heading.type, 'heading');
         assert.strictEqual(heading.depth, 1);
         assert.strictEqual(heading.text, 'b');
+      });
+    }
+
+    for (const delimiter of ['|---|', ':---']) {
+      it(`recognizes a heading on ${delimiter} after a single-line definition`, () => {
+        const [list] = Lexer.lex(`- a\n  [foo]: /url\n  ${delimiter}\n  ===\n`);
+        const [text, heading] = list.items[0].tokens;
+        assert.strictEqual(text.type, 'text');
+        assert.strictEqual(heading.type, 'heading');
+        assert.strictEqual(heading.depth, 1);
+        assert.strictEqual(heading.text, delimiter);
       });
     }
 

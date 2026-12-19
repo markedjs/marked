@@ -29,6 +29,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     lineColumn?: (remaining: number) => number;
     /** Header and delimiter rejected before paragraph tokenization. */
     rejectedTable?: string;
+    /** Remaining src length at the start of a GFM table that rejected lheading. */
+    lheadingTableStop?: number;
     /** the last block token lexed in the current block run, so a tokenizer can check the token before it */
     lastToken?: Token;
   };
@@ -170,6 +172,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     }
 
     let lheadingBlocked = false;
+    let lheadingTableStop = 0;
     let srcLength = Infinity;
     let lastParagraph: Token | undefined;
     const mergeAdjacentParagraphs = this.options.gfm && !this.options.pedantic
@@ -224,7 +227,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           this.#appendRaw(lastToken, token.raw);
           lastToken.text += '\n' + token.text;
           this.inlineQueue.at(-1)!.src = lastToken.text;
-          if (lheadingBlocked && (this.options.gfm ? other.lheadingContInterruptGfm : other.lheadingContInterrupt).test('\n' + token.raw)) {
+          if (lheadingBlocked && token.raw.includes('\n') && other.lheadingContInterrupt.test(token.raw)) {
             lheadingBlocked = false;
           }
         } else {
@@ -290,7 +293,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           this.#appendRaw(lastToken, token.raw);
           lastToken.text += '\n' + token.raw;
           this.inlineQueue.at(-1)!.src = lastToken.text;
-          if (lheadingBlocked && token.raw.includes('\n') && (this.options.gfm ? other.lheadingContInterruptGfm : other.lheadingContInterrupt).test(token.raw)) {
+          if (lheadingBlocked && token.raw.includes('\n') && other.lheadingContInterrupt.test(token.raw)) {
             lheadingBlocked = false;
           }
         } else {
@@ -316,10 +319,20 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // lheading
-      if (!lheadingBlocked && (token = this.tokenizer.lheading(src))) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
+      if (lheadingBlocked && src.length < lheadingTableStop) {
+        lheadingBlocked = false;
+        lheadingTableStop = 0;
+      }
+      if (!lheadingBlocked) {
+        this.state.lheadingTableStop = undefined;
+        if (token = this.tokenizer.lheading(src)) {
+          src = src.substring(token.raw.length);
+          tokens.push(token);
+          lheadingTableStop = 0;
+          continue;
+        }
+        lheadingTableStop = this.state.lheadingTableStop ?? 0;
+        this.state.lheadingTableStop = undefined;
       }
 
       // top-level paragraph
@@ -372,17 +385,15 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             && this.tokenizer.list === _Tokenizer.prototype.list
             && this.tokenizer.html === _Tokenizer.prototype.html
             && this.tokenizer.def === _Tokenizer.prototype.def
+            && this.tokenizer.table === _Tokenizer.prototype.table
             && this.tokenizer.text === _Tokenizer.prototype.text;
           if (this.#useLheadingSkip) {
-            const lineInterrupt = this.options.gfm ? other.lheadingLineInterruptGfm : other.lheadingLineInterrupt;
-            const contInterrupt = this.options.gfm ? other.lheadingContInterruptGfm : other.lheadingContInterrupt;
             if (lheadingBlocked) {
-              if (lineInterrupt.test(token.raw) || (this.options.gfm && token.raw.includes('\n') && contInterrupt.test(token.raw))) {
+              if (other.lheadingLineInterrupt.test(token.raw)) {
                 lheadingBlocked = false;
               }
             } else if (!other.lheadingStartBlocker.test(token.raw)
-              && !lineInterrupt.test(token.raw)
-              && !(this.options.gfm && token.raw.includes('\n') && contInterrupt.test(token.raw))) {
+              && !other.lheadingLineInterrupt.test(token.raw)) {
               lheadingBlocked = true;
             }
           }

@@ -33,4 +33,12 @@ module.exports = [
     markdown: `- a\n${'  2. x\n  a\n'.repeat(12500)}`,
     html: `<ul>\n<li>a\n${'2. x\na\n'.repeat(12499)}2. x\na</li>\n</ul>\n`,
   },
+  {
+    markdown: `- a\n${'  |---|---|\n  a\n'.repeat(12500)}`,
+    html: `<ul>\n<li>a\n${'|---|---|\na\n'.repeat(12499)}|---|---|\na</li>\n</ul>\n`,
+  },
+  {
+    markdown: `- a\n${'  |\n  a\n'.repeat(12500)}`,
+    html: `<ul>\n<li>a\n${'|\na\n'.repeat(12499)}|\na</li>\n</ul>\n`,
+  },
 ];
