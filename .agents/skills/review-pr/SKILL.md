@@ -87,7 +87,7 @@ Use `<pr-dir>` to refer to either `<pr-wt>` or the current repo working tree.
 Read the PR description, linked issue(s), and full diff (`git diff <base>...HEAD` or `gh pr diff <num>`). Check:
 
 - **Correctness & Edge Cases**: look for off-by-one errors, EOF handling, `\r\n` vs `\n`, tabs vs spaces, nested blocks (lists, blockquotes, fences), backslash escapes, entity handling, empty/malformed inputs (Marked must never throw unhandled exceptions).
-- **Performance (Speed is #1)**: watch for unnecessary object allocations, closures, regex recompilation, or quadratic scans inside hot loops (`src/Lexer.ts`, `src/Tokenizer.ts`).
+- **Performance (Speed is #1)**: watch for unnecessary object allocations, closures, regex recompilation, or quadratic scans inside hot loops (`src/Lexer.ts`, `src/Tokenizer.ts`). Also flag unconditional writes to uninitialized optional `this.state.*` properties inside `blockTokens`/`inlineTokens` (e.g., `this.state.prop = undefined` on every iteration when `prop` is not initialized in `_Lexer`'s constructor), which trigger V8 hidden-class transitions and measurable benchmark regressions — guard reads/clears behind `if (this.state.prop)`. When fixing quadratic scans, prefer exact boundary/offset tracking over duplicating complex regex alternations (which inflate bundle size and can leave quadratic bypasses on near-miss inputs like bare `|` or mismatched table delimiters).
 - **ReDoS & Regexes**:
   - **All regexes in `src/rules.ts`**: inspect the full `src/` diff for any regex literals (`/.../`) or `new RegExp(...)` added outside `src/rules.ts` (e.g., `src/Tokenizer.ts`, `src/Lexer.ts`, `src/Renderer.ts`, `src/helpers.ts`). Flag any regex outside `src/rules.ts` and request moving it into `src/rules.ts` (under exported `block`, `inline`, or `other`) so it is centralized, compiled once, and covered by `recheck`.
   - **Use `edit()` instead of string concatenation in `src/rules.ts`**: inspect added or modified rules in `src/rules.ts` for regexes built by concatenating strings (`+` or template literals, e.g., `new RegExp(a + b)`, ``new RegExp(`${a}...`)``, or `edit(a + b)`). Flag string concatenation used to create or compose regexes and request defining base patterns as regex literals and composing them with `edit(...).replace(...).getRegex()` instead (which avoids double-escaping backslashes, strips leading `^` anchors on substituted sub-patterns via `other.caret`, and keeps rules consistent and readable).
@@ -109,6 +109,7 @@ Read the PR description, linked issue(s), and full diff (`git diff <base>...HEAD
     - Changed method signatures, parameter/return types, or `this` context (`this.lexer`, `this.parser`, `this.rules`, `this.options`, `lexer.state` properties like `inLink` / `inRawBlock` / `top`).
     - Changed token shapes in `src/Tokens.ts` (removed/renamed fields, altered types/semantics, changed `type` names, or altered `raw`/`text`/`tokens` population).
     - Changed extension dispatch order, `childTokens` / `walkTokens` traversal, or `start()` / `tokenizer()` / `renderer()` invocation contracts.
+    - Hot-path skip/short-circuit optimizations in `Lexer` (`blockTokens` / `inlineTokens`) that fail to disable or reset when a custom tokenizer overrides any rule whose accept/decline behavior can invalidate the skip assumption (e.g., tokenizers not covered by both start-blocker and line-interrupt rules, or lines whose trailing `\n` is stripped when consumed by `text`), or that miss state resets across merged-token branches (`code`, `def`, `space`, `paragraph`, `text`).
     - Changed default option values/semantics or public exports (`src/marked.ts`, `lib/marked.d.ts`).
   - **Call out explicitly**: whenever any of the above is found, prominently label it as a **Breaking Change** in the review report, explain which rules/extensions could break, suggest a non-breaking alternative if feasible (e.g., `(?:...)` non-capturing groups or an additive helper rule), or note that it requires a major release (`fix!:` / `feat!:`).
 - **CLI (`bin/`, `man/marked.1.md`)**:
@@ -220,7 +221,7 @@ Compare both:
 - `marked completed in <X>ms`
 - `<Z>% slower than commonmark` (controls for host CPU load variance)
 
-If the difference is close (~3-5%) or noisy, run 2-3 times on each and compare medians. Flag any consistent regression slower than `master`.
+If the difference is close (~3-5%) or noisy, run 2-3 interleaved sequential rounds (`master` then PR, never in parallel) and compare medians. Flag any consistent regression slower than `master`.
 
 ---
 

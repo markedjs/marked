@@ -37,7 +37,7 @@ When proposing changes, fixing bugs, or implementing features, strictly adhere t
 
 - **Parsing speed takes precedence over strict edge-case spec compliance**: Marked must remain the fastest Markdown parser. If a CommonMark or GFM spec edge-case requires complex regexes, quadratic parsing, or heavy state tracking that hurts benchmark performance, prioritize speed. Minor edge-case spec divergences can be tolerated or delegated to extensions.
 - **Zero Runtime Dependencies**: The core library MUST NOT add any runtime `dependencies` in `package.json`. Everything must run natively and efficiently.
-- **No Hot-Path Waste**: Avoid unnecessary object allocations, deep closures, regex recreation, and superfluous string allocations inside hot parsing loops (`Lexer.ts`, `Tokenizer.ts`).
+- **No Hot-Path Waste**: Avoid unnecessary object allocations, deep closures, regex recreation, superfluous string allocations, and unconditional writes to uninitialized optional `this.state.*` properties inside hot parsing loops (`Lexer.ts`, `Tokenizer.ts`). Writing an uninitialized property (even `= undefined`) on every iteration triggers a V8 hidden-class transition on `this.state` for every `new _Lexer()`; guard reads/resets behind `if (this.state.prop)` unless the field is always initialized in the constructor.
 
 ### 2. Extension-First Architecture (Keep Core Lean)
 
