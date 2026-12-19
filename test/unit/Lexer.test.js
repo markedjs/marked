@@ -2409,6 +2409,29 @@ paragraph
           });
         });
 
+        it('url email with escaped local-part character', () => {
+          expectInlineTokens({
+            md: 'john\\_doe@example.com',
+            options: { gfm: true },
+            tokens: [
+              {
+                type: 'link',
+                raw: 'john\\_doe@example.com',
+                text: 'john_doe@example.com',
+                href: 'mailto:john_doe@example.com',
+                autolink: true,
+                tokens: [
+                  {
+                    type: 'text',
+                    raw: 'john_doe@example.com',
+                    text: 'john_doe@example.com',
+                  },
+                ],
+              },
+            ],
+          });
+        });
+
         it('url email protocols', () => {
           expectInlineTokens({
             md: 'Contact mailto:foo@bar.baz and (xmpp:bar@baz.qux/resource).',
