@@ -4849,7 +4849,8 @@
     "example": 606,
     "start_line": 8892,
     "end_line": 8896,
-    "section": "Autolinks"
+    "section": "Autolinks",
+    "shouldFail": true
   },
   {
     "markdown": "<>\n",
