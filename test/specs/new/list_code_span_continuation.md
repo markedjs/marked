@@ -12,3 +12,10 @@ renderExact: true
    bar  baz`
 - `foo
        bar  baz`
+-
+   `foo
+   bar`
+
++ a
+
+   foo
