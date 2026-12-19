@@ -544,9 +544,10 @@ describe('Marked', () => {
     const separate = new Marked();
     separate.use(extA);
     separate.use({ extensions: null });
+    separate.use({ extensions: undefined });
     separate.use(extB);
 
-    const chained = new Marked(extA, { extensions: null }, extB);
+    const chained = new Marked(extA, { extensions: null }, { extensions: undefined }, extB);
 
     assert.strictEqual(separate.parse('ALPHA BETA'), '<p>A_OUT B_OUT</p>\n');
     assert.strictEqual(chained.parse('ALPHA BETA'), '<p>A_OUT B_OUT</p>\n');
@@ -559,8 +560,8 @@ describe('Marked', () => {
       },
       tokenizer: {
         hr(src) {
-          if (src.startsWith('---')) {
-            return { type: 'hr', raw: '---' };
+          if (src.startsWith('===')) {
+            return { type: 'hr', raw: '===' };
           }
         },
       },
@@ -592,6 +593,7 @@ describe('Marked', () => {
     });
 
     assert.strictEqual(withOverrides.parse('# title'), 'custom heading');
+    assert.strictEqual(withOverrides.parse('==='), '<hr>\n');
     assert.strictEqual(withOverrides.parse('WORLD'), '<p>EARTH</p>\n');
     assert.deepStrictEqual(walked, ['title', 'EARTH']);
   });
