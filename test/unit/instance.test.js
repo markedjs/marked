@@ -500,7 +500,7 @@ describe('Marked', () => {
     assert.strictEqual(instance.parse('ping'), '<p>PONG</p>\n');
   });
 
-  it('should not reuse cleared extensions in chained use() calls', () => {
+  it('should keep registered extensions additive when use() receives nullish extension options', () => {
     const walked = [];
     const extA = {
       extensions: [
@@ -512,17 +512,12 @@ describe('Marked', () => {
           },
           tokenizer(src) {
             if (src.startsWith('ALPHA')) {
-              return {
-                type: 'alpha',
-                raw: 'ALPHA',
-                extra: [{ type: 'text', raw: 'a', text: 'a' }],
-              };
+              return { type: 'alpha', raw: 'ALPHA' };
             }
           },
           renderer() {
             return 'A_OUT';
           },
-          childTokens: ['extra'],
         },
       ],
     };
@@ -546,61 +541,58 @@ describe('Marked', () => {
       ],
     };
 
-    const instance = new Marked(extA, { extensions: null }, extB);
+    const separate = new Marked();
+    separate.use(extA);
+    separate.use({ extensions: null });
+    separate.use(extB);
 
-    assert.strictEqual(instance.parse('ALPHA BETA'), '<p>ALPHA B_OUT</p>\n');
-    assert.strictEqual(instance.defaults.extensions.renderers.alpha, undefined);
-    assert.strictEqual(instance.defaults.extensions.childTokens.alpha, undefined);
-    assert.strictEqual(instance.defaults.extensions.startInline.length, 1);
+    const chained = new Marked(extA, { extensions: null }, extB);
 
-    instance.walkTokens([{ type: 'alpha', raw: 'ALPHA', extra: [{ type: 'text', raw: 'a', text: 'a' }] }], (token) => {
-      walked.push(token.type);
+    assert.strictEqual(separate.parse('ALPHA BETA'), '<p>A_OUT B_OUT</p>\n');
+    assert.strictEqual(chained.parse('ALPHA BETA'), '<p>A_OUT B_OUT</p>\n');
+
+    const withOverrides = new Marked({
+      renderer: {
+        heading() {
+          return 'custom heading';
+        },
+      },
+      tokenizer: {
+        hr(src) {
+          if (src.startsWith('---')) {
+            return { type: 'hr', raw: '---' };
+          }
+        },
+      },
+      hooks: {
+        preprocess(markdown) {
+          return markdown.replace('WORLD', 'EARTH');
+        },
+      },
+      walkTokens(token) {
+        if (token.type === 'text') {
+          walked.push(token.text);
+        }
+      },
     });
-    assert.deepStrictEqual(walked, ['alpha']);
-  });
 
-  it('should still merge consecutive extension packs in one use() call', () => {
-    const instance = new Marked().use(
-      {
-        extensions: [
-          {
-            name: 'alpha',
-            level: 'inline',
-            start(src) {
-              return src.indexOf('ALPHA');
-            },
-            tokenizer(src) {
-              if (src.startsWith('ALPHA')) {
-                return { type: 'alpha', raw: 'ALPHA' };
-              }
-            },
-            renderer() {
-              return 'A_OUT';
-            },
-          },
-        ],
-      },
-      {
-        extensions: [
-          {
-            name: 'beta',
-            level: 'inline',
-            start(src) {
-              return src.indexOf('BETA');
-            },
-            tokenizer(src) {
-              if (src.startsWith('BETA')) {
-                return { type: 'beta', raw: 'BETA' };
-              }
-            },
-            renderer() {
-              return 'B_OUT';
-            },
-          },
-        ],
-      },
-    );
+    withOverrides.use({
+      extensions: null,
+      renderer: null,
+      tokenizer: null,
+      hooks: null,
+      walkTokens: null,
+    });
+    withOverrides.use({
+      extensions: undefined,
+      renderer: undefined,
+      tokenizer: undefined,
+      hooks: undefined,
+      walkTokens: undefined,
+    });
 
-    assert.strictEqual(instance.parse('ALPHA BETA'), '<p>A_OUT B_OUT</p>\n');
+    assert.strictEqual(withOverrides.parse('# title'), 'custom heading');
+    assert.strictEqual(withOverrides.parse('WORLD'), '<p>EARTH</p>\n');
+    assert.deepStrictEqual(walked, ['title', 'EARTH']);
   });
 });
