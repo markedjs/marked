@@ -1005,7 +1005,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       let text = raw;
       // A list paragraph strips continuation indentation before inline parsing.
       if (!this.options.pedantic && (more || state?.lastToken?.type === 'text' || (gfm && isLazyDelimiter(src, state)))) {
-        text = raw.replace(other.leadingSpaceTabGlobal, '');
+        text = raw.replace(other.leadingSpaceTab, '');
+        if (more) text = text.replace(other.setextContinuationIndent, '\n');
       } else if (more) {
         text = cap[0] + more.replace(other.codeRemoveIndent, '');
       }
