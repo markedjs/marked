@@ -246,6 +246,29 @@ describe('marked unit', () => {
       assert.strictEqual(html, '<p>Not Underlined</p>\n<u>Underlined</u>\n<p>Not Underlined</p>\n');
     });
 
+    it('should keep a tight list item tight after a block extension lexes its own content', () => {
+      const note = {
+        name: 'note',
+        level: 'block',
+        tokenizer(src) {
+          const match = /^:::\n([^\n]*)\n:::(?:\n|$)/.exec(src);
+          if (match) {
+            return {
+              type: 'note',
+              raw: match[0],
+              tokens: this.lexer.blockTokens(match[1], []),
+            };
+          }
+        },
+        renderer(token) {
+          return `<div>${this.parser.parse(token.tokens)}</div>\n`;
+        },
+      };
+      marked.use({ extensions: [note] });
+      const html = marked.parse('- a\n  :::\n  b\n  :::\n  c\n- d');
+      assert.strictEqual(html, '<ul>\n<li>a<div>b</div>\nc</li>\n<li>d</li>\n</ul>\n');
+    });
+
     it('should interrupt paragraphs if using "start" property', () => {
       const underline = {
         extensions: [{
