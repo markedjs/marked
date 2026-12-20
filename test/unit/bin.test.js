@@ -3,11 +3,12 @@ import { htmlIsEqual } from '@markedjs/testutils';
 import { resolve } from 'node:path';
 import { describe, it, mock } from 'node:test';
 import assert from 'node:assert';
-import childProcess, { exec, execFile } from 'node:child_process';
+import childProcess, { exec, execFile, execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { syncBuiltinESMExports } from 'node:module';
 import { promisify } from 'node:util';
 import { mkdtemp, readFile, rm, symlink, writeFile, access } from 'node:fs/promises';
+import { readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
 import { Writable } from 'node:stream';
@@ -544,4 +545,47 @@ describe('exec', () => {
     args: `"${fixturePath('does-not-exist.md')}" "${fixturePath('bin-input.md')}"`,
     stdout: '<h1>file</h1>',
   }));
+});
+
+describe('build-man', () => {
+  const root = resolve(import.meta.dirname, '../..');
+  const pkgVersion = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')).version;
+  const pkgPattern = new RegExp(`"${pkgVersion.replace(/\./g, '\\.')}"$`);
+
+  function buildMan(env) {
+    const childEnv = { ...process.env };
+    delete childEnv.SEMANTIC_RELEASE_NEXT_VERSION;
+    rmSync(resolve(root, 'man', 'marked.1'), { force: true });
+    execFileSync(process.execPath, [resolve(root, 'build-man.js')], { env: { ...childEnv, ...env }, encoding: 'utf8' });
+    return readFileSync(resolve(root, 'man', 'marked.1'), 'utf8').split('\n')[0];
+  }
+
+  it('is the script package.json runs to build the man page', () => {
+    const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
+    assert.ok(pkg.scripts?.['build:man'], 'package.json should define a build:man script');
+    assert.strictEqual(pkg.scripts['build:man'], 'node build-man.js');
+  });
+
+  it('stamps the version the release build exports', () => {
+    assert.match(buildMan({ SEMANTIC_RELEASE_NEXT_VERSION: '9.9.9' }), /"9\.9\.9"$/);
+  });
+
+  it('falls back to the package version when the release variable is unset', () => {
+    assert.match(buildMan({}), pkgPattern);
+  });
+
+  it('falls back to the package version when the release variable is empty', () => {
+    assert.match(buildMan({ SEMANTIC_RELEASE_NEXT_VERSION: '' }), pkgPattern);
+  });
+
+  it('accepts a prerelease or build suffix', () => {
+    assert.match(buildMan({ SEMANTIC_RELEASE_NEXT_VERSION: '19.0.0-beta.1' }), /"19\.0\.0-beta\.1"$/);
+    assert.match(buildMan({ SEMANTIC_RELEASE_NEXT_VERSION: '19.0.0+build.5' }), /"19\.0\.0\+build\.5"$/);
+  });
+
+  it('refuses a malformed release version', () => {
+    for (const bad of ['1.2.3\n4.5.6', 'v19.0.0', '19.0']) {
+      assert.throws(() => buildMan({ SEMANTIC_RELEASE_NEXT_VERSION: bad }), /Invalid version/);
+    }
+  });
 });
