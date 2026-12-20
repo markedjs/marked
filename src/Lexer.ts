@@ -23,8 +23,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
      */
     linkParenPossible: boolean;
     top: boolean;
-    /** lexing the content of a block quote, whose nested markers the outermost one has expanded */
+    /** Lexing the contents of a block quote, including nested containers. */
     inBlockquote: boolean;
+    /** Source column after container markers, or -1 for a lazy continuation. */
+    lineColumn?: (remaining: number) => number;
+    /** Header and delimiter rejected before paragraph tokenization. */
+    rejectedTable?: string;
     /** the last block token lexed in the current block run, so a tokenizer can check the token before it */
     lastToken?: Token;
   };
@@ -358,6 +362,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     }
 
     this.state.top = true;
+    // A Setext heading can consume a rejected table without calling paragraph().
+    this.state.rejectedTable = undefined;
     this.state.lastToken = outerLastToken;
     return tokens;
   }

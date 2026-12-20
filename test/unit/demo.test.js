@@ -318,6 +318,28 @@ describe('demo', () => {
       };
     }
 
+    it('opens long HTML output at the top and preserves the scroll position on edits', async() => {
+      const { elements, panes, workers: [worker], poll } = await loadDemo({
+        search: '?text=Hello&options={}&outputType=html',
+      });
+      const pane = panes.find(pane => pane.id === 'html');
+      pane.clientHeight = 100;
+      pane.scrollTop = 0;
+      Object.defineProperty(pane, 'scrollHeight', {
+        get: () => Math.max(pane.clientHeight, elements['#html'].value.length),
+      });
+
+      worker.reply({ parsed: 'a'.repeat(500) });
+      assert.equal(pane.scrollTop, 0);
+
+      pane.scrollTop = 200;
+      elements['#markdown'].value = 'Updated';
+      elements['#markdown'].input();
+      poll();
+      worker.reply({ parsed: 'b'.repeat(900) });
+      assert.equal(pane.scrollTop, 400);
+    });
+
     it('opens the editor and parses the initial text when history updates are blocked', async() => {
       const { elements, workers } = await loadDemo({
         replaceState() { throw new DOMException('Blocked', 'SecurityError'); },
