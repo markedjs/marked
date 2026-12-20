@@ -1443,7 +1443,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         href = 'mailto:' + text;
       } else {
         // do extended autolink path validation
-        text = raw = cap[0].slice(0, findAutolinkEnd(cap[0]));
+        raw = cap[0].slice(0, findAutolinkEnd(cap[0]));
+        text = cap[1] ? raw : raw.replace(this.rules.inline.anyPunctuation, '$1');
         if (cap[1] === 'www.') {
           href = 'http://' + text;
         } else {
