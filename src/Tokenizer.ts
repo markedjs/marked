@@ -66,15 +66,20 @@ function outputLink<ParserOutput = string, RendererOutput = string>(cap: string[
   lexer.state.inLink = true;
   lexer.state.linkEmitted = false;
   let tokens: Token[];
-  let textHasLink: boolean;
+  let textHasLink = false;
+  let completed = false;
   try {
     // Lex the raw label so escaped brackets stay literal instead of forming
     // nested links/images, and literal backslashes in escapes/HTML/autolinks survive.
     tokens = lexer.inlineTokens(cap[1]);
     textHasLink = lexer.state.linkEmitted;
+    completed = true;
   } finally {
     lexer.state.linkEmitted = outerLinkEmitted;
     lexer.state.inLink = outerInLink;
+    if (!completed) {
+      lexer.state.inRawBlock = outerInRawBlock;
+    }
   }
 
   if (!isImage) {
@@ -1022,7 +1027,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const line = cap[1].endsWith('\n') ? cap[1].slice(0, -1) : cap[1];
     // CommonMark strips leading whitespace from every line of a paragraph.
     // Only scan when a line can actually start with whitespace.
-    const text = line.indexOf('\n') === -1 && line.charCodeAt(0) > 32
+    const text = line.indexOf('\n') === -1 && line.charCodeAt(0) > CHAR_SPACE
       ? line
       : line.replace(other.leadingSpaceTabGlobal, '');
     return {
@@ -1487,12 +1492,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     let href: string;
     if (cap[2] === '@') {
       text = cap[0];
-      href = 'mailto:' + text;
+      href = `mailto:${text}`;
     } else {
       // do extended autolink path validation
       text = cap[0].slice(0, findAutolinkEnd(cap[0]));
       if (cap[1] === 'www.') {
-        href = 'http://' + text;
+        href = `http://${text}`;
       } else {
         href = text;
       }
