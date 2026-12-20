@@ -68,6 +68,32 @@ function fileExists(file) {
   return access(resolveFile(file)).then(() => true, () => false);
 }
 
+async function runConfig(file) {
+  const configFile = resolveFile(file);
+  let markedConfig;
+  try {
+    // try require for json
+    markedConfig = require(configFile);
+  } catch(err) {
+    const code = err?.code;
+    if (code !== 'ERR_REQUIRE_ESM' && code !== 'ERR_REQUIRE_ASYNC_MODULE') {
+      throw err;
+    }
+    // must import esm
+    markedConfig = await import(pathToFileURL(configFile).href);
+  }
+
+  if (markedConfig.default) {
+    markedConfig = markedConfig.default;
+  }
+
+  if (typeof markedConfig === 'function') {
+    await markedConfig(marked);
+  } else {
+    marked.use(markedConfig);
+  }
+}
+
 function getStdin(stdin) {
   return new Promise((resolve, reject) => {
     let buff = '';
@@ -228,32 +254,6 @@ export async function main(nodeProcess) {
         return await readFile(files.pop(), 'utf8');
       }
       return await getStdin(nodeProcess.stdin);
-    }
-
-    async function runConfig(file) {
-      const configFile = resolveFile(file);
-      let markedConfig;
-      try {
-        // try require for json
-        markedConfig = require(configFile);
-      } catch(err) {
-        const code = err?.code;
-        if (code !== 'ERR_REQUIRE_ESM' && code !== 'ERR_REQUIRE_ASYNC_MODULE') {
-          throw err;
-        }
-        // must import esm
-        markedConfig = await import(pathToFileURL(configFile).href);
-      }
-
-      if (markedConfig.default) {
-        markedConfig = markedConfig.default;
-      }
-
-      if (typeof markedConfig === 'function') {
-        await markedConfig(marked);
-      } else {
-        marked.use(markedConfig);
-      }
     }
 
     const data = await getData();
