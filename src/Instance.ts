@@ -14,6 +14,10 @@ export type MaybePromise = void | Promise<void>;
 type UnknownFunction = (...args: unknown[]) => unknown;
 type GenericRendererFunction<RendererOutput> = (...args: unknown[]) => RendererOutput | false;
 
+const IGNORED_RENDERER_PROPS = new Set(['options', 'parser']);
+const IGNORED_TOKENIZER_PROPS = new Set(['options', 'rules', 'lexer']);
+const IGNORED_HOOKS_PROPS = new Set(['options', 'block']);
+
 /**
  * Append value(s) to values in place, flattening one level like concat
  */
@@ -28,6 +32,7 @@ function pushValues(values: MaybePromise[], value: MaybePromise | MaybePromise[]
 }
 
 export class Marked<ParserOutput = string, RendererOutput = string> {
+  #syncHookDepth = 0;
   defaults = _getDefaults<ParserOutput, RendererOutput>();
   options = this.setOptions;
 
@@ -37,7 +42,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
    * To configure hooks, a renderer, or a tokenizer, create a separate `Marked`
    * instance and use `Marked#use` instead of passing them on each call.
    */
-  parse = this.parseMarkdown(true);
+  parse = this.#parseMarkdown(true);
 
   /**
    * Compiles inline markdown to HTML.
@@ -45,7 +50,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
    * To configure hooks, a renderer, or a tokenizer, create a separate `Marked`
    * instance and use `Marked#use` instead of passing them on each call.
    */
-  parseInline = this.parseMarkdown(false);
+  parseInline = this.#parseMarkdown(false);
 
   Parser = _Parser<ParserOutput, RendererOutput>;
   Renderer = _Renderer<ParserOutput, RendererOutput>;
@@ -61,7 +66,11 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
   /**
    * Run callback for every token
    */
-  walkTokens(tokens: Token[] | TokensList, callback: (token: Token) => MaybePromise | MaybePromise[]) {
+  walkTokens(tokens: Token[] | TokensList, callback: (this: this, token: Token) => MaybePromise | MaybePromise[]) {
+    return this.walkTokensWithExtensions(tokens, callback, this.defaults.extensions);
+  }
+
+  private walkTokensWithExtensions(tokens: Token[] | TokensList, callback: (this: this, token: Token) => MaybePromise | MaybePromise[], extensions: MarkedOptions<ParserOutput, RendererOutput>['extensions']) {
     const values: MaybePromise[] = [];
     for (const token of tokens) {
       pushValues(values, callback.call(this, token));
@@ -69,31 +78,34 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
         case 'table': {
           const tableToken = token as Tokens.Table;
           for (const cell of tableToken.header) {
-            pushValues(values, this.walkTokens(cell.tokens, callback));
+            pushValues(values, this.walkTokensWithExtensions(cell.tokens, callback, extensions));
           }
           for (const row of tableToken.rows) {
             for (const cell of row) {
-              pushValues(values, this.walkTokens(cell.tokens, callback));
+              pushValues(values, this.walkTokensWithExtensions(cell.tokens, callback, extensions));
             }
           }
           break;
         }
         case 'list': {
           const listToken = token as Tokens.List;
-          pushValues(values, this.walkTokens(listToken.items, callback));
+          pushValues(values, this.walkTokensWithExtensions(listToken.items, callback, extensions));
           break;
         }
         default: {
           const genericToken = token as Tokens.Generic;
-          if (this.defaults.extensions?.childTokens?.[genericToken.type]) {
-            this.defaults.extensions.childTokens[genericToken.type].forEach((childTokens) => {
+          const children = extensions?.childTokens && Object.hasOwn(extensions.childTokens, genericToken.type)
+            ? extensions.childTokens[genericToken.type]
+            : undefined;
+          if (children) {
+            children.forEach((childTokens) => {
               if (genericToken[childTokens]) {
                 const tokens = genericToken[childTokens].flat(Infinity) as Token[] | TokensList;
-                pushValues(values, this.walkTokens(tokens, callback));
+                pushValues(values, this.walkTokensWithExtensions(tokens, callback, extensions));
               }
             });
           } else if (genericToken.tokens) {
-            pushValues(values, this.walkTokens(genericToken.tokens, callback));
+            pushValues(values, this.walkTokensWithExtensions(genericToken.tokens, callback, extensions));
           }
         }
       }
@@ -179,11 +191,11 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
       if (pack.renderer) {
         const renderer = this.defaults.renderer || new _Renderer<ParserOutput, RendererOutput>(this.defaults);
         for (const prop in pack.renderer) {
-          if (!(prop in renderer)) {
+          if (!(prop in renderer) || prop in Object.prototype) {
             throw new Error(`renderer '${prop}' does not exist`);
           }
-          if (['options', 'parser'].includes(prop)) {
-            // ignore options property
+          if (IGNORED_RENDERER_PROPS.has(prop)) {
+            // ignore options and parser properties
             continue;
           }
           const rendererProp = prop as Exclude<keyof _Renderer<ParserOutput, RendererOutput>, 'options' | 'parser'>;
@@ -206,10 +218,10 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
       if (pack.tokenizer) {
         const tokenizer = this.defaults.tokenizer || new _Tokenizer<ParserOutput, RendererOutput>(this.defaults);
         for (const prop in pack.tokenizer) {
-          if (!(prop in tokenizer)) {
+          if (!(prop in tokenizer) || prop in Object.prototype) {
             throw new Error(`tokenizer '${prop}' does not exist`);
           }
-          if (['options', 'rules', 'lexer'].includes(prop)) {
+          if (IGNORED_TOKENIZER_PROPS.has(prop)) {
             // ignore options, rules, and lexer properties
             continue;
           }
@@ -236,10 +248,10 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
       if (pack.hooks) {
         const hooks = this.defaults.hooks || new _Hooks<ParserOutput, RendererOutput>();
         for (const prop in pack.hooks) {
-          if (!(prop in hooks)) {
+          if (!(prop in hooks) || prop in Object.prototype) {
             throw new Error(`hook '${prop}' does not exist`);
           }
-          if (['options', 'block'].includes(prop)) {
+          if (IGNORED_HOOKS_PROPS.has(prop)) {
             // ignore options and block properties
             continue;
           }
@@ -297,10 +309,10 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
       // ==-- Parse WalkTokens extensions --== //
       if (pack.walkTokens) {
         const walkTokens = this.defaults.walkTokens;
-        const packWalktokens = pack.walkTokens;
+        const packWalkTokens = pack.walkTokens;
         opts.walkTokens = function(token) {
           const values: MaybePromise[] = [];
-          pushValues(values, packWalktokens.call(this, token));
+          pushValues(values, packWalkTokens.call(this, token));
           if (walkTokens) {
             pushValues(values, walkTokens.call(this, token));
           }
@@ -327,19 +339,19 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
     return _Parser.parse<ParserOutput, RendererOutput>(tokens, options ?? this.defaults);
   }
 
-  private parseMarkdown(blockType: boolean) {
-    type overloadedParse = {
+  #parseMarkdown(blockType: boolean) {
+    type OverloadedParse = {
       (src: string, options: MarkedOptions<ParserOutput, RendererOutput> & { async: true }): Promise<ParserOutput>;
       (src: string, options: MarkedOptions<ParserOutput, RendererOutput> & { async: false }): ParserOutput;
       (src: string, options?: MarkedOptions<ParserOutput, RendererOutput> | null): ParserOutput | Promise<ParserOutput>;
     };
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const parse: overloadedParse = (src: string, options?: MarkedOptions<ParserOutput, RendererOutput> | null): any => {
+    const parse: OverloadedParse = (src: string, options?: MarkedOptions<ParserOutput, RendererOutput> | null): any => {
       const origOpt = { ...options };
       const opt = { ...this.defaults, ...origOpt };
 
-      const throwError = this.onError(!!opt.silent, !!opt.async);
+      const throwError = this.#onError(!!opt.silent, !!opt.async);
 
       // throw error if an extension set async to true but parse was called with async: false
       if (this.defaults.async === true && origOpt.async === false) {
@@ -356,9 +368,9 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
       }
 
       if (opt.hooks) {
-        // Keep the per-call state of standard hooks across awaits. Custom
+        // Keep the per-call state across awaits and nested parses. Custom
         // subclasses may use private fields on their original instance.
-        if ((opt.async || opt.hooks !== this.defaults.hooks) && Object.getPrototypeOf(opt.hooks) === _Hooks.prototype) {
+        if ((opt.async || this.#syncHookDepth || opt.hooks !== this.defaults.hooks) && Object.getPrototypeOf(opt.hooks) === _Hooks.prototype) {
           opt.hooks = Object.assign(Object.create(_Hooks.prototype), opt.hooks) as _Hooks<ParserOutput, RendererOutput>;
         }
         opt.hooks.options = opt;
@@ -372,7 +384,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
           const tokens = await lexer(processedSrc, opt);
           const processedTokens = opt.hooks ? await opt.hooks.processAllTokens(tokens) : tokens;
           if (opt.walkTokens) {
-            await Promise.all(this.walkTokens(processedTokens, opt.walkTokens));
+            await Promise.all(this.walkTokensWithExtensions(processedTokens, opt.walkTokens, opt.extensions));
           }
           const parser = opt.hooks ? await opt.hooks.provideParser(blockType) : (blockType ? _Parser.parse : _Parser.parseInline);
           const html = await parser(processedTokens, opt);
@@ -380,9 +392,11 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
         })().catch(throwError);
       }
 
+      const hooks = opt.hooks;
       try {
-        if (opt.hooks) {
-          src = opt.hooks.preprocess(src) as string;
+        if (hooks) {
+          this.#syncHookDepth++;
+          src = hooks.preprocess(src) as string;
         }
         const lexer = opt.hooks ? opt.hooks.provideLexer(blockType) : (blockType ? _Lexer.lex : _Lexer.lexInline);
         let tokens = lexer(src, opt);
@@ -390,7 +404,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
           tokens = opt.hooks.processAllTokens(tokens);
         }
         if (opt.walkTokens) {
-          this.walkTokens(tokens, opt.walkTokens);
+          this.walkTokensWithExtensions(tokens, opt.walkTokens, opt.extensions);
         }
         const parser = opt.hooks ? opt.hooks.provideParser(blockType) : (blockType ? _Parser.parse : _Parser.parseInline);
         let html = parser(tokens, opt);
@@ -400,13 +414,17 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
         return html;
       } catch(e) {
         return throwError(e);
+      } finally {
+        if (hooks) {
+          this.#syncHookDepth--;
+        }
       }
     };
 
     return parse;
   }
 
-  private onError(silent: boolean, async: boolean) {
+  #onError(silent: boolean, async: boolean) {
     return (error: unknown): string | Promise<string> => {
       const e = error instanceof Error ? error : new Error(String(error));
       const message = e.message + '\nPlease report this to https://github.com/markedjs/marked.';

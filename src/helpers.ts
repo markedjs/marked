@@ -3,7 +3,7 @@ import { other } from './rules.ts';
 /**
  * Helpers
  */
-const escapeReplacements: { [index: string]: string } = {
+const escapeReplacements: Record<string, string> = {
   '&': '&amp;',
   '<': '&lt;',
   '>': '&gt;',
@@ -59,23 +59,13 @@ export function cleanUrl(href: string) {
 }
 
 export function splitCells(tableRow: string, count?: number) {
-  // ensure that every cell-delimiting pipe has a space
-  // before it to distinguish it from an escaped pipe
+  // Only pipes preceded by an even number of backslashes separate cells.
   const row = tableRow.replace(other.findPipe, (match, offset, str) => {
-      let escaped = false;
-      let curr = offset;
-      while (--curr >= 0 && str[curr] === '\\') escaped = !escaped;
-      if (escaped) {
-        // odd number of slashes means | is escaped
-        // so we leave it alone
-        return '|';
-      } else {
-        // add space before unescaped |
-        return ' |';
-      }
-    }),
-    cells = row.split(other.splitPipe);
-  let i = 0;
+    let start = offset;
+    while (str[start - 1] === '\\') start--;
+    return (offset - start) % 2 ? '|' : ' |';
+  });
+  const cells = row.split(other.splitPipe);
 
   // First/last cell in a row cannot be empty if it has no leading/trailing pipe
   if (!other.tableContent.test(cells[0])) {
@@ -86,14 +76,11 @@ export function splitCells(tableRow: string, count?: number) {
   }
 
   if (count) {
-    if (cells.length > count) {
-      cells.splice(count);
-    } else {
-      while (cells.length < count) cells.push('');
-    }
+    if (cells.length > count) cells.length = count;
+    while (cells.length < count) cells.push('');
   }
 
-  for (; i < cells.length; i++) {
+  for (let i = 0; i < cells.length; i++) {
     // Trim table padding while preserving Unicode whitespace in the cell.
     const cell = cells[i];
     const start = cell.search(other.tableContent);
@@ -118,28 +105,29 @@ export function splitCells(tableRow: string, count?: number) {
  * @param c
  * @param invert Remove suffix of non-c chars instead. Default falsey.
  */
-export function rtrim(str: string, c: string, invert?: boolean) {
-  const l = str.length;
-  if (l === 0) {
-    return '';
-  }
+export function rtrim(str: string, c: string, invert = false) {
+  let end = str.length;
+  while (end > 0 && (str[end - 1] === c) !== invert) end--;
+  return str.slice(0, end);
+}
 
-  // Length of suffix matching the invert condition.
-  let suffLen = 0;
-
-  // Step left until we fail to match the invert condition.
-  while (suffLen < l) {
-    const currChar = str.charAt(l - suffLen - 1);
-    if (currChar === c && !invert) {
-      suffLen++;
-    } else if (currChar !== c && invert) {
-      suffLen++;
-    } else {
+/**
+ * Removes trailing spaces, tabs and newlines. Only spaces and tabs make a line
+ * blank (CommonMark §2.1), so other Unicode whitespace is content that
+ * `trimEnd()` would remove. `Lexer.lex()` has already turned CR and CRLF into
+ * `\n`. Scanning back keeps this linear, where a `/[ \t\n]+$/` replace is
+ * quadratic on a long run that is not at the end.
+ */
+export function trimTrailingSpaceTabNewline(str: string) {
+  let end = str.length;
+  while (end > 0) {
+    const c = str.charCodeAt(end - 1);
+    if (c !== 32 && c !== 9 && c !== 10) {
       break;
     }
+    end--;
   }
-
-  return str.slice(0, l - suffLen);
+  return str.slice(0, end);
 }
 
 export function trimTrailingBlankLines(str: string) {
@@ -200,11 +188,86 @@ export function findClosingBracket(str: string, b: string) {
   return -1;
 }
 
+const autolinkTrailingPunctuation = '?!.,:*_\'"~';
+
+function isAsciiAlphanumeric(code: number) {
+  return (code >= 48 && code <= 57) // 0-9
+    || (code >= 65 && code <= 90) // A-Z
+    || (code >= 97 && code <= 122); // a-z
+}
+
+/**
+ * Finds where a GFM extended autolink ends. Trailing punctuation and a
+ * trailing entity reference are not part of the link. Neither is a trailing
+ * `)`, unless the link as a whole has an opening parenthesis left to match it.
+ */
+export function findAutolinkEnd(link: string) {
+  let end = link.length;
+
+  // Closing parentheses that no opening parenthesis in the link accounts for.
+  // Only counted once a trailing `)` is found: what is removed before that
+  // (punctuation and entity references) has no parentheses, so counting up
+  // to `end` then is the same as counting the whole link.
+  let unmatchedClosing: number | undefined;
+
+  while (end > 0) {
+    const char = link[end - 1];
+    if (char === ')') {
+      if (unmatchedClosing === undefined) {
+        unmatchedClosing = 0;
+        for (let i = 0; i < end; i++) {
+          if (link[i] === '(') {
+            unmatchedClosing--;
+          } else if (link[i] === ')') {
+            unmatchedClosing++;
+          }
+        }
+      }
+      if (unmatchedClosing <= 0) {
+        break;
+      }
+      unmatchedClosing--;
+      end--;
+    } else if (char === ';') {
+      // an entity reference ends the link before its `&`, any other `;` is punctuation
+      let start = end - 2;
+      while (start >= 0 && isAsciiAlphanumeric(link.charCodeAt(start))) {
+        start--;
+      }
+      end = start >= 0 && start < end - 2 && link[start] === '&' ? start : end - 1;
+    } else if (autolinkTrailingPunctuation.includes(char)) {
+      end--;
+    } else {
+      break;
+    }
+  }
+
+  return end;
+}
+
 interface LastPossibleEmStrongCloserIndex {
   /** Last `*` run that can close emphasis or strong. `-1` if none. */
   '*': number;
   /** Last `_` run that can close emphasis or strong. `-1` if none. */
   _: number;
+}
+
+/**
+ * A `*` / `_` closer-run index for one `maskedSrc`. Only the surplus-delimiter
+ * fast path reads it, so it is built on demand (see `buildCloserRunIndex`):
+ * most inline passes carry delimiters that never reach that path and so never
+ * pay for the index.
+ */
+interface CloserRunIndex {
+  /** Ascending start indices of `*` / `_` runs that can close. */
+  closerRunStarts: { '*': number[]; _: number[] };
+  /**
+   * Suffix sums aligned to `closerRunStarts`: `closerCharSuffix[c][k]` is the
+   * total number of closing `c` characters in run `k` and every later run.
+   * Lets the lexer bound how many leading delimiters of an opener run cannot
+   * reach a closer and so must be literal text.
+   */
+  closerCharSuffix: { '*': number[]; _: number[] };
 }
 
 /**
@@ -215,6 +278,8 @@ interface EmStrongDelCloserHintFrame {
   lastPossibleEmStrongCloserIndex: LastPossibleEmStrongCloserIndex;
   /** Last `~` run that can close strikethrough. `-1` if none. */
   lastPossibleDelCloserIndex: number;
+  /** `*` / `_` closer-run index, built on the first surplus-run lookup. */
+  closerRunIndex?: CloserRunIndex;
 }
 
 /**
@@ -268,6 +333,50 @@ function scanLastPossibleEmStrongDelClosers(src: string): EmStrongDelCloserHintF
 }
 
 /**
+ * Build the `*` / `_` closer-run index for `src`: for each delimiter, the
+ * ascending start indices of runs that can close and the suffix sums of their
+ * lengths. Only `cachedCloseableEmStrongCharsAfter` needs this, and only for a
+ * surplus run with a reachable closer, so it is built on demand rather than in
+ * the per-pass scan above.
+ */
+function buildCloserRunIndex(src: string): CloserRunIndex {
+  const closerRunStarts: { '*': number[]; _: number[] } = { '*': [], _: [] };
+  const closerRunLengths: { '*': number[]; _: number[] } = { '*': [], _: [] };
+  const len = src.length;
+  for (let i = 0; i < len; i++) {
+    const ch = src[i];
+    if (ch !== '*' && ch !== '_') {
+      continue;
+    }
+    // A leading run has no predecessor, same as one after a line break.
+    const prev = i === 0 ? '\n' : src[i - 1];
+    let j = i + 1;
+    while (j < len && src[j] === ch) {
+      j++;
+    }
+    if (prev !== ' ' && prev !== '\t' && prev !== '\n' && prev !== '\r' && prev !== '\f') {
+      closerRunStarts[ch].push(i);
+      closerRunLengths[ch].push(j - i);
+    }
+    i = j - 1;
+  }
+  // Suffix sums of closing characters, so a lookup can report how many closing
+  // delimiters lie at or after a given index in O(log n).
+  const closerCharSuffix: { '*': number[]; _: number[] } = { '*': [], _: [] };
+  for (const ch of ['*', '_'] as const) {
+    const lengths = closerRunLengths[ch];
+    const suffix = new Array<number>(lengths.length);
+    let acc = 0;
+    for (let k = lengths.length - 1; k >= 0; k--) {
+      acc += lengths[k];
+      suffix[k] = acc;
+    }
+    closerCharSuffix[ch] = suffix;
+  }
+  return { closerRunStarts, closerCharSuffix };
+}
+
+/**
  * Scan `maskedSrc` once for the last `*` / `_` run that can close emphasis
  * or strong and the last `~` run that can close strikethrough.
  * `endEmStrongDelCloserScan` drops this frame when the inline pass ends.
@@ -311,6 +420,42 @@ export function cachedLastPossibleEmStrongCloserIndex(tokenizer: object, maskedS
 }
 
 /**
+ * Number of `delim` characters in runs that can close emphasis or strong and
+ * start at or after `index` in `maskedSrc`. A run of `L` openers can be paired
+ * by at most this many closing characters, so its leading `L - count`
+ * delimiters cannot be matched and are literal text. Uses the active
+ * inline-pass scan when `maskedSrc` is that pass's source; otherwise scans this
+ * string and discards the result.
+ */
+export function cachedCloseableEmStrongCharsAfter(tokenizer: object, maskedSrc: string, delim: '*' | '_', index: number): number {
+  const frame = emStrongDelCloserHintStacks.get(tokenizer)?.at(-1);
+  let runIndex: CloserRunIndex;
+  if (frame && frame.maskedSrc === maskedSrc) {
+    // Build once per active pass, on the first surplus-run lookup, and cache it
+    // on the frame so later lookups in the same pass reuse it.
+    if (!frame.closerRunIndex) {
+      frame.closerRunIndex = buildCloserRunIndex(maskedSrc);
+    }
+    runIndex = frame.closerRunIndex;
+  } else {
+    runIndex = buildCloserRunIndex(maskedSrc);
+  }
+  const starts = runIndex.closerRunStarts[delim];
+  // First run whose start is >= index (starts are ascending).
+  let lo = 0;
+  let hi = starts.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (starts[mid] < index) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo < starts.length ? runIndex.closerCharSuffix[delim][lo] : 0;
+}
+
+/**
  * Index in `maskedSrc` of the last `~` run that can close strikethrough.
  * Uses the active inline-pass scan when `maskedSrc` is that pass's
  * source; otherwise scans this string and discards the result.
@@ -340,95 +485,61 @@ export function expandTabs(line: string, indent = 0) {
   return expanded;
 }
 
+export function closesFence(line: string, fence: string, rules: typeof other) {
+  const close = rules.blockquoteFenceClose.exec(line)?.[1];
+  return close && close[0] === fence[0] && close.length >= fence.length;
+}
+
 /**
- * Expands the tabs in block quote markers and the indentation after them to spaces, with tab
- * stops measured from the start of the line. Inside fenced code the indentation is code content,
- * so a tab there stays literal. Lines from the first list item on are returned as is, because
- * the item's columns and the fences inside it are not tracked here.
+ * Expand tabs in quote markers and indentation in place, counting columns
+ * from the start of the source line. Leave fenced code content intact.
+ * Stop at the first list item, whose tokenizer handles its own indentation.
  */
 export function expandBlockquoteTabs(lines: string[]) {
-  let fence: { marker: string, depth: number } | undefined;
-  let inListItem = false;
-  return lines.map((line) => {
-    if (inListItem) {
-      return line;
-    }
-    const { depth, expanded, keptIndent, content } = splitBlockquoteLine(line, fence?.depth ?? Infinity);
-    if (fence?.depth !== depth) {
-      fence = undefined;
-    }
-    if (fence) {
-      const close = other.blockquoteFenceClose.exec(content)?.[1];
-      if (!close || close[0] !== fence.marker[0] || close.length < fence.marker.length) {
-        return keptIndent;
+  let fence = '';
+  let fenceDepth = 0;
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n];
+    let prefix = '';
+    let depth = 0;
+    let start = 0;
+    let col = 0;
+    let content = 0;
+    let i = 0;
+    // Read marker indentation up to the first possible code column.
+    for (; i < line.length && col < content + 4; i++) {
+      if (line[i] === ' ' || line[i] === '\t') {
+        col += line[i] === ' ' ? 1 : 4 - col % 4;
+      } else if (line[i] === '>' && (!fence || depth < fenceDepth)) {
+        prefix += ' '.repeat(col - prefix.length) + '>';
+        col++;
+        depth++;
+        start = i + 1;
+        content = col + Number(line[start] === ' ' || line[start] === '\t');
+      } else {
+        break;
       }
-      fence = undefined;
-      return expanded;
     }
-    inListItem = other.blockquoteListItemStart.test(content);
-    if (inListItem) {
-      return line;
+    if (depth !== fenceDepth) fence = '';
+    const expanded = depth ? prefix + ' '.repeat(col - prefix.length) + line.slice(i) : line;
+    const text = expanded.slice(content);
+    if (fence) {
+      if (!closesFence(text, fence, other)) {
+        // A tab straddling the optional space after '>' leaves spaces in
+        // the code. Preserve all other tabs inside the fence verbatim.
+        if (line[start] === '\t' && prefix.length % 4 !== 3) {
+          prefix += ' '.repeat(4 - prefix.length % 4);
+          start++;
+        }
+        lines[n] = prefix + line.slice(start);
+        continue;
+      }
+      fence = '';
+    } else {
+      if (other.blockquoteListItemStart.test(text)) break;
+      fence = other.blockquoteFenceOpen.exec(text)?.[1] ?? '';
+      fenceDepth = depth;
     }
-    const open = other.blockquoteFenceOpen.exec(content)?.[1];
-    if (open) {
-      fence = { marker: open, depth };
-    }
-    return expanded;
-  }).join('\n');
-}
-
-/**
- * Reads the `>` markers at the start of a line. `expanded` has the tabs in them and in the
- * content's first four columns of indentation expanded, `keptIndent` only the tab that the
- * optional space after the last marker cuts into, and `content` is what follows the markers.
- */
-function splitBlockquoteLine(line: string, maxDepth: number) {
-  let i = 0;
-  let col = 0;
-  let depth = 0;
-  let contentCol = 0;
-  let prefix = '';
-
-  while (depth < maxDepth) {
-    let j = i;
-    let markerCol = col;
-    while (line[j] === ' ' || line[j] === '\t') {
-      markerCol += tabWidth(line[j], markerCol);
-      j++;
-    }
-    if (line[j] !== '>' || markerCol - contentCol > 3) {
-      break;
-    }
-    prefix += ' '.repeat(markerCol - col) + '>';
-    depth++;
-    i = j + 1;
-    col = markerCol + 1;
-    contentCol = line[i] === ' ' || line[i] === '\t' ? col + 1 : col;
+    lines[n] = expanded;
   }
-
-  if (depth === 0) {
-    return { depth, expanded: line, keptIndent: line, content: line };
-  }
-
-  let indent = '';
-  let keptIndent = '';
-  while ((line[i] === ' ' || line[i] === '\t') && col < contentCol + 4) {
-    const added = tabWidth(line[i], col);
-    indent += ' '.repeat(added);
-    keptIndent += col < contentCol && added > 1 ? ' '.repeat(added) : line[i];
-    col += added;
-    i++;
-  }
-
-  const rest = line.slice(i);
-  return {
-    depth,
-    expanded: prefix + indent + rest,
-    keptIndent: prefix + keptIndent + rest,
-    content: ' '.repeat(Math.max(0, col - contentCol)) + rest,
-  };
-}
-
-function tabWidth(char: string, col: number) {
-  return char === '\t' ? 4 - (col % 4) : 1;
 }
