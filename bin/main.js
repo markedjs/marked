@@ -10,61 +10,97 @@ import { promises } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { marked } from '../lib/marked.esm.js';
 
 const { access, readFile, writeFile } = promises;
 const require = createRequire(import.meta.url);
 
 /**
+ * Man Page
+ */
+async function help(nodeProcess) {
+  const { spawn } = await import('node:child_process');
+
+  const options = {
+    cwd: nodeProcess.cwd(),
+    env: nodeProcess.env,
+    stdio: 'inherit',
+  };
+
+  const __dirname = dirname(fileURLToPath(import.meta.url));
+  const helpText = await readFile(resolve(__dirname, '../man/marked.1.md'), 'utf8');
+
+  const fallback = await new Promise(res => {
+    const manProcess = spawn('man', [resolve(__dirname, '../man/marked.1')], options);
+    let failed = false;
+    let interrupted = false;
+    const forwardInterrupt = () => {
+      interrupted = true;
+      manProcess.kill('SIGINT');
+    };
+    nodeProcess.on('SIGINT', forwardInterrupt);
+
+    manProcess.on('error', () => {
+      failed = true;
+    })
+      .once('close', (code) => {
+        nodeProcess.off('SIGINT', forwardInterrupt);
+        res(!interrupted && (failed || (code !== null && code !== 0)));
+      });
+  });
+
+  if (fallback) {
+    console.log(helpText);
+  }
+}
+
+function version() {
+  const pkg = require('../package.json');
+  console.log(pkg.version);
+}
+
+function resolveFile(file) {
+  return resolve(file.replace(/^~/, homedir));
+}
+
+function fileExists(file) {
+  return access(resolveFile(file)).then(() => true, () => false);
+}
+
+function getStdin(stdin) {
+  return new Promise((resolve, reject) => {
+    let buff = '';
+
+    stdin.setEncoding('utf8');
+
+    stdin.on('data', (data) => {
+      buff += data;
+    });
+
+    stdin.on('error', (err) => {
+      reject(err);
+    });
+
+    stdin.on('end', () => {
+      resolve(buff);
+    });
+
+    stdin.resume();
+  });
+}
+
+/**
+ * @param {string} text
+ */
+function camelize(text) {
+  return text.replace(/(\w)-(\w)/g, (_, a, b) => a + b.toUpperCase());
+}
+
+/**
  * @param {Process} nodeProcess inject process so it can be mocked in tests.
  */
 export async function main(nodeProcess) {
-  /**
-   * Man Page
-   */
-  async function help() {
-    const { spawn } = await import('child_process');
-    const { fileURLToPath } = await import('url');
-
-    const options = {
-      cwd: nodeProcess.cwd(),
-      env: nodeProcess.env,
-      stdio: 'inherit',
-    };
-
-    const __dirname = dirname(fileURLToPath(import.meta.url));
-    const helpText = await readFile(resolve(__dirname, '../man/marked.1.md'), 'utf8');
-
-    const fallback = await new Promise(res => {
-      const manProcess = spawn('man', [resolve(__dirname, '../man/marked.1')], options);
-      let failed = false;
-      let interrupted = false;
-      const forwardInterrupt = () => {
-        interrupted = true;
-        manProcess.kill('SIGINT');
-      };
-      nodeProcess.on('SIGINT', forwardInterrupt);
-
-      manProcess.on('error', () => {
-        failed = true;
-      })
-        .once('close', (code) => {
-          nodeProcess.off('SIGINT', forwardInterrupt);
-          res(!interrupted && (failed || (code !== null && code !== 0)));
-        });
-    });
-
-    if (fallback) {
-      console.log(helpText);
-    }
-  }
-
-  async function version() {
-    const pkg = require('../package.json');
-    console.log(pkg.version);
-  }
-
   /**
    * Main
    */
@@ -85,7 +121,7 @@ export async function main(nodeProcess) {
       let arg = argv.shift();
       argValue = undefined;
 
-      if (arg.indexOf('--') === 0) {
+      if (arg.startsWith('--')) {
         // e.g. --opt
         const eqIndex = arg.indexOf('=');
         if (eqIndex !== -1) {
@@ -93,18 +129,10 @@ export async function main(nodeProcess) {
           argValue = arg.slice(eqIndex + 1);
           arg = arg.slice(0, eqIndex);
         }
-      } else if (arg[0] === '-') {
-        if (arg.length > 2) {
-          // e.g. -abc
-          argv = arg.substring(1).split('').map(function(ch) {
-            return '-' + ch;
-          }).concat(argv);
-          arg = argv.shift();
-        } else {
-          // e.g. -a
-        }
-      } else {
-        // e.g. foo
+      } else if (arg.startsWith('-') && arg.length > 2) {
+        // e.g. -abc
+        argv = arg.slice(1).split('').map(ch => `-${ch}`).concat(argv);
+        arg = argv.shift();
       }
 
       return arg;
@@ -161,17 +189,17 @@ export async function main(nodeProcess) {
           break;
         case '-h':
         case '--help':
-          return await help();
+          return await help(nodeProcess);
         case '-v':
         case '--version':
-          return await version();
+          return version();
         default:
-          if (arg.indexOf('--') === 0) {
+          if (arg.startsWith('--')) {
             opt = camelize(arg.replace(/^--(no-)?/, ''));
             if (!Object.hasOwn(marked.defaults, opt)) {
               continue;
             }
-            if (arg.indexOf('--no-') === 0) {
+            if (arg.startsWith('--no-')) {
               cliOptions[opt] = typeof marked.defaults[opt] !== 'boolean'
                 ? null
                 : false;
@@ -199,15 +227,7 @@ export async function main(nodeProcess) {
       if (files.length > 0) {
         return await readFile(files.pop(), 'utf8');
       }
-      return await getStdin();
-    }
-
-    function resolveFile(file) {
-      return resolve(file.replace(/^~/, homedir));
-    }
-
-    function fileExists(file) {
-      return access(resolveFile(file)).then(() => true, () => false);
+      return await getStdin(nodeProcess.stdin);
     }
 
     async function runConfig(file) {
@@ -240,7 +260,7 @@ export async function main(nodeProcess) {
 
     if (config) {
       if (!await fileExists(config)) {
-        throw Error(`Cannot load config file '${config}'`);
+        throw new Error(`Cannot load config file '${config}'`);
       }
 
       await runConfig(config);
@@ -269,7 +289,7 @@ export async function main(nodeProcess) {
         return await writeFile(output, html, { flag: noclobber ? 'wx' : 'w' });
       } catch(err) {
         if (noclobber && err.code === 'EEXIST') {
-          throw Error('marked: output file \'' + output + '\' already exists, disable the \'-n\' / \'--no-clobber\' flag to overwrite\n');
+          throw new Error(`marked: output file '${output}' already exists, disable the '-n' / '--no-clobber' flag to overwrite\n`);
         }
         throw err;
       }
@@ -287,7 +307,7 @@ export async function main(nodeProcess) {
 
       // A failed write calls the callback and also emits an 'error' event.
       stdout.once('error', onWriteError);
-      stdout.write(html + '\n', (err) => {
+      stdout.write(`${html}\n`, (err) => {
         if (err) {
           onWriteError(err);
         } else {
@@ -298,47 +318,12 @@ export async function main(nodeProcess) {
     });
   }
 
-  /**
-   * Helpers
-   */
-  function getStdin() {
-    return new Promise((resolve, reject) => {
-      const stdin = nodeProcess.stdin;
-      let buff = '';
-
-      stdin.setEncoding('utf8');
-
-      stdin.on('data', function(data) {
-        buff += data;
-      });
-
-      stdin.on('error', function(err) {
-        reject(err);
-      });
-
-      stdin.on('end', function() {
-        resolve(buff);
-      });
-
-      stdin.resume();
-    });
-  }
-
-  /**
-   * @param {string} text
-   */
-  function camelize(text) {
-    return text.replace(/(\w)-(\w)/g, function(_, a, b) {
-      return a + b.toUpperCase();
-    });
-  }
-
   try {
     await start(nodeProcess.argv.slice(2));
     nodeProcess.exit(0);
   } catch(err) {
     const message = err?.code === 'ENOENT'
-      ? 'marked: ' + err.path + ': No such file or directory'
+      ? `marked: ${err.path}: No such file or directory`
       : String(err?.message ?? err ?? 'marked: command failed without an error message');
     await new Promise(resolve => {
       nodeProcess.stderr.write(message, resolve);
