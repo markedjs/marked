@@ -2075,6 +2075,36 @@ paragraph
         });
       });
 
+      it('restores lexer state when an extension throws while lexing a link label', () => {
+        let sawState;
+        const marked = new Marked({
+          extensions: [{
+            name: 'boom',
+            level: 'inline',
+            start: src => src.indexOf('BOOM'),
+            tokenizer(src) {
+              if (src.startsWith('BOOM')) {
+                sawState = {
+                  inLink: this.lexer.state.inLink,
+                  linkEmitted: this.lexer.state.linkEmitted,
+                  inRawBlock: this.lexer.state.inRawBlock,
+                };
+                throw new Error('boom');
+              }
+            },
+          }],
+        });
+        const lexer = new Lexer(marked.defaults);
+        lexer.state.inLink = false;
+        lexer.state.linkEmitted = true;
+        lexer.state.inRawBlock = false;
+        assert.throws(() => lexer.inlineTokens('[<pre>BOOM](https://example.com)'), /boom/);
+        assert.deepEqual(sawState, { inLink: true, linkEmitted: false, inRawBlock: true });
+        assert.strictEqual(lexer.state.inLink, false);
+        assert.strictEqual(lexer.state.linkEmitted, true);
+        assert.strictEqual(lexer.state.inRawBlock, false);
+      });
+
       describe('reflink', () => {
         it('reflink', () => {
           expectInlineTokens({
