@@ -734,11 +734,13 @@ $ node
           {
             type: "text",
             raw: "I am using marked.",
-            text: "I am using marked."
+            text: "I am using marked.",
+            escaped: false
           }
         ]
       }
-    ]
+    ],
+    text: "I am using marked."
   },
   links: {}
 ]
@@ -792,14 +794,8 @@ console.log(html);
   {
     type: "paragraph",
     raw: "  [link][1]",
-    text: "  [link][1]",
+    text: "[link][1]",
     tokens: [
-      {
-        type: "text",
-        raw: "  ",
-        text: "  ",
-        escaped: false
-      },
       {
         type: "link",
         raw: "[link][1]",
@@ -836,5 +832,5 @@ console.log(html);
   }
 ]
 <h1>heading</h1>
-<p>  <a href="#heading" title="heading">link</a></p>
+<p><a href="#heading" title="heading">link</a></p>
 ```
