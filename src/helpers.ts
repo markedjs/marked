@@ -158,7 +158,15 @@ export function normalizeLabel(label: string, pedantic = false) {
   // reference have to normalize to the same key.
   // Keep the legacy pedantic whitespace handling unchanged.
   const spaces = pedantic ? other.multipleSpaceGlobal : other.multipleSpaceTabGlobal;
-  return label.trim().replace(spaces, ' ').toLowerCase().toUpperCase().toLowerCase();
+  const folded = label.trim().replace(spaces, ' ').toLowerCase();
+  if (!folded.includes('ı')) {
+    return folded.toUpperCase().toLowerCase();
+  }
+  // The one exception to the round-trip: dotless `ı` uppercases to `I`, so
+  // it would fold to `i`, but Unicode case folding leaves `ı` unchanged and
+  // it must stay distinct from `i`. Round-trip the parts around each `ı`
+  // instead, so the rest of the label still folds as before.
+  return folded.split('ı').map(part => part.toUpperCase().toLowerCase()).join('ı');
 }
 
 export function findClosingBracket(str: string, b: string) {
