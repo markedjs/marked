@@ -92,14 +92,14 @@ async function execMarkedString(args, markdown) {
 }
 
 function execMarked({ args = '', stdin = '', stdout = '', stderr = '' }) {
-  const execPath = resolve(import.meta.dirname, '../../bin/marked');
+  const execPath = resolve(import.meta.dirname, '../../bin/marked.js');
   return async() => {
     let command = '';
 
     if (stdin) {
       command += `node -e "process.stdout.write('${stdin}')" | `;
     }
-    command += `node ${execPath}`;
+    command += `node "${execPath}"`;
     if (args) {
       command += ` ${args}`;
     }
@@ -531,17 +531,17 @@ describe('exec', () => {
   }));
 
   it('input', execMarked({
-    args: `-i ${fixturePath('bin-input.md')}`,
+    args: `-i "${fixturePath('bin-input.md')}"`,
     stdout: '<h1>file</h1>',
   }));
 
   it('input file positional', execMarked({
-    args: fixturePath('bin-input.md'),
+    args: `"${fixturePath('bin-input.md')}"`,
     stdout: '<h1>file</h1>',
   }));
 
   it('input last file positional', execMarked({
-    args: `${fixturePath('does-not-exist.md')} ${fixturePath('bin-input.md')}`,
+    args: `"${fixturePath('does-not-exist.md')}" "${fixturePath('bin-input.md')}"`,
     stdout: '<h1>file</h1>',
   }));
 });
