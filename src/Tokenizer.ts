@@ -1434,13 +1434,16 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   url(src: string): Tokens.Link | undefined {
     let cap;
     if (cap = this.rules.inline.url.exec(src)) {
+      let raw = cap[0];
       let text, href;
       if (cap[2] === '@') {
-        text = cap[0];
+        text = raw;
         href = 'mailto:' + text;
       } else {
         // do extended autolink path validation
-        text = cap[0].slice(0, findAutolinkEnd(cap[0]));
+        raw = raw.slice(0, findAutolinkEnd(raw));
+        // Only mailto: and xmpp: resolve escapes here. Keep the source in raw.
+        text = !cap[1] && raw.includes('\\') ? raw.replace(this.rules.inline.anyPunctuation, '$1') : raw;
         if (cap[1] === 'www.') {
           href = 'http://' + text;
         } else {
@@ -1449,7 +1452,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       }
       return {
         type: 'link',
-        raw: text,
+        raw,
         text,
         href,
         autolink: true,
