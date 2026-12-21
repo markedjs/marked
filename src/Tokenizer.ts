@@ -26,23 +26,22 @@ import type { MarkedOptions } from './MarkedOptions.ts';
  */
 function unescapeLinkLabel(label: string, rules: Rules): string {
   let result = '';
+  let runStart = 0;
   for (let i = 0; i < label.length; i++) {
     if (label[i] === '`') {
       const code = rules.inline.code.exec(label.slice(i));
       if (code) {
-        result += code[0];
         i += code[0].length - 1;
         continue;
       }
     }
     if (label[i] === '\\' && (label[i + 1] === '[' || label[i + 1] === ']')) {
-      result += label[i + 1];
+      result += label.slice(runStart, i) + label[i + 1];
       i++;
-      continue;
+      runStart = i + 1;
     }
-    result += label[i];
   }
-  return result;
+  return result + label.slice(runStart);
 }
 
 function outputLink<ParserOutput = string, RendererOutput = string>(cap: string[], link: Pick<Tokens.Link, 'href' | 'title'>, raw: string, lexer: _Lexer<ParserOutput, RendererOutput>, rules: Rules): Tokens.Link | Tokens.Image | undefined {
