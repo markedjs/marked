@@ -2481,6 +2481,18 @@ paragraph
     });
   });
 
+  describe('link label escapes', () => {
+    it('should not treat an escaped backtick as a code span in a link label', () => {
+      const tokens = Lexer.lex('![a\\`b\\]c\\`d](/url)');
+      assert.strictEqual(tokens[0].tokens[0].text, 'a\\`b]c\\`d');
+    });
+
+    it('should keep escaped brackets inside a real code span in a link label', () => {
+      const tokens = Lexer.lex('[a`b\\]c`d](e)');
+      assert.strictEqual(tokens[0].tokens[0].text, 'a`b\\]c`d');
+    });
+  });
+
   describe('multiple instances', () => {
     it('should produce identical tokens when multiple Lexer instances lex the same input (issue #3854)', () => {
       // Create the first instance and lex — this may mutate shared _defaults.tokenizer.lexer

@@ -27,6 +27,12 @@ import type { MarkedOptions } from './MarkedOptions.ts';
 function unescapeLinkLabel(label: string, rules: Rules): string {
   let result = '';
   for (let i = 0; i < label.length; i++) {
+    // An escaped character (eg. \`) cannot start a code span.
+    if (label[i] === '\\' && label[i + 1] !== undefined && label[i + 1] !== '[' && label[i + 1] !== ']') {
+      result += label[i] + label[i + 1];
+      i++;
+      continue;
+    }
     if (label[i] === '`') {
       const code = rules.inline.code.exec(label.slice(i));
       if (code) {
