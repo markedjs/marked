@@ -584,8 +584,13 @@ const reflinkSearch = edit('reflink|nolink(?!\\()', 'g')
 
 const _caseInsensitiveProtocol = /[hH][tT][tT][pP][sS]?|[fF][tT][pP]/;
 // GFM: allow backslash-escaped `-`, `_`, and `.` inside email autolink domains
-// (e.g. `john@exa\-mple.com`, #4471).
-const _emailDomain = /(?:[a-zA-Z0-9-_]|\\[-_])+(?:(?:\.|\\\.)(?:[a-zA-Z0-9-_]|\\[-_])*[a-zA-Z0-9])+(?![\w-])/;
+// (e.g. `john@exa\-mple.com`, #4471). Non-final labels may end with `\-`/`\_`,
+// while labels after `.` must start with `[a-zA-Z0-9]` and the domain cannot
+// end with (or be followed by) `[\w-]` or `\\[-_]`.
+const _emailDomainChar = /[a-zA-Z0-9-_]|\\[-_]/;
+const _emailDomain = edit(/(?:char)+(?:\\?\.[a-zA-Z0-9](?:char)*)*(?:\\?\.[a-zA-Z0-9](?:(?:char)*[a-zA-Z0-9])?)(?!(?:char|\\?\.[a-zA-Z0-9]))/)
+  .replace(/char/g, _emailDomainChar)
+  .getRegex();
 const _extendedEmail = edit(/[A-Za-z0-9._+-]+@domain/).replace('domain', _emailDomain).getRegex();
 const _extendedEmailProtocol = edit(/(?:mailto:email|xmpp:email(?:\/[A-Za-z0-9@.]+)?)/)
   .replace(/email/g, _extendedEmail)
