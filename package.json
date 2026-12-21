@@ -15,7 +15,8 @@
   "files": [
     "bin/",
     "lib/",
-    "man/"
+    "man/",
+    "!man/build-man.js"
   ],
   "exports": {
     ".": {
@@ -77,7 +78,7 @@
     "build": "npm run build:esbuild && npm run build:types && npm run build:man",
     "build:docs": "npm run build && node docs/build.js",
     "build:esbuild": "node esbuild.config.js",
-    "build:man": "node build-man.js",
+    "build:man": "node man/build-man.js",
     "build:reset": "rimraf ./lib ./public",
     "build:types": "tsc && dts-bundle-generator --export-referenced-types --project tsconfig.json -o lib/marked.d.ts src/marked.ts",
     "lint": "eslint --fix",

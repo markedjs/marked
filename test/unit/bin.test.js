@@ -560,7 +560,7 @@ describe('build-man', () => {
     delete childEnv.SEMANTIC_RELEASE_NEXT_VERSION;
     try {
       rmSync(manPage, { force: true });
-      execFileSync(process.execPath, [resolve(root, 'build-man.js')], { env: { ...childEnv, ...env }, encoding: 'utf8' });
+      execFileSync(process.execPath, [resolve(root, 'man', 'build-man.js')], { env: { ...childEnv, ...env }, encoding: 'utf8' });
       return readFileSync(manPage, 'utf8').split('\n')[0];
     } finally {
       // Put back what the checkout had, so a filtered run leaves no trace.
@@ -575,7 +575,7 @@ describe('build-man', () => {
   it('is the script package.json runs to build the man page', () => {
     const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
     assert.ok(pkg.scripts?.['build:man'], 'package.json should define a build:man script');
-    assert.strictEqual(pkg.scripts['build:man'], 'node build-man.js');
+    assert.strictEqual(pkg.scripts['build:man'], 'node man/build-man.js');
   });
 
   it('stamps the version the release build exports', () => {
