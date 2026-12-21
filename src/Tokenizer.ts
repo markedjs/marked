@@ -931,6 +931,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   lheading(src: string): Tokens.Heading | undefined {
+    // Every setext rule needs a line break followed by an underline.
+    const newline = src.indexOf('\n');
+    if (newline === -1 || newline === src.length - 1) return;
     const { block, other } = this.rules;
     const rule = !this.options.pedantic && this.lexer?.state.lastToken?.type === 'def'
       ? block.lheadingAfterDef
