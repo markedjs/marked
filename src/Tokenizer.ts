@@ -1434,21 +1434,14 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   url(src: string): Tokens.Link | undefined {
     let cap;
     if (cap = this.rules.inline.url.exec(src)) {
-      let text, href, raw;
       const isBareEmail = cap[2] === '@';
+      const raw = isBareEmail ? cap[0] : cap[0].slice(0, findAutolinkEnd(cap[0]));
+      const text = !cap[1] && raw.includes('\\') ? raw.replace(this.rules.inline.anyPunctuation, '$1') : raw;
+      let href = text;
       if (isBareEmail) {
-        raw = cap[0];
-        text = raw.includes('\\') ? raw.replace(this.rules.inline.anyPunctuation, '$1') : raw;
         href = 'mailto:' + text;
-      } else {
-        // do extended autolink path validation
-        raw = cap[0].slice(0, findAutolinkEnd(cap[0]));
-        text = !cap[1] && raw.includes('\\') ? raw.replace(this.rules.inline.anyPunctuation, '$1') : raw;
-        if (cap[1] === 'www.') {
-          href = 'http://' + text;
-        } else {
-          href = text;
-        }
+      } else if (cap[1] === 'www.') {
+        href = 'http://' + text;
       }
       return {
         type: 'link',

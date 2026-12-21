@@ -587,9 +587,11 @@ const _caseInsensitiveProtocol = /[hH][tT][tT][pP][sS]?|[fF][tT][pP]/;
 // (e.g. `john@exa\-mple.com`, #4471). Non-final labels may end with `\-`/`\_`,
 // while labels after `.` must start with `[a-zA-Z0-9]` and the domain cannot
 // end with (or be followed by) `[\w-]` or `\\[-_]`.
-const _emailDomainChar = /[a-zA-Z0-9-_]|\\[-_]/;
-const _emailDomain = edit(/(?:char)+(?:\\?\.[a-zA-Z0-9](?:char)*)*(?:\\?\.[a-zA-Z0-9](?:(?:char)*[a-zA-Z0-9])?)(?!(?:char|\\?\.[a-zA-Z0-9]))/)
+const _emailDomainChar = /(?:[\w-]|\\[-_])/;
+const _emailDomainDot = /\\?\.(?=[a-zA-Z0-9])/;
+const _emailDomain = edit(/(?:char+dot)+char*[a-zA-Z0-9](?!char|dot)/)
   .replace(/char/g, _emailDomainChar)
+  .replace(/dot/g, _emailDomainDot)
   .getRegex();
 const _extendedEmail = edit(/[A-Za-z0-9._+-]+@domain/).replace('domain', _emailDomain).getRegex();
 const _extendedEmailProtocol = edit(/(?:mailto:email|xmpp:email(?:\/[A-Za-z0-9@.]+)?)/)
