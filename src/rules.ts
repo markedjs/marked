@@ -165,8 +165,9 @@ const _htmlInterrupt = edit(' {0,3}(?:</?(?:tag)(?:[ \\t]+|\\n|/?>)|<(?:(?:scrip
 // The underline may end with spaces or tabs (CommonMark §4.3). Internal
 // spaces or tabs still fail to match, and more than three spaces of indent
 // still do not.
-const lheadingCore = /^(?!bull |blockCode|fences|blockquote|heading|html)((?:.|\n(?![ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
-const createLheading = (headingInterruptRegex: RegExp, listInterrupt: RegExp = other.listInterruptsParagraph) => edit(lheadingCore)
+const lheadingCore = /^(?!firstLine|fences|blockquote|heading|html)((?:.|\n(?![ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
+const createLheading = (headingInterruptRegex: RegExp, listInterrupt: RegExp = other.listInterruptsParagraph, firstLine: RegExp = /bull |blockCode/) => edit(lheadingCore)
+  .replace('firstLine', firstLine) // a list or indented code on the first line starts its own block
   .replace('listInterrupt', listInterrupt) // a list interrupts only where its marker can start a list
   .replace(/bull/g, bullet) // a list can start a block with any number
   .replace(/blockCode/g, /(?: {4}| {0,3}\t)/) // indented code can start a block but cannot interrupt a paragraph
@@ -262,7 +263,8 @@ const blockNormal = {
   hr,
   html,
   lheading,
-  lheadingAfterDef: edit(lheading).replace('(?: {4}| {0,3}\\t)|', '').getRegex(),
+  // The line after a definition continues its paragraph: indented code cannot start there, a list only if it can interrupt a paragraph
+  lheadingAfterDef: createLheading(headingInterrupt, other.listInterruptsParagraph, other.listInterruptsParagraph),
   list,
   newline,
   paragraph,
