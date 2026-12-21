@@ -356,9 +356,14 @@ const _punctuationGfmStrongEm = /(?!~)[\p{P}\p{S}]/u;
 const _punctuationOrSpaceGfmStrongEm = /(?!~)[\s\p{P}\p{S}]/u;
 const _notPunctuationOrSpaceGfmStrongEm = /(?:[^\s\p{P}\p{S}]|~)/u;
 
+// A backtick run with no backtick after it opens no code span, so link text may
+// hold it as literal text.
+const _unpairedBackticks = /`+(?![^`]*`)/;
+
 // sequences em should skip over [title](link), `code`, <html>
 const blockSkip = edit(/link|precode-code|html/, 'g')
-  .replace('link', /\[(?:[^\[\]`]|(?<a>`+)[^`]+\k<a>(?!`))*?\]\((?:\\[\s\S]|[^\\\(\)]|\((?:\\[\s\S]|[^\\\(\)])*\))*\)/)
+  .replace('link', /\[(?:[^\[\]`]|(?<a>`+)[^`]+\k<a>(?!`)|unpaired)*?\]\((?:\\[\s\S]|[^\\\(\)]|\((?:\\[\s\S]|[^\\\(\)])*\))*\)/)
+  .replace('unpaired', _unpairedBackticks)
   .replace('precode-', supportsLookbehind ? '(?<!`)()' : '(^^|[^`])')
   .replace('code', /(?<b>`+)[^`]+\k<b>(?!`)/)
   // A `<` whose next angle bracket is another `<` is matched alone, so
@@ -508,13 +513,21 @@ const tag = edit(
   .replace('attribute', /\s+[a-zA-Z:_][\w.:-]*(?:\s*=\s*"[^"]*"|\s*=\s*'[^']*'|\s*=\s*[^\s"'=<>`]+)?/)
   .getRegex();
 
+// Backticks in a link label: a code span, or a run that opens none. Code spans
+// bind tighter than brackets, so a bracket pair cannot end inside one.
+const _inlineLabelBackticks = edit(/`+(?!`)[^`]*?`+(?!`)|unpaired/)
+  .replace('unpaired', _unpairedBackticks)
+  .getRegex();
 // One matched pair of brackets, holding no bracket of its own.
-const _inlineLabelBrackets = /\[(?:\\[\s\S]|[^\[\]\\])*\]/;
+const _inlineLabelBrackets = edit(/\[(?:\\[\s\S]|backticks|[^\[\]\\`])*\]/)
+  .replace('backticks', _inlineLabelBackticks)
+  .getRegex();
 // CommonMark lets the brackets in a link label nest to any depth, which a regex
 // cannot follow, so it stops at a fixed one. Two levels is what the spec suite
 // asks for: a third and a fourth flip no further example.
-const _inlineLabel = edit(/(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|`+(?!`)[^`]*?`+(?!`)|``+(?=\])|[^\[\]\\`])*?/)
+const _inlineLabel = edit(/(?:\[(?:brackets|\\[\s\S]|backticks|[^\[\]\\`])*\]|\\[\s\S]|backticks|``+(?=\])|[^\[\]\\`])*?/)
   .replace('brackets', _inlineLabelBrackets)
+  .replace(/backticks/g, _inlineLabelBackticks)
   .getRegex();
 
 // Bare link destinations allow balanced parentheses (CommonMark asks for at
@@ -568,8 +581,9 @@ const nolink = edit(/^!?\[(ref)\](?:\[\])?/)
 // label CommonMark allows: "A link label can have at most 999 characters
 // inside the square brackets."
 const _boundedBlockLabel = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\]){1,999}/;
-const _boundedInlineLabel = edit(/(?:[^\[\]\\`]*(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|`+(?!`)[^`]*?`+(?!`)|``+(?=\]))){0,999}?[^\[\]\\`]*?/)
+const _boundedInlineLabel = edit(/(?:[^\[\]\\`]*(?:\[(?:brackets|\\[\s\S]|backticks|[^\[\]\\`])*\]|\\[\s\S]|backticks|``+(?=\]))){0,999}?[^\[\]\\`]*?/)
   .replace('brackets', _inlineLabelBrackets)
+  .replace(/backticks/g, _inlineLabelBackticks)
   .getRegex();
 
 const reflinkSearch = edit('reflink|nolink(?!\\()', 'g')
