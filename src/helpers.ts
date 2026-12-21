@@ -59,22 +59,17 @@ export function cleanUrl(href: string) {
 }
 
 export function splitCells(tableRow: string, count?: number) {
-  // ensure that every cell-delimiting pipe has a space
-  // before it to distinguish it from an escaped pipe
-  const row = tableRow.replace(other.findPipe, (match, offset, str) => {
-    let escaped = false;
-    let curr = offset;
-    while (--curr >= 0 && str[curr] === '\\') escaped = !escaped;
-    if (escaped) {
-      // odd number of slashes means | is escaped
-      // so we leave it alone
-      return '|';
-    } else {
-      // add space before unescaped |
-      return ' |';
-    }
-  });
-  const cells = row.split(other.splitPipe);
+  const cells: string[] = [];
+  let start = 0;
+  for (let i = tableRow.indexOf('|'); i !== -1; i = tableRow.indexOf('|', i + 1)) {
+    // An odd run of backslashes escapes the pipe.
+    let j = i;
+    while (j > start && tableRow[j - 1] === '\\') j--;
+    if ((i - j) % 2) continue;
+    cells.push(tableRow.slice(start, i));
+    start = i + 1;
+  }
+  cells.push(tableRow.slice(start));
 
   // First/last cell in a row cannot be empty if it has no leading/trailing pipe
   if (!other.tableContent.test(cells[0])) {
