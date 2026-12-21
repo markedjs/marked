@@ -272,7 +272,7 @@ type BlockKeys = keyof typeof blockNormal;
  */
 
 const gfmTable = edit(gfmTableHeader
-+ '(?:\\n((?:(?! *\\n|hr|heading|blockquote|code|fences|list|html).*(?:\\n|$))*)\\n*|$)') // Cells
++ '(?:\\n((?:(?![ \\t]*\\n|hr|heading|blockquote|code|fences|list|html).*(?:\\n|$))*)\\n*|$)') // Cells
   .replace('hr', hr)
   .replace('heading', headingInterrupt)
   .replace('blockquote', ' {0,3}>')
