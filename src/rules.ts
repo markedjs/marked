@@ -48,6 +48,14 @@ const gfmTableHeader = edit(/^ *([^\n ].*)\n {0,3}(delimiter)/)
   .replace('delimiter', gfmTableDelimiter)
   .getRegex();
 
+const _tag = 'address|article|aside|base|basefont|blockquote|body|caption'
+  + '|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption'
+  + '|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe'
+  + '|legend|li|link|main|menu|menuitem|meta|nav|noframes|ol|optgroup|option'
+  + '|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title'
+  + '|tr|track|ul';
+const _rawHtmlTag = 'script|pre|style|textarea';
+
 export const other = {
   codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm,
   listInterruptsParagraph: /^ {0,3}(?:[*+-]|0{0,8}1[.)])[ \t]+[^ \t\n]/,
@@ -132,7 +140,11 @@ export const other = {
   pedanticHeadingBeginRegex: cachedIndentRegex((indent: number) => new RegExp(`^ {0,${indent}}#`)),
   // a list item ends where a paragraph would be interrupted, so this mirrors the
   // html start conditions in the paragraph rule below; type 7 is excluded there
-  htmlBeginRegex: cachedIndentRegex((indent: number) => new RegExp(`^ {0,${indent}}(?:</?(?:${_tag})(?:[ \\t]+|\\n|$|/?>)|<(?:(?:script|pre|style|textarea)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)`, 'i')),
+  htmlBeginRegex: cachedIndentRegex((indent: number) => edit(/^ {0,indent}(?:<\/?(?:tag)(?:[ \t]+|\n|$|\/?>)|<(?:(?:rawTag)(?:[\s>]|$)|!--)|<\?|<![A-Za-z]|<!\[CDATA\[)/, 'i')
+    .replace('indent', String(indent))
+    .replace('tag', _tag)
+    .replace('rawTag', _rawHtmlTag)
+    .getRegex()),
   blockquoteBeginRegex: cachedIndentRegex((indent: number) => new RegExp(`^ {0,${indent}}>`)),
   // list item and blockquote markers that open nested blocks at the start of a line, as in `- > # heading`
   nestedContainerMarkers: /^(?: {0,3}(?:(?:[*+-]|\d{1,9}[.)])[ \t]+|>[ \t]?))+/,
@@ -152,15 +164,11 @@ const heading = /^ {0,3}(#{1,6})(?=[ \t\n]|$)(.*)(?:\n+|$)/;
 // ATX openers require an ASCII space, tab, or line ending, not Unicode whitespace.
 const headingInterrupt = / {0,3}#{1,6}(?:[ \t\n]|$)/;
 const bullet = / {0,3}(?:[*+-]|\d{1,9}[.)])/;
-const _tag = 'address|article|aside|base|basefont|blockquote|body|caption'
-  + '|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption'
-  + '|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe'
-  + '|legend|li|link|main|menu|menuitem|meta|nav|noframes|ol|optgroup|option'
-  + '|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title'
-  + '|tr|track|ul';
+const _fencesInterrupt = / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~~~)[^\n]*(?:\n|$)/;
 // HTML blocks of types (1) to (6) can interrupt a paragraph, type (7) cannot
-const _htmlInterrupt = edit(' {0,3}(?:</?(?:tag)(?:[ \\t]+|\\n|/?>)|<(?:(?:script|pre|style|textarea)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)')
+const _htmlInterrupt = edit(' {0,3}(?:</?(?:tag)(?:[ \\t]+|\\n|/?>)|<(?:(?:rawTag)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)')
   .replace('tag', _tag)
+  .replace('rawTag', _rawHtmlTag)
   .getRegex();
 // The underline may end with spaces or tabs (CommonMark §4.3). Internal
 // spaces or tabs still fail to match, and more than three spaces of indent
@@ -185,7 +193,10 @@ const def = edit(/^ {0,3}\[(label)\]: *(?:\n[ \t]*)?([^<\s][^\s]*|<(?:\\.|[^\n<>
   // An escaped delimiter is part of the title, so a backslash must consume the
   // next character. An optional closer (`\"?`) lets that character backtrack
   // into the closing quote (`[foo]: /url "t\"` is not a title).
-  .replace('title', /(?:"(?:\\[^\n]|\\(?=\n)|[^"\\\n]|\n(?![ \t]*\n))*"|'(?:\\[^\n]|\\(?=\n)|[^'\\\n]|\n(?![ \t]*\n))*'|\((?:\\[^\n]|\\(?=\n)|[^()\\\n]|\n(?![ \t]*\n))*\))/)
+  .replace('title', edit(/(?:"(?:esc|[^"\\\n]|nl)*"|'(?:esc|[^'\\\n]|nl)*'|\((?:esc|[^()\\\n]|nl)*\))/)
+    .replace(/esc/g, /\\[^\n]|\\(?=\n)/)
+    .replace(/nl/g, /\n(?![ \t]*\n)/)
+    .getRegex())
   .getRegex();
 
 const list = edit(/^(bull)([ \t][^\n]*?)?(?:\n|$)/)
@@ -195,17 +206,18 @@ const list = edit(/^(bull)([ \t][^\n]*?)?(?:\n|$)/)
 const _comment = /<!--(?:-?>|[\s\S]*?(?:-->|$))/;
 const html = edit(
   '^ {0,3}(?:' // optional indentation
-+ '<(script|pre|style|textarea)(?:[\\s>]|$)[\\s\\S]*?(?:</(?:script|pre|style|textarea)>[^\\n]*\\n*|$)' // (1) the end tag need not match the start tag
-+ '|comment[^\\n]*(\\n+|$)' // (2)
-+ '|<(?=\\?)[\\s\\S]*?(?:\\?>[^\\n]*\\n*|$)' // (3) the ? of <? can start the closing ?>
-+ '|<![A-Z][\\s\\S]*?(?:>[^\\n]*\\n*|$)' // (4)
-+ '|<!\\[CDATA\\[[\\s\\S]*?(?:\\]\\]>[^\\n]*\\n*|$)' // (5)
-+ '|</?(tag)(?:[ \\t]+|\\n|/?>|$)[\\s\\S]*?(?:(?:\\n[ \t]*)+\\n|$)' // (6)
-+ '|<(?!(?:script|pre|style|textarea)(?![a-z0-9-]))([a-z][a-z0-9-]*)(?:attribute)*?[ \\t]*/?>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n[ \t]*)+\\n|$)' // (7) open tag
-+ '|</[a-z][a-z0-9-]*[ \\t]*>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n[ \t]*)+\\n|$)' // (7) closing tag
-+ ')', 'i')
+  + '<(rawTag)(?:[\\s>]|$)[\\s\\S]*?(?:</(?:rawTag)>[^\\n]*\\n*|$)' // (1) the end tag need not match the start tag
+  + '|comment[^\\n]*(\\n+|$)' // (2)
+  + '|<(?=\\?)[\\s\\S]*?(?:\\?>[^\\n]*\\n*|$)' // (3) the ? of <? can start the closing ?>
+  + '|<![A-Z][\\s\\S]*?(?:>[^\\n]*\\n*|$)' // (4)
+  + '|<!\\[CDATA\\[[\\s\\S]*?(?:\\]\\]>[^\\n]*\\n*|$)' // (5)
+  + '|</?(tag)(?:[ \\t]+|\\n|/?>|$)[\\s\\S]*?(?:(?:\\n[ \t]*)+\\n|$)' // (6)
+  + '|<(?!(?:rawTag)(?![a-z0-9-]))([a-z][a-z0-9-]*)(?:attribute)*?[ \\t]*/?>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n[ \t]*)+\\n|$)' // (7) open tag
+  + '|</[a-z][a-z0-9-]*[ \\t]*>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n[ \t]*)+\\n|$)' // (7) closing tag
+  + ')', 'i')
   .replace('comment', _comment)
   .replace('tag', _tag)
+  .replace(/rawTag/g, _rawHtmlTag)
   .replace('attribute', /[ \t]+[a-zA-Z:_][\w.:-]*(?:[ \t]*=[ \t]*"[^"\n]*"|[ \t]*=[ \t]*'[^'\n]*'|[ \t]*=[ \t]*[^\s"'=<>`]+)?/)
   .getRegex();
 
@@ -215,7 +227,7 @@ const createParagraph = (listInterrupt: RegExp, headingInterruptRegex: RegExp = 
   .replace('|lheading', '') // setext headings don't interrupt commonmark paragraphs
   .replace(gfm ? 'table' : '|table', gfm ? other.tableHeader : '')
   .replace('blockquote', ' {0,3}>')
-  .replace('fences', ' {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)')
+  .replace('fences', _fencesInterrupt)
   .replace('list', listInterrupt)
   .replace('html', _htmlInterrupt) // pars can be interrupted by html blocks of types (1) to (6)
   .getRegex();
@@ -230,7 +242,9 @@ export function getParagraphRule(rule: RegExp) {
   return rule === gfmParagraph ? paragraph : rule;
 }
 
-const listStartsBlock = / {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|\n|$)/;
+const listStartsBlock = edit(/bull(?:[ \t]|\n|$)/)
+  .replace('bull', bullet)
+  .getRegex();
 // inside a blockquote a bare list marker (any number) starts a sibling list,
 // so it must not be lazily continued as paragraph text (unlike a top level
 // paragraph, where an empty list cannot interrupt)
@@ -282,7 +296,7 @@ const gfmTable = edit(/^header(?:\n((?:(?! *\n|hr|heading|blockquote|code|fences
   .replace('heading', headingInterrupt)
   .replace('blockquote', ' {0,3}>')
   .replace('code', '(?: {4}| {0,3}\t)[^\\n]')
-  .replace('fences', ' {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)')
+  .replace('fences', _fencesInterrupt)
   .replace('list', listStartsBlock)
   .replace('html', _htmlInterrupt) // tables can be interrupted by html blocks of types (1) to (6)
   .getRegex();
@@ -387,77 +401,76 @@ const emStrongLDelimPedantic = edit(emStrongLDelimPedanticCore, 'u')
 
 const emStrongRDelimAstCore =
   '^[^_*]*?__[^_*]*?\\*[^_*]*?(?=__)' // Skip orphan inside strong
-+ '|[^*]+(?=[^*])' // Consume to delim
-+ '|(?!\\*)punct(\\*+)(?=[\\s]|$)' // (1) #*** can only be a Right Delimiter
-+ '|notPunctSpace(\\*+)(?!\\*)(?=punctSpace|$)' // (2) a***#, a*** can only be a Right Delimiter
-+ '|(?!\\*)punctSpace(\\*+)(?=notPunctSpace)' // (3) #***a, ***a can only be Left Delimiter
-+ '|[\\s](\\*+)(?!\\*)(?=punct)' // (4) ***# can only be Left Delimiter
-+ '|(?!\\*)punct(\\*+)(?!\\*)(?=punct)' // (5) #***# can be either Left or Right Delimiter
-+ '|notPunctSpace(\\*+)(?=notPunctSpace)'; // (6) a***a can be either Left or Right Delimiter
+  + '|[^*]+(?=[^*])' // Consume to delim
+  + '|(?!\\*)punct(\\*+)(?=[\\s]|$)' // (1) #*** can only be a Right Delimiter
+  + '|notPunctSpace(\\*+)(?!\\*)(?=punctSpace|$)' // (2) a***#, a*** can only be a Right Delimiter
+  + '|(?!\\*)punctSpace(\\*+)(?=notPunctSpace)' // (3) #***a, ***a can only be Left Delimiter
+  + '|[\\s](\\*+)(?!\\*)(?=punct)' // (4) ***# can only be Left Delimiter
+  + '|(?!\\*)punct(\\*+)(?!\\*)(?=punct)' // (5) #***# can be either Left or Right Delimiter
+  + '|notPunctSpace(\\*+)(?=notPunctSpace)'; // (6) a***a can be either Left or Right Delimiter
 
-const emStrongRDelimAst = edit(emStrongRDelimAstCore, 'gu')
-  .replace(/notPunctSpace/g, _notPunctuationOrSpace)
-  .replace(/punctSpace/g, _punctuationOrSpace)
-  .replace(/punct/g, _punctuation)
+const replacePunctuation = (
+  rule: ReturnType<typeof edit>,
+  notPunctSpace = _notPunctuationOrSpace,
+  punctSpace = _punctuationOrSpace,
+  punct = _punctuation,
+) => rule
+  .replace(/notPunctSpace/g, notPunctSpace)
+  .replace(/punctSpace/g, punctSpace)
+  .replace(/punct/g, punct)
   .getRegex();
 
-const emStrongRDelimAstGfm = edit(emStrongRDelimAstCore, 'gu')
-  .replace(/\(\?=\[\\s\]\|\$\)/g, '(?=~*(?:[\\s]|$))')
-  .replace(/\(\?=punctSpace\|\$\)/g, '(?=~*(?:punctSpace|$))')
-  .replace(/\(\?=notPunctSpace\)/g, `(?=~*${_notPunctuationOrSpace.source})`)
-  .replace(/\(\?=punct\)/g, '(?=~*punct)')
-  .replace(/notPunctSpace/g, _notPunctuationOrSpaceGfmStrongEm)
-  .replace(/punctSpace/g, _punctuationOrSpaceGfmStrongEm)
-  .replace(/punct/g, _punctuationGfmStrongEm)
-  .getRegex();
+const emStrongRDelimAst = replacePunctuation(edit(emStrongRDelimAstCore, 'gu'));
+
+const emStrongRDelimAstGfm = replacePunctuation(
+  edit(emStrongRDelimAstCore, 'gu')
+    .replace(/\(\?=\[\\s\]\|\$\)/g, '(?=~*(?:[\\s]|$))')
+    .replace(/\(\?=punctSpace\|\$\)/g, '(?=~*(?:punctSpace|$))')
+    .replace(/\(\?=notPunctSpace\)/g, '(?=~*baseNotPunct)')
+    .replace(/\(\?=punct\)/g, '(?=~*punct)')
+    .replace(/baseNotPunct/g, _notPunctuationOrSpace),
+  _notPunctuationOrSpaceGfmStrongEm,
+  _punctuationOrSpaceGfmStrongEm,
+  _punctuationGfmStrongEm,
+);
 
 // Pedantic: rule 3 requires whitespace before left delim; rule 6 allows punct before close (e.g. `:**bar`).
 const emStrongRDelimAstPedanticCore =
   '^[^_*]*?__[^_*]*?\\*[^_*]*?(?=__)' // Skip orphan inside strong
-+ '|[^*]+(?=[^*])' // Consume to delim
-+ '|(?!\\*)punct(\\*+)(?=[\\s]|$)' // (1) #*** can only be a Right Delimiter
-+ '|notPunctSpace(\\*+)(?!\\*)(?=punctSpace|$)' // (2) a***#, a*** can only be a Right Delimiter
-+ '|(?!\\*)[\\s](\\*+)(?=notPunctSpace)' // (3) ***a can only be Left Delimiter (whitespace required; not #***a)
-+ '|[\\s](\\*+)(?!\\*)(?=punct)' // (4) ***# can only be Left Delimiter
-+ '|(?!\\*)punct(\\*+)(?!\\*)(?=punct)' // (5) #***# can be either Left or Right Delimiter
-+ '|(?:(?!\\*)punct|notPunctSpace)(\\*+)(?!\\*)(?=notPunctSpace)'; // (6) a***a, #***a, and :** (e.g. **foo:**bar)
+  + '|[^*]+(?=[^*])' // Consume to delim
+  + '|(?!\\*)punct(\\*+)(?=[\\s]|$)' // (1) #*** can only be a Right Delimiter
+  + '|notPunctSpace(\\*+)(?!\\*)(?=punctSpace|$)' // (2) a***#, a*** can only be a Right Delimiter
+  + '|(?!\\*)[\\s](\\*+)(?=notPunctSpace)' // (3) ***a can only be Left Delimiter (whitespace required; not #***a)
+  + '|[\\s](\\*+)(?!\\*)(?=punct)' // (4) ***# can only be Left Delimiter
+  + '|(?!\\*)punct(\\*+)(?!\\*)(?=punct)' // (5) #***# can be either Left or Right Delimiter
+  + '|(?:(?!\\*)punct|notPunctSpace)(\\*+)(?!\\*)(?=notPunctSpace)'; // (6) a***a, #***a, and :** (e.g. **foo:**bar)
 
-const emStrongRDelimAstPedantic = edit(emStrongRDelimAstPedanticCore, 'gu')
-  .replace(/notPunctSpace/g, _notPunctuationOrSpace)
-  .replace(/punctSpace/g, _punctuationOrSpace)
-  .replace(/punct/g, _punctuation)
-  .getRegex();
+const emStrongRDelimAstPedantic = replacePunctuation(edit(emStrongRDelimAstPedanticCore, 'gu'));
 
 // Normal: no rule 6 for _ (a___a cannot close as emphasis).
-const emStrongRDelimUnd = edit(
-  '^[^_*]*?\\*\\*[^_*]*?_[^_*]*?(?=\\*\\*)' // Skip orphan inside strong
-+ '|[^_]+(?=[^_])' // Consume to delim
-+ '|(?!_)punct(_+)(?=[\\s]|$)' // (1) #___ can only be a Right Delimiter
-+ '|notPunctSpace(_+)(?!_)(?=punctSpace|$)' // (2) a___#, a___ can only be a Right Delimiter
-+ '|(?!_)punctSpace(_+)(?=notPunctSpace)' // (3) #___a, ___a can only be Left Delimiter
-+ '|[\\s](_+)(?!_)(?=punct)' // (4) ___# can only be Left Delimiter
-+ '|(?!_)punct(_+)(?!_)(?=punct)', 'gu') // (5) #___# can be either Left or Right Delimiter
-  .replace(/notPunctSpace/g, _notPunctuationOrSpace)
-  .replace(/punctSpace/g, _punctuationOrSpace)
-  .replace(/punct/g, _punctuation)
-  .getRegex();
+const emStrongRDelimUnd = replacePunctuation(
+  edit(
+    '^[^_*]*?\\*\\*[^_*]*?_[^_*]*?(?=\\*\\*)' // Skip orphan inside strong
+    + '|[^_]+(?=[^_])' // Consume to delim
+    + '|(?!_)punct(_+)(?=[\\s]|$)' // (1) #___ can only be a Right Delimiter
+    + '|notPunctSpace(_+)(?!_)(?=punctSpace|$)' // (2) a___#, a___ can only be a Right Delimiter
+    + '|(?!_)punctSpace(_+)(?=notPunctSpace)' // (3) #___a, ___a can only be Left Delimiter
+    + '|[\\s](_+)(?!_)(?=punct)' // (4) ___# can only be Left Delimiter
+    + '|(?!_)punct(_+)(?!_)(?=punct)', 'gu'), // (5) #___# can be either Left or Right Delimiter
+);
 
 // Pedantic: same rule 3/6 adjustments as emStrongRDelimAstPedantic (e.g. `_foo:_bar`).
 const emStrongRDelimUndPedanticCore =
   '^[^_*]*?\\*\\*[^_*]*?_[^_*]*?(?=\\*\\*)' // Skip orphan inside strong
-+ '|[^_]+(?=[^_])' // Consume to delim
-+ '|(?!_)punct(_+)(?=[\\s]|$)' // (1) #___ can only be a Right Delimiter
-+ '|notPunctSpace(_+)(?!_)(?=punctSpace|$)' // (2) a___#, a___ can only be a Right Delimiter
-+ '|(?!_)[\\s](_+)(?=notPunctSpace)' // (3) ___a can only be Left Delimiter (whitespace required; not #___a)
-+ '|[\\s](_+)(?!_)(?=punct)' // (4) ___# can only be Left Delimiter
-+ '|(?!_)punct(_+)(?!_)(?=punct)' // (5) #___# can be either Left or Right Delimiter
-+ '|(?:(?!_)punct|notPunctSpace)(_+)(?!_)(?=notPunctSpace)'; // (6) a___a, #___a, and :__ (e.g. _foo:_bar)
+  + '|[^_]+(?=[^_])' // Consume to delim
+  + '|(?!_)punct(_+)(?=[\\s]|$)' // (1) #___ can only be a Right Delimiter
+  + '|notPunctSpace(_+)(?!_)(?=punctSpace|$)' // (2) a___#, a___ can only be a Right Delimiter
+  + '|(?!_)[\\s](_+)(?=notPunctSpace)' // (3) ___a can only be Left Delimiter (whitespace required; not #___a)
+  + '|[\\s](_+)(?!_)(?=punct)' // (4) ___# can only be Left Delimiter
+  + '|(?!_)punct(_+)(?!_)(?=punct)' // (5) #___# can be either Left or Right Delimiter
+  + '|(?:(?!_)punct|notPunctSpace)(_+)(?!_)(?=notPunctSpace)'; // (6) a___a, #___a, and :__ (e.g. _foo:_bar)
 
-const emStrongRDelimUndPedantic = edit(emStrongRDelimUndPedanticCore, 'gu')
-  .replace(/notPunctSpace/g, _notPunctuationOrSpace)
-  .replace(/punctSpace/g, _punctuationOrSpace)
-  .replace(/punct/g, _punctuation)
-  .getRegex();
+const emStrongRDelimUndPedantic = replacePunctuation(edit(emStrongRDelimUndPedanticCore, 'gu'));
 
 // Tilde left delimiter for strikethrough (similar to emStrongLDelim for asterisk)
 const delLDelim = edit(/^~~?(?:((?!~)punct)|[^\s~])/, 'u')
@@ -467,21 +480,17 @@ const delLDelim = edit(/^~~?(?:((?!~)punct)|[^\s~])/, 'u')
 // Tilde delimiter patterns for strikethrough (similar to asterisk)
 const delRDelimCore =
   '^[^~]+(?=[^~])' // Consume to delim
-+ '|(?!~)punct(~~?)(?=[\\s]|$)' // (1) #~~ can only be a Right Delimiter
-+ '|notPunctSpace(~~?)(?!~)(?=punctSpace|$)' // (2) a~~#, a~~ can only be a Right Delimiter
-+ '|(?!~)punctSpace(~~?)(?=notPunctSpace)' // (3) #~~a, ~~a can only be Left Delimiter
-+ '|[\\s](~~?)(?!~)(?=punct)' // (4) ~~# can only be Left Delimiter
-+ '|(?!~)punct(~~?)(?!~)(?=punct)' // (5) #~~# can be either Left or Right Delimiter
-+ '|notPunctSpace(~~?)(?=notPunctSpace)'; // (6) a~~a can be either Left or Right Delimiter
+  + '|(?!~)punct(~~?)(?=[\\s]|$)' // (1) #~~ can only be a Right Delimiter
+  + '|notPunctSpace(~~?)(?!~)(?=punctSpace|$)' // (2) a~~#, a~~ can only be a Right Delimiter
+  + '|(?!~)punctSpace(~~?)(?=notPunctSpace)' // (3) #~~a, ~~a can only be Left Delimiter
+  + '|[\\s](~~?)(?!~)(?=punct)' // (4) ~~# can only be Left Delimiter
+  + '|(?!~)punct(~~?)(?!~)(?=punct)' // (5) #~~# can be either Left or Right Delimiter
+  + '|notPunctSpace(~~?)(?=notPunctSpace)'; // (6) a~~a can be either Left or Right Delimiter
 
-const delRDelim = edit(delRDelimCore, 'gu')
-  .replace(/notPunctSpace/g, _notPunctuationOrSpace)
-  .replace(/punctSpace/g, _punctuationOrSpace)
-  .replace(/punct/g, _punctuation)
-  .getRegex();
+const delRDelim = replacePunctuation(edit(delRDelimCore, 'gu'));
 
 // CommonMark backslash escapes apply only to ASCII punctuation.
-const anyPunctuation = /\\([!"#$%&'()*+,\-./:;<=>?@\[\]\\^_`{|}~])/g;
+const anyPunctuation = edit(escape, 'g').replace('^', '').getRegex();
 
 // `anyPunctuation` for the em/strong mask. A backslash is literal inside a code
 // span, so a code span (matched like `inline.code`), or a backtick run that
@@ -499,11 +508,11 @@ const autolink = edit(/^<(scheme:[^ \x00-\x1f<>]*|email)>/)
 const _inlineComment = edit(_comment).replace('(?:-->|$)', '-->').getRegex();
 const tag = edit(
   '^comment'
-    + '|^</[a-zA-Z][a-zA-Z0-9-]*\\s*>' // closing tag
-    + '|^<[a-zA-Z][a-zA-Z0-9-]*(?:attribute)*?\\s*/?>' // open tag
-    + '|^<\\?[\\s\\S]*?\\?>' // processing instruction, e.g. <?php ?>
-    + '|^<![a-zA-Z]+\\s[\\s\\S]*?>' // declaration, e.g. <!DOCTYPE html>
-    + '|^<!\\[CDATA\\[[\\s\\S]*?\\]\\]>') // CDATA section
+  + '|^</[a-zA-Z][a-zA-Z0-9-]*\\s*>' // closing tag
+  + '|^<[a-zA-Z][a-zA-Z0-9-]*(?:attribute)*?\\s*/?>' // open tag
+  + '|^<\\?[\\s\\S]*?\\?>' // processing instruction, e.g. <?php ?>
+  + '|^<![a-zA-Z]+\\s[\\s\\S]*?>' // declaration, e.g. <!DOCTYPE html>
+  + '|^<!\\[CDATA\\[[\\s\\S]*?\\]\\]>') // CDATA section
   .replace('comment', _inlineComment)
   .replace('attribute', /\s+[a-zA-Z:_][\w.:-]*(?:\s*=\s*"[^"]*"|\s*=\s*'[^']*'|\s*=\s*[^\s"'=<>`]+)?/)
   .getRegex();
@@ -641,18 +650,21 @@ const inlinePedantic: Record<InlineKeys, RegExp> = {
  * GFM Inline Grammar
  */
 
+const _emailProtocol = /(?:mailto|xmpp):/;
+
 // Direct Tokenizer calls still need the email stops. Inside the lexer a
 // single forward scan finds them for the whole run, including in breaks mode.
 function gfmText(withEmails: boolean) {
   return edit(/^(?:emailHead[^a-zA-Z0-9](?=emailProtocol)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|emailAhead[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|protocolStart(?:protocol):\/\/|wwwStart|$)|[^ ](?= {2,}\n)|[^a-zA-Z0-9](?=emailProtocol)emailTail)))/)
     .replace('emailHead', withEmails ? /[A-Za-z0-9.+-]+(?=@)|/ : '')
-    .replace('emailAhead', withEmails ? /(?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)|/ : '')
-    .replace('emailTail', withEmails ? /|[^a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-](?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)/ : '')
+    .replace('emailAhead', withEmails ? /(?=[emailChars]+@)|/ : '')
+    .replace('emailTail', withEmails ? /|[^emailChars](?=[emailChars]+@)/ : '')
+    .replace(/emailChars/g, "a-zA-Z0-9.!#$%&'*+\\/=?_`{\\|}~-")
     // GFM: a protocol autolink does not start right after a letter, which would make that letter part of
     // the scheme. Without lookbehind support, keep stopping at every `protocol://`.
     .replace('protocolStart', supportsLookbehind ? '(?<![a-zA-Z])' : '')
     .replace('protocol', _caseInsensitiveProtocol)
-    .replace(/emailProtocol/g, /(?:mailto|xmpp):/)
+    .replace(/emailProtocol/g, _emailProtocol)
     // GFM: a www autolink starts only at the beginning of a line, after whitespace or after
     // `*`, `_`, `~` or `(`. Without lookbehind support, keep stopping at every `www.`.
     .replace('wwwStart', supportsLookbehind ? '(?<![^\\s*_~(])www\\.' : 'www\\.')
@@ -698,8 +710,9 @@ const gfmEmail = {
   bare: edit(/(^|[^A-Za-z0-9._+-])[A-Za-z0-9._+-]+(?=@domain)/, 'g')
     .replace('domain', _emailDomain)
     .getRegex(),
-  urlStart: edit(/^(?:(?:protocol):\/\/|www\.[a-zA-Z0-9-]|(?:mailto|xmpp):)/)
+  urlStart: edit(/^(?:(?:protocol):\/\/|www\.[a-zA-Z0-9-]|emailProtocol)/)
     .replace('protocol', _caseInsensitiveProtocol)
+    .replace('emailProtocol', _emailProtocol)
     .getRegex(),
   text: gfmText(false),
 };
