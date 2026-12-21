@@ -70,7 +70,7 @@
     "rimraf": "^6.1.4",
     "semantic-release": "26.0.2",
     "titleize": "^4.0.0",
-    "typescript": "6.0.3"
+    "typescript": "7.1.2"
   },
   "scripts": {
     "bench": "npm run build && node test/bench.js",
