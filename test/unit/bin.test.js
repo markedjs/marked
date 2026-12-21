@@ -8,7 +8,7 @@ import { EventEmitter } from 'node:events';
 import { syncBuiltinESMExports } from 'node:module';
 import { promisify } from 'node:util';
 import { mkdtemp, readFile, rm, symlink, writeFile, access } from 'node:fs/promises';
-import { readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
 import { Writable } from 'node:stream';
@@ -552,12 +552,24 @@ describe('build-man', () => {
   const pkgVersion = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')).version;
   const pkgPattern = new RegExp(`"${pkgVersion.replace(/\./g, '\\.')}"$`);
 
+  const manPage = resolve(root, 'man', 'marked.1');
+  const previousManPage = existsSync(manPage) ? readFileSync(manPage) : null;
+
   function buildMan(env) {
     const childEnv = { ...process.env };
     delete childEnv.SEMANTIC_RELEASE_NEXT_VERSION;
-    rmSync(resolve(root, 'man', 'marked.1'), { force: true });
-    execFileSync(process.execPath, [resolve(root, 'build-man.js')], { env: { ...childEnv, ...env }, encoding: 'utf8' });
-    return readFileSync(resolve(root, 'man', 'marked.1'), 'utf8').split('\n')[0];
+    try {
+      rmSync(manPage, { force: true });
+      execFileSync(process.execPath, [resolve(root, 'build-man.js')], { env: { ...childEnv, ...env }, encoding: 'utf8' });
+      return readFileSync(manPage, 'utf8').split('\n')[0];
+    } finally {
+      // Put back what the checkout had, so a filtered run leaves no trace.
+      if (previousManPage === null) {
+        rmSync(manPage, { force: true });
+      } else {
+        writeFileSync(manPage, previousManPage);
+      }
+    }
   }
 
   it('is the script package.json runs to build the man page', () => {
