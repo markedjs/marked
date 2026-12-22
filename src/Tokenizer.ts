@@ -191,6 +191,19 @@ function skipNestedMarkers(line: string, hr: RegExp, rules: Rules): [string, num
   return [block, inList ? indent + line.length - block.length + block.search(rules.other.nonSpaceChar) - start : indent];
 }
 
+// Whether a line starts with an ordered list item that cannot interrupt a paragraph
+function isOrderedText(line: string, other: Rules['other']) {
+  return other.orderedListText.test(line) && !other.listInterruptsParagraph.test(line);
+}
+
+// Whether the text after the nested markers of a line is a paragraph
+function endsInParagraph(line: string, hr: RegExp, rules: Rules) {
+  const [text] = skipNestedMarkers(line, hr, rules);
+  const indent = text.search(rules.other.nonSpaceChar);
+  return indent >= 0 && indent < 4 && !hr.test(text) && !rules.other.fencesBeginRegex(4).test(text)
+    && !rules.other.headingBeginRegex(4).test(text) && !rules.other.htmlBeginRegex(4).test(text);
+}
+
 function isLabelEndInsideToken(src: string, label: string, labelStart: number, rules: Rules) {
   if (!label.includes('<')) {
     return false;
@@ -564,6 +577,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           let textPad = 0;
           // Columns the nested list items take off a line before it reaches the paragraph at textCol; -1 if unsure
           let textListIndent = 0;
+          // Column of the first block quote marker before that paragraph
+          let textQuote = 0;
           // Whether no paragraph is open before the lines not yet checked, as at the start of the item or after a blank line
           let textClosed = true;
           // Where the lines of itemContents not yet checked for textCol start
@@ -626,7 +641,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   if (textCol >= 0 && addedIndent >= 0) {
                     if (addedIndent >= (textListIndent >= 0 ? textListIndent : textCol) + 4 || isListText(addedText, other, tableContinuation)
                       || (tableContinuation && other.blockquoteListItemStart.test(addedText) && !other.listInterruptsParagraph.test(addedText))
-                      || (addedIndent >= textCol && other.orderedListText.test(addedText) && !other.listInterruptsParagraph.test(addedText))) {
+                      // Outside the paragraph's block quote such a list does start, so a lazy line needs a paragraph in it
+                      || (addedIndent >= textCol && isOrderedText(addedText, other)
+                        && (textListIndent < 0 || textListIndent === textCol || addedIndent >= textQuote + 4 || endsInParagraph(addedText, hrRegex, this.rules)))) {
                       continue;
                     }
                   }
@@ -647,6 +664,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     // A nested block's tokenizer handles the underline as its own lazy line
                     textPad = nested === expanded ? textCol + 4 : 0;
                     textListIndent = listIndent;
+                    textQuote = quote;
                     // After a line that may leave a paragraph open, a line that does not surely start a block may be
                     // its text instead. A link definition is not paragraph text that a lazy line continues here.
                     // The table checks take a pipe for text and end textCol at a quote, so those are unsure too
