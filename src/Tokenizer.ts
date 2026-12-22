@@ -746,7 +746,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                       || (tableContinuation && other.blockquoteListItemStart.test(addedText) && !other.listInterruptsParagraph.test(addedText))
                       // Outside a block quote that holds the paragraph such a list does start
                       || (addedIndent >= textCol && textListIndent === textCol && isOrderedText(addedText, other))
-                      || (textInQuote && textListIndent >= 0 && addedText[0] === '>' && isOrderedText(addedText.replace(other.blockquoteSetextReplace2, ''), other))) {
+                      || (textInQuote && addedText[0] === '>' && isOrderedText(addedText.replace(other.blockquoteSetextReplace2, ''), other))) {
                       continue;
                     }
                   }
@@ -767,7 +767,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     // A nested block's tokenizer handles the underline as its own lazy line
                     textPad = nested === expanded ? textCol + 4 : 0;
                     textListIndent = listIndent;
-                    textInQuote = nested !== expanded && quote === listIndent && expanded.lastIndexOf('>', textCol) === quote;
+                    textInQuote = quote === listIndent && expanded.lastIndexOf('>', textCol) === quote;
                     // After a line that may leave a paragraph open, a line that does not surely start a block may be
                     // its text instead. A link definition is not paragraph text that a lazy line continues here.
                     // The table checks take a pipe for text and end textCol at a quote, so those are unsure too
