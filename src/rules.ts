@@ -184,11 +184,15 @@ const lheading = createLheading(lheadingCore, headingInterrupt);
 const lheadingStartBlockerCore = /^(?:bull |blockCode)/;
 const lheadingInterruptCore = /^(?:[ \t]*(?:\n|$)|listInterrupt|fences|blockquote|heading|hr|html)/;
 const lheadingContInterruptCore = /\n(?:[ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html)/;
+// A definition is part of a paragraph, so a line that ends the paragraph also ends
+// the definition. A setext underline turns the lines before it into a heading.
+const defInterruptCore = /\n(?:listInterrupt|fences|blockquote|heading|hr|html| {0,3}(?:=+|-+)[ \t]*(?:\n|$))/;
 export const other = {
   ..._other,
   lheadingStartBlocker: createLheading(lheadingStartBlockerCore, headingInterrupt),
   lheadingLineInterrupt: createLheading(lheadingInterruptCore, headingInterrupt),
   lheadingContInterrupt: createLheading(lheadingContInterruptCore, headingInterrupt),
+  defInterrupt: createLheading(defInterruptCore, headingInterrupt),
 };
 const _paragraph = /^([^\n]+(?:\n(?!hr|heading|lheading|blockquote|fences|list|html|table|[ \t]+\n)[^\n]+)*)/;
 const blockText = /^[^\n]+/;
