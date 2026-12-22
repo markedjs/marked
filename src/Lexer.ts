@@ -1,7 +1,16 @@
-import { _Tokenizer, tokenizeText } from './Tokenizer.ts';
+import { _Tokenizer, defaultInlineAutolink, defaultInlineTag, tokenizeText } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import { other, block, inline, getEmailRules } from './rules.ts';
-import { beginEmStrongDelCloserScan, cachedCloseableEmStrongCharsAfter, cachedLastPossibleDelCloserIndex, cachedLastPossibleEmStrongCloserIndex, endEmStrongDelCloserScan, normalizeLabel } from './helpers.ts';
+import {
+  beginInlineCloserScan,
+  cachedCloseableEmStrongCharsAfter,
+  cachedLastPossibleDelCloserIndex,
+  cachedLastPossibleEmStrongCloserIndex,
+  endInlineCloserScan,
+  hasPossibleTagCloser,
+  normalizeLabel,
+} from './helpers.ts';
+import type { TagCloserHintFrame } from './helpers.ts';
 import type { Token, TokensList, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
@@ -492,21 +501,23 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // ~ to start. Skip building it for a run without one, unless a custom
     // tokenizer or an emStrongMask hook may read it.
     const hasDelimiter = src.includes('*') || src.includes('_') || src.includes('~');
+    // Only repeated openers can reuse a closer scan.
+    const firstLt = src.indexOf('<');
+    const tagCloserFrame = firstLt !== -1 && src.indexOf('<', firstLt + 1) !== -1 ? { src, currentSrc: src } : undefined;
     const hasDefaultDelimiterTokenizers = this.tokenizer.emStrong === _Tokenizer.prototype.emStrong
       && this.tokenizer.del === _Tokenizer.prototype.del;
     const maskedSrc = hasDelimiter || this.options.hooks?.emStrongMask || !hasDefaultDelimiterTokenizers
-      ? this.#maskSrc(src)
+      ? this.#maskSrc(src, tagCloserFrame)
       : src;
 
-    // Without a delimiter no opener can match, so nothing reads the closer scan.
-    if (!hasDelimiter) {
+    if (!hasDelimiter && !tagCloserFrame) {
       return this.#tokenizeInlines(src, maskedSrc, tokens, false);
     }
 
     // Collapsing an unmatched delimiter run skips the later tokenizers at its
     // first character and every inline tokenizer at the rest, so only take the
     // fast paths when no extension or override could match inside the run.
-    const canSkipUnmatchedDelimiters = hasDefaultDelimiterTokenizers
+    const canSkipUnmatchedDelimiters = hasDelimiter && hasDefaultDelimiterTokenizers
       && !this.options.extensions?.inline?.length
       && this.tokenizer.escape === _Tokenizer.prototype.escape
       && this.tokenizer.tag === _Tokenizer.prototype.tag
@@ -518,14 +529,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       && this.tokenizer.url === _Tokenizer.prototype.url
       && this.tokenizer.inlineText === _Tokenizer.prototype.inlineText;
 
-    // One scan of this maskedSrc for the last emphasis, strong, and
-    // strikethrough closers, shared by every opener in the pass. Popped
-    // when the pass ends so the source is not retained (#4099).
-    beginEmStrongDelCloserScan(this.tokenizer, maskedSrc);
+    // Share closer scans across openers in this pass and pop the frame on exit
+    // so source strings are not retained (#4099).
+    const tokenizer = this.tokenizer;
+    beginInlineCloserScan(tokenizer, hasDelimiter ? maskedSrc : undefined, tagCloserFrame);
     try {
-      return this.#tokenizeInlines(src, maskedSrc, tokens, canSkipUnmatchedDelimiters);
+      return this.#tokenizeInlines(src, maskedSrc, tokens, canSkipUnmatchedDelimiters, tagCloserFrame);
     } finally {
-      endEmStrongDelCloserScan(this.tokenizer);
+      endInlineCloserScan(tokenizer);
     }
   }
 
@@ -542,7 +553,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     }
   }
 
-  #tokenizeInlines(src: string, maskedSrc: string, tokens: Token[], skipUnmatchedDelimiters: boolean): Token[] {
+  #tokenizeInlines(src: string, maskedSrc: string, tokens: Token[], skipUnmatchedDelimiters: boolean, tagCloserFrame?: TagCloserHintFrame): Token[] {
     // Rechecking a long email local part at every inline token is quadratic
     // (#4272). Only built-in GFM rules can use the shared email boundaries.
     const emailRules = this.tokenizer.url === _Tokenizer.prototype.url
@@ -560,6 +571,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // through (an earlier span can close on the run's first delimiter).
     let surplusCheckedUntil = -1;
     while (src) {
+      if (tagCloserFrame) {
+        tagCloserFrame.currentSrc = src;
+      }
       if (src.length < srcLength) {
         srcLength = src.length;
       } else {
@@ -822,36 +836,30 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * emphasis can open and close in it. A tag may also run past the first `>`,
    * as in `<a title=">">`, so mask the whole tag.
    */
-  #maskBlocks(src: string, originalSrc: string): string {
+  #maskBlocks(src: string, originalSrc: string, tagCloserFrame?: TagCloserHintFrame): string {
     const { blockSkip, tag, autolink } = this.tokenizer.rules.inline;
+    const defaultTag = tag === defaultInlineTag;
+    const defaultAutolink = autolink === defaultInlineAutolink;
+    // Masking can hide the closing `>` of an autolink ending in `\>`.
+    const hasMasks = tagCloserFrame && src !== originalSrc;
     let masked = '';
     let last = 0;
     let match: RegExpExecArray | null;
-    // Raw html and autolinks end with `>`, so none starts after the last one.
-    const lastGt = originalSrc.lastIndexOf('>');
-    let closers: number[] | undefined;
     blockSkip.lastIndex = 0;
     while ((match = blockSkip.exec(src))) {
       const start = match.index + (match[2] ? match[2].length : 0);
       let end = match.index + match[0].length;
       if (src.charAt(start) === '<') {
-        // blockSkip matches a lone `<` when another `<` comes before the next
-        // `>`, so html that holds a `<` is found too. A comment, processing
-        // instruction or CDATA section there needs its own closer further on;
-        // skip the check without one, so unclosed `<!--` runs stay linear.
-        if (match[0] === '<') {
-          closers ??= [originalSrc.lastIndexOf('-->'), originalSrc.lastIndexOf('?>'), originalSrc.lastIndexOf(']]>')];
-        }
-        if (start > lastGt || (closers && match[0] === '<' && (
-          (originalSrc.startsWith('<!--', start) && closers[0] < start)
-          || (originalSrc.startsWith('<?', start) && closers[1] < start)
-          || (originalSrc.startsWith('<![CDATA[', start) && closers[2] < start)))) {
+        const canBeTag = !defaultTag || !tagCloserFrame || hasPossibleTagCloser(tagCloserFrame, start);
+        const canBeAutolink = !defaultAutolink || !tagCloserFrame || match[0] !== '<'
+          || (hasMasks && (tagCloserFrame.lastGt ??= originalSrc.lastIndexOf('>')) > start);
+        if (!canBeTag && !canBeAutolink) {
           blockSkip.lastIndex = start + 1;
           continue;
         }
         // Escape placeholders must not extend an autolink past its real end.
         const rest = originalSrc.slice(start);
-        const html = tag.exec(rest) || autolink.exec(rest);
+        const html = (canBeTag && tag.exec(rest)) || (canBeAutolink && autolink.exec(rest));
         if (!html) {
           blockSkip.lastIndex = start + 1;
           continue;
@@ -869,7 +877,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * Mask links, code, html and escapes so emStrong and del do not see their
    * delimiters inside them.
    */
-  #maskSrc(src: string): string {
+  #maskSrc(src: string, tagCloserFrame?: TagCloserHintFrame): string {
     // String with links masked to avoid interference with em and strong
     let maskedSrc = src;
 
@@ -915,7 +923,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     });
 
     // Mask out other blocks
-    maskedSrc = this.#maskBlocks(maskedSrc, src);
+    maskedSrc = this.#maskBlocks(maskedSrc, src, tagCloserFrame);
 
     // Mask out blocks from extensions
     maskedSrc = this.options.hooks?.emStrongMask?.call({ lexer: this }, maskedSrc) ?? maskedSrc;
