@@ -236,13 +236,13 @@ export async function main(nodeProcess) {
       }
     }
 
+    if (config && !await fileExists(config)) {
+      throw Error(`Cannot load config file '${config}'`);
+    }
+
     const data = await getData();
 
     if (config) {
-      if (!await fileExists(config)) {
-        throw Error(`Cannot load config file '${config}'`);
-      }
-
       await runConfig(config);
     } else {
       const defaultConfig = [

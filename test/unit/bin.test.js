@@ -419,6 +419,19 @@ describe('bin/marked', () => {
       });
     }
 
+    it('reports a missing explicit config before waiting for stdin', async() => {
+      const mocks = createMocks();
+      const config = fixturePath('does-not-exist.js');
+      mocks.process.argv = ['node', 'marked', '--config', config];
+      mocks.process.stdin.resume = () => assert.fail('unexpected read from stdin');
+
+      await main(mocks.process);
+
+      assert.strictEqual(mocks.stderr, `Cannot load config file '${config}'`);
+      assert.strictEqual(mocks.code, 1);
+      assert.strictEqual(mocks.stdout, '');
+    });
+
     it('config not found', testInput({
       args: ['--config', fixturePath('does-not-exist.js'), '-s', 'line1\nline2'],
       stderr: `Cannot load config file '${fixturePath('does-not-exist.js')}'`,
