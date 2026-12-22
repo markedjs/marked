@@ -23,3 +23,9 @@ paragraph
 1.   > > a
      > 2. b
     # not a heading
+
+paragraph
+
+- 10. a
+      > 2. ***
+b
