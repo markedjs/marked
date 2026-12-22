@@ -519,7 +519,7 @@ export function hasPossibleTagCloser(frame: TagCloserHintFrame, pos: number): bo
       const lastCdataEnd = frame.lastCdataEnd ??= src.lastIndexOf(']]>');
       return lastCdataEnd >= pos + 9;
     }
-    return lastGt >= pos + 4;
+    return lastGt >= pos + 3;
   }
   return true;
 }
