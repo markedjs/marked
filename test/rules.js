@@ -55,8 +55,8 @@ if (process.argv.length > 2) {
       const prop = rulePath.shift();
       if (!rulesList[prop]) {
         rulesList[prop] = {};
-        rulesList = rulesList[prop];
       }
+      rulesList = rulesList[prop];
       if (rule) {
         rule = rule[prop];
       }

@@ -246,3 +246,8 @@ html.dark .loadingError {
 html.dark #loading {
 	color: #9CA3AF;
 }
+
+html.dark header .logo-link img {
+	background-color: #F3F4F6;
+	border-radius: 4px;
+}
