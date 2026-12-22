@@ -169,6 +169,27 @@ function trackFence(fence: string, line: string, { other }: Rules) {
   return other.blockquoteFenceOpen.exec(line)?.[1] ?? '';
 }
 
+// The column of the GFM table left open after a line of a list item, -1 if none,
+// or -2 in a block quote, where the next lines may lazily continue its paragraph
+function trackTable(column: number, header: string, line: string, rules: Rules) {
+  const { other } = rules;
+  const indent = line.search(other.nonSpaceChar);
+  if (indent < 0) return -1;
+  if (column === -2) return column;
+  if (column >= 0) {
+    const interrupt = other.listTextInterrupt.exec(line.slice(indent));
+    return indent >= column && indent < column + 4 && (!interrupt || interrupt[0] === '|') ? column : -1;
+  }
+  if (other.nestedContainerMarkers.exec(line.trimStart())?.[0].includes('>')) return -2;
+  if (!other.tableDelimiterRow.test(line)) return -1;
+  // The header can follow the markers of a nested list item
+  const start = header.length - header.replace(other.nestedContainerMarkers, '').trimStart().length;
+  const text = header.slice(start);
+  const interrupt = other.listTextInterrupt.exec(text);
+  if (indent < start || indent >= start + 4 || (interrupt && interrupt[0] !== '|')) return -1;
+  return tableColumns(other.tableHeader.exec(`${text}\n${line.slice(indent)}`), rules) ? start : -1;
+}
+
 // List item contents are lexed with leading tabs expanded to spaces, which
 // shrinks a tab that is fenced code content to the spaces past the item
 // indent. The item's raw source keeps continuation lines verbatim, line for
@@ -657,6 +678,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           let textChecked = 0;
           // Code fence the item's lines leave open (see trackFence)
           let fence = '';
+          // Column of the table the item's lines leave open (see trackTable)
+          let tableColumn = -1;
+          let tableHeader = '';
+          let tableChecked = 0;
 
           // Check if following lines should be included in List Item
           while (src) {
@@ -753,6 +778,17 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 }
               }
 
+              // A lazy line cannot add a row to a table
+              if (tables && !lineIsLazy) {
+                for (const added of itemContents.slice(tableChecked).split('\n')) {
+                  tableColumn = trackTable(tableColumn, tableHeader, added, this.rules);
+                  tableHeader = added;
+                }
+                if (tableColumn >= 0) {
+                  break;
+                }
+              }
+
               // The first line of an item always starts a block, which can be a
               // nested list item or block quote. Look past their markers to the
               // block a lazy line would continue. Tabs are left alone because
@@ -816,6 +852,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               }
               itemContents += '\n' + continuation;
               textChecked = itemContents.length + 1;
+              tableChecked = textChecked;
+              tableHeader = '';
               lineIsLazy = true;
             }
 
