@@ -1,0 +1,25 @@
+---
+gfm: false
+renderExact: true
+---
+1.   > a
+     > 2. b
+    c
+
+paragraph
+
+1.   > a
+     > 2. b
+    # not a heading
+
+paragraph
+
+1.   > 1. a
+     > 2. b
+    # not a heading
+
+paragraph
+
+1.   > > a
+     > 2. b
+    # not a heading

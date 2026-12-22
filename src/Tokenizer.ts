@@ -579,6 +579,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           let textListIndent = 0;
           // Column of the first block quote marker before that paragraph
           let textQuote = 0;
+          // Whether that marker is the only one before the paragraph
+          let textInQuote = false;
           // Whether no paragraph is open before the lines not yet checked, as at the start of the item or after a blank line
           let textClosed = true;
           // Where the lines of itemContents not yet checked for textCol start
@@ -643,7 +645,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                       || (tableContinuation && other.blockquoteListItemStart.test(addedText) && !other.listInterruptsParagraph.test(addedText))
                       // Outside the paragraph's block quote such a list does start, so a lazy line needs a paragraph in it
                       || (addedIndent >= textCol && isOrderedText(addedText, other)
-                        && (textListIndent < 0 || textListIndent === textCol || addedIndent >= textQuote + 4 || endsInParagraph(addedText, hrRegex, this.rules)))) {
+                        && (textListIndent < 0 || textListIndent === textCol || addedIndent >= textQuote + 4 || endsInParagraph(addedText, hrRegex, this.rules)))
+                      || (textInQuote && textListIndent >= 0 && addedText[0] === '>' && isOrderedText(addedText.replace(other.blockquoteSetextReplace2, ''), other))) {
                       continue;
                     }
                   }
@@ -665,6 +668,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     textPad = nested === expanded ? textCol + 4 : 0;
                     textListIndent = listIndent;
                     textQuote = quote;
+                    textInQuote = nested !== expanded && quote === listIndent && expanded.lastIndexOf('>', textCol) === quote;
                     // After a line that may leave a paragraph open, a line that does not surely start a block may be
                     // its text instead. A link definition is not paragraph text that a lazy line continues here.
                     // The table checks take a pipe for text and end textCol at a quote, so those are unsure too
