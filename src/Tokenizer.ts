@@ -654,6 +654,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 }
               }
 
+              // A block quote line with no content closes the paragraph inside the
+              // quote, so the next line has no paragraph to lazily continue
+              if (!pedantic && !lineIsLazy && other.blockquoteBlankLine.test(line)) {
+                break;
+              }
+
               // paragraph continuation unless last line was a different block level element.
               // A lazy last line was paragraph text, and cutting the item indent off it
               // could make it look like the start of a block, so it is not checked
