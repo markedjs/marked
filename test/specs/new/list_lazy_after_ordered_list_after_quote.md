@@ -2,14 +2,14 @@
 gfm: false
 renderExact: true
 ---
-- > a
-    2. ***
-b
+10. 2. >b
+        2. ***
+c
 
 paragraph
 
-1. > a
-     2. # heading
+- -   > b
+         2. # h
 b
 
 paragraph
@@ -20,6 +20,7 @@ b
 
 paragraph
 
-1. > a
-     2. b
-c
+- > q
+    2. x
+       # h
+b
