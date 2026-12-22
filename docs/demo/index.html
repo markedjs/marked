@@ -94,7 +94,7 @@
           <div class="label">
             <span>Input</span> ·
             <a id="permalink">Permalink</a> ·
-            <span>Version: </span>
+            <label for="markedVersion">Version: </label>
             <select id="markedVersion">
               <option value="master" selected>master</option>
               <option value="commonmark">CommonMark</option>
@@ -102,18 +102,18 @@
             </select>
             <span id="versionStatus" role="status"></span> ·
             <button id="clear">Clear</button>
-            <select id="inputType">
+            <select id="inputType" aria-label="Input type">
               <option value="markdown">Markdown</option>
               <option value="options">Options</option>
             </select>
           </div>
-          <textarea id="markdown" class="inputPane"></textarea>
-          <textarea id="options" class="inputPane" placeholder="Options (as JSON)"></textarea>
+          <textarea id="markdown" aria-label="Markdown" class="inputPane"></textarea>
+          <textarea id="options" aria-label="Options (as JSON)" class="inputPane" placeholder="Options (as JSON)"></textarea>
         </div>
 
         <div class="container">
           <div class="label">
-            <select id="outputType">
+            <select id="outputType" aria-label="Output type">
               <option value="preview">Preview</option>
               <option value="html">HTML Source</option>
               <option value="lexer">Lexer Data</option>
@@ -127,14 +127,14 @@
             <noscript>
               <h2>You'll need to enable Javascript to use this tool.</h2>
             </noscript>
-            <iframe src="./preview.html" frameborder="0" sandbox="allow-same-origin allow-top-navigation-by-user-activation"></iframe>
+            <iframe title="Markdown preview" src="./preview.html" frameborder="0" sandbox="allow-same-origin allow-top-navigation-by-user-activation"></iframe>
           </div>
 
-          <textarea id="html" class="pane" readonly="readonly"></textarea>
+          <textarea id="html" aria-label="HTML source" class="pane" readonly="readonly"></textarea>
 
-          <textarea id="lexer" class="pane" readonly="readonly"></textarea>
+          <textarea id="lexer" aria-label="Lexer data" class="pane" readonly="readonly"></textarea>
 
-          <textarea id="quickref" class="pane" readonly="readonly"></textarea>
+          <textarea id="quickref" aria-label="Quick reference" class="pane" readonly="readonly"></textarea>
         </div>
       </div>
     </div>
