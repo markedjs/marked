@@ -44,6 +44,147 @@ describe('marked unit', () => {
     });
   });
 
+  describe('custom tokenizers and setext headings', () => {
+    for (const marker of ['-', '1.']) {
+      it(`keeps a tab-delimited ${marker} marker in a heading when the list tokenizer declines it`, () => {
+        marked.use({
+          tokenizer: {
+            list(src) {
+              if (src.startsWith(`${marker}\t`)) {
+                return undefined;
+              }
+              return false;
+            },
+          },
+        });
+
+        assert.strictEqual(marked.parse(`- a\n  ${marker}\tx\n  b\n  ===\n`), `<ul>\n<li>a<h1>${marker}\tx\nb</h1>\n</li>\n</ul>\n`);
+      });
+    }
+
+    it('preserves a heading after a custom space tokenizer splits blank lines', () => {
+      marked.use({
+        tokenizer: {
+          space(src) {
+            if (src.startsWith('\n')) {
+              return { type: 'space', raw: '\n' };
+            }
+            return false;
+          },
+        },
+      });
+
+      assert.strictEqual(marked.parse('- a\n\n  b\n  ===\n'), '<ul>\n<li>a<h1>b</h1>\n</li>\n</ul>\n');
+    });
+
+    it('preserves a heading after a custom code tokenizer merges a single-line interrupt', () => {
+      marked.use({
+        tokenizer: {
+          code(src) {
+            if (src.startsWith('> q\n')) {
+              return { type: 'code', raw: '> q\n', text: '> q' };
+            }
+            return false;
+          },
+        },
+      });
+
+      assert.strictEqual(marked.parse('- a\n  > q\n  b\n  ===\n'), '<ul>\n<li>a\n&gt; q<h1>b</h1>\n</li>\n</ul>\n');
+    });
+
+    it('preserves a heading after a custom def tokenizer consumes a trailing newline before a blank line', () => {
+      marked.use({
+        tokenizer: {
+          def(src) {
+            if (src.startsWith('[foo]: /url\n')) {
+              return { type: 'def', raw: '[foo]: /url\n', tag: 'foo', href: '/url', title: '' };
+            }
+            return false;
+          },
+        },
+      });
+
+      assert.strictEqual(marked.parse('- a\n  [foo]: /url\n\n  b\n  ===\n'), '<ul>\n<li>a\n[foo]: /url\n<h1>b</h1>\n</li>\n</ul>\n');
+    });
+
+    it('should still match setext heading after custom html tokenizer returns undefined', () => {
+      marked.use({
+        tokenizer: {
+          html() {
+            return undefined;
+          },
+        },
+      });
+      const html = marked.parse('- a\n  <div\n  b\n  ===\n');
+      assert.strictEqual(html, '<ul>\n<li>a\n&lt;div<h1>b</h1>\n</li>\n</ul>\n');
+    });
+
+    it('should still match setext heading after custom multi-line text tokenizer', () => {
+      marked.use({
+        tokenizer: {
+          text(src) {
+            const match = /^[^\n]+\n# h\n/.exec(src);
+            if (match) {
+              return {
+                type: 'text',
+                raw: match[0],
+                text: match[0],
+                tokens: this.lexer.inline(match[0]),
+              };
+            }
+            return false;
+          },
+        },
+      });
+      const html = marked.parse('- a\n  x\n  # h\n  b\n  ===\n');
+      assert.strictEqual(html, '<ul>\n<li>a\nx\n# h\n<h1>b</h1>\n</li>\n</ul>\n');
+    });
+
+    it('should still match setext heading after custom block tokenizer returns text token', () => {
+      marked.use({
+        tokenizer: {
+          heading(src) {
+            if (src.startsWith('# h\n')) {
+              return {
+                type: 'text',
+                raw: '# h\n',
+                text: '# h',
+                tokens: this.lexer.inline('# h'),
+              };
+            }
+            return false;
+          },
+        },
+      });
+      const html = marked.parse('- a\n  # h\n  b\n  ===\n');
+      assert.strictEqual(html, '<ul>\n<li>a# h<h1>b</h1>\n</li>\n</ul>\n');
+    });
+
+    for (const [name, input, expected] of [
+      [
+        'pipe table delimiter',
+        '- a\n  h | y\n  --- | ---\n  b\n  ===\n',
+        '<ul>\n<li>a\nh | y<h1>--- | ---\nb</h1>\n</li>\n</ul>\n',
+      ],
+      [
+        'colon table delimiter',
+        '- a\n  h\n  :---\n  b\n  ===\n',
+        '<ul>\n<li>a\nh<h1>:---\nb</h1>\n</li>\n</ul>\n',
+      ],
+    ]) {
+      it(`preserves a heading when custom table tokenizer declines ${name}`, () => {
+        marked.use({
+          tokenizer: {
+            table() {
+              return undefined;
+            },
+          },
+        });
+        assert.strictEqual(marked.parse(input), expected);
+      });
+    }
+  });
+
   describe('fenced code info string whitespace', () => {
     it('preserves metadata while trimming only ASCII spaces and tabs', () => {
       const token = marked.lexer('~~~ \t\u00a0js meta\u00a0 \t\nx\n~~~')[0];

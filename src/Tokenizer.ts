@@ -942,7 +942,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         for (let start = 0, end; (end = cap[1].indexOf('\n', start)) >= 0; start = end + 1) {
           const header = other.tableHeader.exec(cap[1].slice(start));
           if (header && !isLazyDelimiter(src.slice(start), this.lexer?.state)) {
-            if (tableColumns(header, this.rules)) return;
+            if (tableColumns(header, this.rules)) {
+              if (this.lexer) this.lexer.state.lheadingTableStop = src.length - start;
+              return;
+            }
             break;
           }
         }
