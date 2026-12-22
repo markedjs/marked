@@ -249,6 +249,21 @@ function skipNestedMarkers(line: string, hr: RegExp, rules: Rules) {
   return block;
 }
 
+// The column a paragraph on this line of a list item starts at: Infinity if it holds none,
+// 0 if unsure. A bare list marker less indented than that opens an empty item.
+function paragraphStart(line: string | undefined, hr: RegExp, rules: Rules) {
+  if (line === undefined) {
+    return 0;
+  }
+  if (line.search(rules.other.nonSpaceChar) < 0 || rules.block.heading.test(line) || rules.block.hr.test(line)) {
+    return Infinity;
+  }
+  if (line.includes('\t') || !(rules.other.listInterruptsParagraph.test(line) || rules.other.blockquoteStart.test(line))) {
+    return 0;
+  }
+  return line.length - skipNestedMarkers(line, hr, rules).length;
+}
+
 function isLabelEndInsideToken(src: string, label: string, labelStart: number, rules: Rules, tokenizer: object) {
   if (!label.includes('<')) {
     return false;
@@ -714,13 +729,21 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 // A nested list can start a new paragraph after a code block or blank line.
                 let betweenBlocks = false;
                 let nestedFence = '';
+                // The last line opened an empty list item, which holds no paragraph
+                let emptyItem = false;
+                // The line before the one checked: blank before the item's first line, which starts
+                // a block, and undefined after a lazy line, which is paragraph text
+                let prev: string | undefined = textChecked ? undefined : '';
                 for (const added of itemContents.slice(textChecked).split('\n')) {
                   fence = trackFence(fence, added, this.rules);
+                  emptyItem = false;
                   if (textCol === -2) {
                     continue;
                   }
                   const addedIndent = added.search(other.nonSpaceChar);
                   textChecked += added.length + 1;
+                  const before = prev;
+                  prev = added;
                   if (nestedFence && (addedIndent < 0 || addedIndent >= textCol)) {
                     nestedFence = trackFence(nestedFence, added.slice(textCol), this.rules);
                     continue;
@@ -746,6 +769,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   const nested = expanded.includes('\t') ? expanded : skipNestedMarkers(expanded, hrRegex, this.rules);
                   const blockIndent = nested.search(other.nonSpaceChar);
                   if (blockIndent < 0) {
+                    emptyItem = other.blockquoteListItemStart.test(added)
+                      && addedIndent < paragraphStart(before, hrRegex, this.rules);
+                    if (emptyItem) {
+                      prev = '';
+                    }
                     continue;
                   }
                   const text = nested.slice(blockIndent);
@@ -774,7 +802,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     textCol = -2;
                   }
                 }
-                if (nestedFence || (fence && fence !== '?')) {
+                if (nestedFence || (fence && fence !== '?') || emptyItem) {
                   break;
                 }
                 if (betweenBlocks) {
