@@ -1456,7 +1456,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
     const nextChar = match[1] || '';
 
-    if (!nextChar || !prevChar || this.rules.inline.punctuation.test(prevChar)) {
+    // inline.punctuation excludes `*` and `_`, and the lexer leaves prevChar
+    // unchanged after a literal `_`, so check maskedSrc for a preceding `_`.
+    if (!nextChar || !prevChar
+      || prevChar === '*' || prevChar === '_'
+      || (srcStart > 0 && maskedSrc[srcStart - 1] === '_')
+      || this.rules.inline.punctuation.test(prevChar)) {
       // unicode Regex counts emoji as 1 char; spread into array for proper count
       const lLength = [...match[0]].length - 1;
       let rDelim, rLength, delimTotal = lLength;
