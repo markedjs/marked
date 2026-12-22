@@ -1,4 +1,4 @@
-import { Lexer, Marked } from '../../lib/marked.esm.js';
+import { Lexer, Marked, Tokenizer } from '../../lib/marked.esm.js';
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 
@@ -50,6 +50,56 @@ describe('Lexer', () => {
       assert.ok(htmlBeginRegex(0).test('<div>'));
       assert.ok(blockquoteBeginRegex(0).test('> quote'));
     });
+  });
+
+  describe('setext heading scans inside list items', () => {
+    for (const [name, continuation] of [
+      ['a multiline definition label', '  [foo\n  # bar]: /url\n'],
+      ['a multiline definition title', '  [foo]: /url "\n  > q"\n'],
+      ['a multiline definition label with a colon table delimiter', '  [foo\n  h\n  :---\n  ]: /url\n'],
+      ['a multiline definition title with a colon table delimiter', '  [foo]: /url "\n  h\n  :---\n  "\n'],
+    ]) {
+      it(`recognizes a heading after merging ${name} into text`, () => {
+        const [list] = Lexer.lex(`- a\n${continuation}  b\n  ===\n`);
+        const [text, heading] = list.items[0].tokens;
+        assert.strictEqual(text.type, 'text');
+        assert.strictEqual(heading.type, 'heading');
+        assert.strictEqual(heading.depth, 1);
+        assert.strictEqual(heading.text, 'b');
+      });
+    }
+
+    for (const delimiter of ['|---|', ':---']) {
+      it(`recognizes a heading on ${delimiter} after a single-line definition`, () => {
+        const [list] = Lexer.lex(`- a\n  [foo]: /url\n  ${delimiter}\n  ===\n`);
+        const [text, heading] = list.items[0].tokens;
+        assert.strictEqual(text.type, 'text');
+        assert.strictEqual(heading.type, 'heading');
+        assert.strictEqual(heading.depth, 1);
+        assert.strictEqual(heading.text, delimiter);
+      });
+    }
+
+    it('recognizes a heading after indented code separated by a blank line', () => {
+      const [list] = Lexer.lex('- a\n  [foo]: /url\n      code1\n\n      code2\n  b\n  ===\n');
+      const heading = list.items[0].tokens.at(-1);
+      assert.strictEqual(heading.type, 'heading');
+      assert.strictEqual(heading.depth, 1);
+      assert.strictEqual(heading.text, 'b');
+    });
+
+    for (const [name, continuation] of [
+      ['a GFM indented pipe continuation in text', '  x\n      |\n'],
+      ['a GFM indented pipe continuation in code', '  [foo]: /url\n      |\n'],
+    ]) {
+      it(`keeps ${name} inside the setext heading`, () => {
+        const [list] = Lexer.lex(`- a\n${continuation}  b\n  ===\n`);
+        const [heading] = list.items[0].tokens;
+        assert.strictEqual(list.items[0].tokens.length, 1);
+        assert.strictEqual(heading.type, 'heading');
+        assert.strictEqual(heading.depth, 1);
+      });
+    }
   });
 
   describe('paragraph', () => {
@@ -1797,6 +1847,102 @@ paragraph
         ],
       });
     });
+
+    it('keeps a trailing space at the end of input in raw', () => {
+      expectTokens({
+        md: '- item ',
+        tokens: [
+          {
+            type: 'list',
+            raw: '- item ',
+            ordered: false,
+            start: '',
+            loose: false,
+            items: [
+              {
+                type: 'list_item',
+                raw: '- item',
+                task: false,
+                loose: false,
+                text: 'item',
+                tokens: [
+                  {
+                    type: 'text',
+                    raw: 'item',
+                    text: 'item',
+                    tokens: [{ type: 'text', raw: 'item', text: 'item', escaped: false }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+    });
+
+    it('keeps a trailing tab at the end of input in raw', () => {
+      expectTokens({
+        md: '- item\t',
+        tokens: [
+          {
+            type: 'list',
+            raw: '- item\t',
+            ordered: false,
+            start: '',
+            loose: false,
+            items: [
+              {
+                type: 'list_item',
+                raw: '- item',
+                task: false,
+                loose: false,
+                text: 'item',
+                tokens: [
+                  {
+                    type: 'text',
+                    raw: 'item',
+                    text: 'item',
+                    tokens: [{ type: 'text', raw: 'item', text: 'item', escaped: false }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+    });
+
+    it('keeps a trailing space after an ordered item at the end of input in raw', () => {
+      expectTokens({
+        md: '1. item ',
+        tokens: [
+          {
+            type: 'list',
+            raw: '1. item ',
+            ordered: true,
+            start: 1,
+            loose: false,
+            items: [
+              {
+                type: 'list_item',
+                raw: '1. item',
+                task: false,
+                loose: false,
+                text: 'item',
+                tokens: [
+                  {
+                    type: 'text',
+                    raw: 'item',
+                    text: 'item',
+                    tokens: [{ type: 'text', raw: 'item', text: 'item', escaped: false }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+    });
   });
 
   describe('html', () => {
@@ -1850,6 +1996,21 @@ paragraph
             raw: 'next',
             text: 'next',
             tokens: [{ type: 'text', raw: 'next', text: 'next', escaped: false }],
+          },
+        ],
+      });
+    });
+
+    it('html with a trailing space at the end of input', () => {
+      expectTokens({
+        md: '<!-- comment -->\n ',
+        tokens: [
+          {
+            type: 'html',
+            raw: '<!-- comment -->\n ',
+            pre: false,
+            block: true,
+            text: '<!-- comment -->\n',
           },
         ],
       });
@@ -2501,6 +2662,71 @@ paragraph
       const tokensB = lexer.lex('Test');
 
       assert.deepEqual(tokensA, tokensB);
+    });
+  });
+
+  describe('inline tag closer hints', () => {
+    it('isolates closer hints across sequential, nested, and direct tokenizer calls', () => {
+      const tokenizer = new Tokenizer();
+      const m = new Marked({
+        tokenizer,
+        extensions: [{
+          name: 'customWrap',
+          level: 'inline',
+          start(src) {
+            return src.indexOf('{');
+          },
+          tokenizer(src) {
+            const match = /^\{([^}]*)\}/.exec(src);
+            if (!match) return;
+            // Calling tag() with a synthesized string while an outer pass has no `>`
+            const direct = this.lexer.tokenizer.tag('<!a >');
+            return {
+              type: 'customWrap',
+              raw: match[0],
+              text: direct ? direct.raw : '',
+              tokens: this.lexer.inlineTokens(match[1] === 'decl' ? '<!b >' : match[1]),
+            };
+          },
+          renderer(token) {
+            return `${token.text}${this.parser.parseInline(token.tokens)}`;
+          },
+        }],
+      });
+
+      assert.strictEqual(m.parseInline('<!a <!b {decl}'), '&lt;!a &lt;!b <!a ><!b >');
+      assert.strictEqual(m.parseInline('<!a '), '&lt;!a ');
+      assert.strictEqual(m.parseInline('<!a >'), '<!a >');
+
+      const lexer = new Lexer();
+      const token = lexer.tokenizer.link('[<!a <!b ](x)');
+      assert.strictEqual(token?.type, 'link');
+      assert.strictEqual(lexer.tokenizer.link('[<!a ](x)>'), undefined);
+    });
+
+    for (const rule of ['tag', 'autolink']) {
+      it(`masks custom ${rule} matches without a closing angle bracket`, () => {
+        const lexer = new Lexer({ gfm: false });
+        lexer.tokenizer.rules.inline = { ...lexer.tokenizer.rules.inline, [rule]: /^<(custom\*)/ };
+        const src = '*a <custom* <b*';
+        const [em] = lexer.inlineTokens(src);
+        assert.strictEqual(em.type, 'em');
+        assert.strictEqual(em.raw, src);
+      });
+    }
+
+    it('does not bypass custom rules.inline.tag overrides including in-place mutations', () => {
+      const lexer = new Lexer({ gfm: false, pedantic: false });
+      const originalTag = lexer.tokenizer.rules.inline.tag;
+      try {
+        lexer.tokenizer.rules.inline.tag = /^<CUSTOM[^\s]*/;
+        const tokens = lexer.inlineTokens('<CUSTOM text');
+        assert.strictEqual(tokens[0].type, 'html');
+        assert.strictEqual(tokens[0].raw, '<CUSTOM');
+        assert.strictEqual(lexer.tokenizer.link('[<CUSTOM](x)'), undefined);
+      } finally {
+        lexer.tokenizer.rules.inline.tag = originalTag;
+      }
     });
   });
 });
