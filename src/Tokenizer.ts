@@ -250,6 +250,39 @@ function isLabelEndInsideToken(src: string, label: string, labelStart: number, r
   return false;
 }
 
+// Whether the last block in tokens, looking into the last item of a list and
+// into a blockquote, is a paragraph that a lazy continuation line can extend.
+// A link reference definition with no blank line after it leaves the paragraph open.
+function endsInParagraph(tokens: Token[] | undefined): boolean {
+  if (!tokens) {
+    return false;
+  }
+  let i = tokens.length - 1;
+  while (i >= 0 && tokens[i].type === 'space') {
+    // a blank line has already closed the paragraph
+    if (tokens[i].raw.includes('\n')) {
+      return false;
+    }
+    i--;
+  }
+  const token = tokens[i];
+  // nested src has no trailing newline, so a trailing '\n' in raw is a single
+  // blank line that the lexer or the def rule merged into this token
+  if (!token || token.raw.endsWith('\n')) {
+    return false;
+  }
+  if (token.type === 'paragraph' || token.type === 'text' || token.type === 'def') {
+    return true;
+  }
+  if (token.type === 'list') {
+    return endsInParagraph((token as Tokens.List).items.at(-1)?.tokens);
+  }
+  if (token.type === 'blockquote') {
+    return endsInParagraph((token as Tokens.Blockquote).tokens);
+  }
+  return false;
+}
+
 // Block tokenization consumes from the front. Use the remaining length to
 // identify the next line, including repeated headers and delimiters.
 function isLazyDelimiter(src: string, state: _Lexer['state']) {
@@ -483,6 +516,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           }
           const type = tokens[index]?.type;
           if (quoteEnd.has(type)) break;
+          // A lazy line only continues a paragraph, so a list whose last block is not a paragraph ends the blockquote.
+          if (type === 'list' && !pedantic && !endsInParagraph((tokens[index] as Tokens.List).items.at(-1)?.tokens)) break;
           if (type === 'blockquote' || type === 'list') {
             replay = tokens[index] as Tokens.Blockquote | Tokens.List;
             tokens.length = index;
