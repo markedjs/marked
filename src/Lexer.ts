@@ -25,6 +25,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     top: boolean;
     /** lexing the content of a block quote, whose nested markers the outermost one has expanded */
     inBlockquote: boolean;
+    /** Source column after container markers, or -1 for a lazy table delimiter. */
+    lineColumn?: (remaining: number) => number;
+    /** Header and delimiter rejected before paragraph tokenization. */
+    rejectedTable?: string;
+    /** Remaining src length at the start of a GFM table that rejected lheading. */
+    lheadingTableStop?: number;
     /** the last block token lexed in the current block run, so a tokenizer can check the token before it */
     lastToken?: Token;
   };
@@ -32,6 +38,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   inlineQueue: { src: string, tokens: Token[] }[];
 
   tokenizer: _Tokenizer<ParserOutput, RendererOutput>;
+  #useLheadingSkip: boolean | undefined;
 
   /**
    * The token most recently appended to via #appendRaw, and whether its raw
@@ -164,6 +171,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       src = src.replace(other.tabCharGlobal, '    ').replace(other.spaceLine, '');
     }
 
+    let lheadingBlocked = false;
+    let lheadingTableStop = 0;
     let srcLength = Infinity;
     let lastParagraph: Token | undefined;
     const mergeAdjacentParagraphs = this.options.gfm && !this.options.pedantic
@@ -183,6 +192,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         if (token = extTokenizer.call({ lexer: this }, src, tokens)) {
           src = src.substring(token.raw.length);
           tokens.push(token);
+          lheadingBlocked = false;
           return true;
         }
         return false;
@@ -196,13 +206,16 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         const lastToken = tokens.at(-1);
         if (token.raw.length === 1 && lastToken !== undefined) {
           // if there's a single \n as a spacer, it's terminating the last line,
-          // so move it there so that we don't get unnecessary paragraph tags
-          lastToken.raw += '\n';
+          // so move it there so that we don't get unnecessary paragraph tags.
+          // At the end of the src given to blockTokens, which includes nested
+          // block content, the single character can be a space or tab instead.
+          lastToken.raw += token.raw;
           if (lastToken === this.#lastRawToken) {
-            this.#lastRawEndsWithNewline = true;
+            this.#lastRawEndsWithNewline = token.raw === '\n';
           }
         } else {
           tokens.push(token);
+          lheadingBlocked = false;
         }
         continue;
       }
@@ -216,8 +229,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           this.#appendRaw(lastToken, token.raw);
           lastToken.text += '\n' + token.text;
           this.inlineQueue.at(-1)!.src = lastToken.text;
+          if (lheadingBlocked && token.raw.includes('\n') && other.lheadingContInterrupt.test(token.raw)) {
+            lheadingBlocked = false;
+          }
         } else {
           tokens.push(token);
+          lheadingBlocked = false;
         }
         continue;
       }
@@ -226,6 +243,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (token = this.tokenizer.fences(src)) {
         src = src.substring(token.raw.length);
         tokens.push(token);
+        lheadingBlocked = false;
         continue;
       }
 
@@ -233,6 +251,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (token = this.tokenizer.heading(src)) {
         src = src.substring(token.raw.length);
         tokens.push(token);
+        lheadingBlocked = false;
         continue;
       }
 
@@ -240,6 +259,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (token = this.tokenizer.hr(src)) {
         src = src.substring(token.raw.length);
         tokens.push(token);
+        lheadingBlocked = false;
         continue;
       }
 
@@ -247,6 +267,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (token = this.tokenizer.blockquote(src)) {
         src = src.substring(token.raw.length);
         tokens.push(token);
+        lheadingBlocked = false;
         continue;
       }
 
@@ -254,6 +275,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (token = this.tokenizer.list(src)) {
         src = src.substring(token.raw.length);
         tokens.push(token);
+        lheadingBlocked = false;
         continue;
       }
 
@@ -261,6 +283,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (token = this.tokenizer.html(src)) {
         src = src.substring(token.raw.length);
         tokens.push(token);
+        lheadingBlocked = false;
         continue;
       }
 
@@ -272,6 +295,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           this.#appendRaw(lastToken, token.raw);
           lastToken.text += '\n' + token.raw;
           this.inlineQueue.at(-1)!.src = lastToken.text;
+          if (lheadingBlocked && token.raw.includes('\n') && other.lheadingContInterrupt.test(token.raw)) {
+            lheadingBlocked = false;
+          }
         } else {
           // The first definition of a label wins, but a later one still consumes its text
           if (!this.tokens.links[token.tag]) {
@@ -281,6 +307,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             };
           }
           tokens.push(token);
+          lheadingBlocked = false;
         }
         continue;
       }
@@ -289,14 +316,28 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (token = this.tokenizer.table(src)) {
         src = src.substring(token.raw.length);
         tokens.push(token);
+        lheadingBlocked = false;
         continue;
       }
 
       // lheading
-      if (token = this.tokenizer.lheading(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
+      if (lheadingBlocked && src.length < lheadingTableStop) {
+        lheadingBlocked = false;
+        lheadingTableStop = 0;
+      }
+      if (!lheadingBlocked) {
+        if (token = this.tokenizer.lheading(src)) {
+          src = src.substring(token.raw.length);
+          tokens.push(token);
+          lheadingTableStop = 0;
+          continue;
+        }
+        if (this.state.lheadingTableStop) {
+          lheadingTableStop = this.state.lheadingTableStop;
+          this.state.lheadingTableStop = undefined;
+        } else {
+          lheadingTableStop = 0;
+        }
       }
 
       // top-level paragraph
@@ -333,12 +374,35 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         }
         lastParagraphClipped = cutSrc.length !== src.length;
         src = src.substring(token.raw.length);
+        lheadingBlocked = false;
         continue;
       }
 
       // text
       if (token = this.tokenizer.text(src)) {
         src = src.substring(token.raw.length);
+        if (src.indexOf('\n', 1) !== -1) {
+          this.#useLheadingSkip ??= !this.options.pedantic
+            && this.tokenizer.lheading === _Tokenizer.prototype.lheading
+            && this.tokenizer.space === _Tokenizer.prototype.space
+            && this.tokenizer.code === _Tokenizer.prototype.code
+            && this.tokenizer.hr === _Tokenizer.prototype.hr
+            && this.tokenizer.list === _Tokenizer.prototype.list
+            && this.tokenizer.html === _Tokenizer.prototype.html
+            && this.tokenizer.def === _Tokenizer.prototype.def
+            && this.tokenizer.table === _Tokenizer.prototype.table
+            && this.tokenizer.text === _Tokenizer.prototype.text;
+          if (this.#useLheadingSkip) {
+            if (lheadingBlocked) {
+              if (other.lheadingLineInterrupt.test(token.raw)) {
+                lheadingBlocked = false;
+              }
+            } else if (!other.lheadingStartBlocker.test(token.raw)
+              && !other.lheadingLineInterrupt.test(token.raw)) {
+              lheadingBlocked = true;
+            }
+          }
+        }
         const lastToken = tokens.at(-1);
         if (lastToken?.type === 'text') {
           this.#appendRaw(lastToken, token.raw);
@@ -358,6 +422,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     }
 
     this.state.top = true;
+    // A Setext heading can consume a rejected table without calling paragraph().
+    this.state.rejectedTable = undefined;
     this.state.lastToken = outerLastToken;
     return tokens;
   }
