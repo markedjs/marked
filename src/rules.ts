@@ -48,6 +48,8 @@ const gfmTableHeader = edit(/^ *([^\n ].*)\n {0,3}(delimiter)/)
   .replace('delimiter', gfmTableDelimiter)
   .getRegex();
 
+const gfmTaskMarker = /\[[\t\fxX\p{Z}]\]/u;
+
 const _other = {
   codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm,
   listInterruptsParagraph: /^ {0,3}(?:[*+-]|0{0,8}1[.)])[ \t]+[^ \t\n]/,
@@ -83,9 +85,9 @@ const _other = {
   listSetextUnderline: /^ {0,3}(?:=+|-+)[ \t]*$/,
   setextContinuationIndent: /\n[ \t]+/g,
   listReplaceNesting: /^ {1,4}(?=( {4})*[^ ])/g,
-  listIsTask: /^\[[ xX]\][ \t]+\S/,
-  listReplaceTask: /^\[[ xX]\][ \t]+/,
-  listTaskCheckbox: /\[[ xX]\]/,
+  listIsTask: edit(/^marker[ \t]+\S/, 'u').replace('marker', gfmTaskMarker).getRegex(),
+  listReplaceTask: edit(/^marker[ \t]+/, 'u').replace('marker', gfmTaskMarker).getRegex(),
+  listTaskCheckbox: gfmTaskMarker,
   anyLine: /\n.*\n/,
   hrefBrackets: /^<(.*)>$/,
   tableHeader: edit(/^header(?:\n|$)/).replace('header', gfmTableHeader).getRegex(),

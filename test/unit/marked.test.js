@@ -1814,4 +1814,38 @@ br
       assert.strictEqual(html.trim(), '<p><em>text</em></p>');
     });
   });
+
+  describe('list fenced code tabs with custom tokenizers', () => {
+    const md = '- a\n  ```\n  \tx\n  ```\n';
+
+    it('does not overwrite a custom fences tokenizer code token', () => {
+      marked.use({
+        tokenizer: {
+          fences(src) {
+            const match = /^```\n[\s\S]*?\n```\n?/.exec(src);
+            if (match) {
+              return { type: 'code', raw: match[0], lang: '', text: 'custom fences' };
+            }
+          },
+        },
+      });
+      assert.strictEqual(marked.parse(md), '<ul>\n<li>a<pre><code>custom fences\n</code></pre>\n</li>\n</ul>\n');
+    });
+
+    it('does not overwrite a block extension code token', () => {
+      marked.use({
+        extensions: [{
+          name: 'customCode',
+          level: 'block',
+          tokenizer(src) {
+            const match = /^```\n[\s\S]*?\n```\n?/.exec(src);
+            if (match) {
+              return { type: 'code', raw: match[0], lang: '', text: 'custom extension' };
+            }
+          },
+        }],
+      });
+      assert.strictEqual(marked.parse(md), '<ul>\n<li>a<pre><code>custom extension\n</code></pre>\n</li>\n</ul>\n');
+    });
+  });
 });
