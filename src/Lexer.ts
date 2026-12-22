@@ -849,6 +849,13 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     while ((match = blockSkip.exec(src))) {
       const start = match.index + (match[2] ? match[2].length : 0);
       let end = match.index + match[0].length;
+      const code = match.groups?.b;
+      if (code && originalSrc[end - code.length - 1] === '`') {
+        // An escape mask can shorten a backtick run, but a closing run must
+        // match the opener in the original input.
+        blockSkip.lastIndex = start + code.length;
+        continue;
+      }
       if (src.charAt(start) === '<') {
         const canBeTag = !defaultTag || !tagCloserFrame || hasPossibleTagCloser(tagCloserFrame, start);
         const canBeAutolink = !defaultAutolink || !tagCloserFrame || match[0] !== '<'
