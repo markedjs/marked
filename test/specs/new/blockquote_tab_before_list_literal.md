@@ -37,3 +37,27 @@ renderExact: true
 > - `a
 > 	  word
 >   end`
+
+> foo
+> ===
+> <span>
+> 	- 	bar
+> </span>
+
+> - # heading
+> <span>
+> 	- 	bar
+> </span>
+
+> - ~~~
+>   code
+>   ~~~
+> <span>
+> 	- 	bar
+> </span>
+
+> - heading
+>   # something
+> <span>
+> 	- 	bar
+> </span>
