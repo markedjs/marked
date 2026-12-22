@@ -103,11 +103,10 @@ export function splitCells(tableRow: string, count?: number) {
  *
  * @param str
  * @param c
- * @param invert Remove suffix of non-c chars instead. Default falsey.
  */
-export function rtrim(str: string, c: string, invert = false) {
+export function rtrim(str: string, c: string) {
   let end = str.length;
-  while (end > 0 && (str[end - 1] === c) !== invert) end--;
+  while (end > 0 && str[end - 1] === c) end--;
   return str.slice(0, end);
 }
 

@@ -942,7 +942,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         for (let start = 0, end; (end = cap[1].indexOf('\n', start)) >= 0; start = end + 1) {
           const header = other.tableHeader.exec(cap[1].slice(start));
           if (header && !isLazyDelimiter(src.slice(start), this.lexer?.state)) {
-            if (tableColumns(header, this.rules)) return;
+            if (tableColumns(header, this.rules)) {
+              if (this.lexer) this.lexer.state.lheadingTableStop = src.length - start;
+              return;
+            }
             break;
           }
         }
@@ -1167,11 +1170,17 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   emStrong(src: string, maskedSrc: string, prevChar = ''): Tokens.Em | Tokens.Strong | undefined {
+    const delimChar = src[0];
+    if (delimChar !== '*' && delimChar !== '_') return;
+    // An override can fall back here at each position in a run the lexer would normally skip.
+    const srcStart = maskedSrc.length - src.length;
+    const lastPossibleEmStrongCloserIndex = cachedLastPossibleEmStrongCloserIndex(this, maskedSrc, delimChar);
+    if (lastPossibleEmStrongCloserIndex <= srcStart) return;
+
     let match = this.rules.inline.emStrongLDelim.exec(src);
     if (!match) return;
     if (!match[1] && !match[2] && !match[3] && !match[4]) return;
 
-    const delimChar = match[0][0];
     // A mid-run opener (for example the second star of an unmatched `**`) must
     // only pair with a delimiter that can only close, otherwise it steals the
     // opener of a later span (`**a*b*c` must be `**a<em>b</em>c`).
@@ -1181,7 +1190,6 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     // as text after the whole run failed to match or used to close an earlier
     // span. Flanking and rules 9-10 are about the whole run, so find its start.
     // Pedantic follows markdown.pl, which has no such rules.
-    const srcStart = maskedSrc.length - src.length;
     let runStart = srcStart;
     while (!this.options.pedantic && runStart > 0 && maskedSrc[runStart - 1] === delimChar) {
       runStart--;
@@ -1213,14 +1221,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const runLength = srcStart - runStart + lLength;
       const openerCanClose = !this.options.pedantic && !!runPrevChar.trim()
         && (!!nextChar || (delimChar === '*' && !runPrevPunct));
-      if (delimChar !== '*' && delimChar !== '_') return;
       const endReg = delimChar === '*' ? this.rules.inline.emStrongRDelimAst : this.rules.inline.emStrongRDelimUnd;
-      const lastPossibleEmStrongCloserIndex = cachedLastPossibleEmStrongCloserIndex(this, maskedSrc, delimChar);
-      const emStrongCloserWindowStart = maskedSrc.length - src.length + lLength;
+      const emStrongCloserWindowStart = srcStart + lLength;
       if (lastPossibleEmStrongCloserIndex < emStrongCloserWindowStart) return;
       // Clip maskedSrc to same section of string as src (move to lexer?)
       maskedSrc = maskedSrc.slice(-1 * src.length + lLength);
-      const lastPossibleEmStrongCloserIndexInWindow = lastPossibleEmStrongCloserIndex - emStrongCloserWindowStart;
+      let lastPossibleEmStrongCloserIndexInWindow = lastPossibleEmStrongCloserIndex - emStrongCloserWindowStart;
       endReg.lastIndex = 0;
 
       while ((match = endReg.exec(maskedSrc)) !== null) {
@@ -1271,12 +1277,16 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           }
         }
 
-        // shortcut: where this closer would end the scan, this run stays
-        // unmatched even if a later closer could close it. Known gap:
-        // `*a**b** c*` gives `*a<strong>b</strong> c*` where CommonMark gives
-        // `<em>a<strong>b</strong> c</em>`; scanning on would make emphasis
-        // quadratic.
-        if (closesMid && delimTotal <= rLength) break;
+        // In `*a**b** c*` the second `**` closes only the inner span. Try
+        // just the next run for the outer span so unmatched openers don't
+        // repeatedly scan the rest of the paragraph.
+        if (closesMid && delimTotal <= rLength) {
+          if (rLength !== midOpenTotal || endReg.lastIndex > lastPossibleEmStrongCloserIndexInWindow) break;
+          midOpenTotal = 0;
+          midDelimTotal -= rLength;
+          lastPossibleEmStrongCloserIndexInWindow = maskedSrc.indexOf(delimChar, endReg.lastIndex);
+          continue;
+        }
 
         delimTotal -= rLength;
         // Closing part of this run also closes the openers inside it
@@ -1345,6 +1355,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
   del(src: string, maskedSrc: string, prevChar = ''): Tokens.Del | undefined {
     if (src.charCodeAt(0) !== 126) return; // ~
+    const srcStart = maskedSrc.length - src.length;
+    const lastPossibleDelCloserIndex = cachedLastPossibleDelCloserIndex(this, maskedSrc);
+    if (lastPossibleDelCloserIndex <= srcStart) return;
+
     let match = this.rules.inline.delLDelim.exec(src);
     if (!match) return;
 
@@ -1356,8 +1370,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       let rDelim, rLength, delimTotal = lLength;
 
       const endReg = this.rules.inline.delRDelim;
-      const lastPossibleDelCloserIndex = cachedLastPossibleDelCloserIndex(this, maskedSrc);
-      const delCloserWindowStart = maskedSrc.length - src.length + lLength;
+      const delCloserWindowStart = srcStart + lLength;
       if (lastPossibleDelCloserIndex < delCloserWindowStart) return;
       // Clip maskedSrc to same section of string as src
       maskedSrc = maskedSrc.slice(-1 * src.length + lLength);
