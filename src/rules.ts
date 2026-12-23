@@ -663,7 +663,7 @@ function gfmText(withEmails: boolean) {
     .replace('emailTail', withEmails ? /|[^a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-](?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)/ : '')
     // GFM: a protocol autolink does not start right after a letter, which would make that letter part of
     // the scheme. Without lookbehind support, keep stopping at every `protocol://`.
-    .replace('protocolStart', supportsLookbehind ? '(?<![a-zA-Z])' : '')
+    .replace('protocolStart', supportsLookbehind ? '(?<![a-zA-Z<])' : '')
     .replace('protocol', _caseInsensitiveProtocol)
     .replace(/emailProtocol/g, /(?:mailto|xmpp):/)
     // GFM: a www autolink starts only at the beginning of a line, after whitespace or after
