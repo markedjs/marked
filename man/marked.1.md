@@ -29,6 +29,9 @@ marked --output="hello world.html" -i in.md --no-breaks
 
 ## OPTIONS
 
+Short options that take a value (`-s`, `-i`, `-o`, `-c`) accept it either attached or as the next argument.
+For example, `marked -tsHi` is equivalent to `marked -t -s Hi`. The rest of the group after `-s` is the string to parse.
+
 * --
 End option parsing. Arguments after this are treated as input filenames, even if they start with a hyphen.
 

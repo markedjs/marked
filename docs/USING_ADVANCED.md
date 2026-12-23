@@ -347,6 +347,6 @@ await import('marked/bin/marked');
 ```
 
 ```sh
-$ node my-marked.mjs -s '**hello _world_**'
+$ node my-marked.mjs -s'**hello _world_**'
 <p><strong class="highlight">hello <em>world</em></strong></p>
 ```

@@ -55,7 +55,7 @@ $ cat hello.html
 ```
 
 ``` bash
-# Example with string input
+# Example with string input (also accepts -s"*hello world*")
 $ marked -s "*hello world*"
 <p><em>hello world</em></p>
 ```

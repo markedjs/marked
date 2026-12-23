@@ -306,6 +306,40 @@ describe('bin/marked', () => {
     });
   });
 
+  describe('short options', () => {
+    it('keeps flag letters in an attached string value', testInput({
+      args: ['-sabc'],
+      stdout: '<p>abc</p>',
+    }));
+
+    for (const args of [['-tsHi'], ['-ts', 'Hi']]) {
+      it(`accepts a value after grouped flags in ${JSON.stringify(args)}`, async() => {
+        const mocks = createMocks();
+        mocks.process.argv = ['node', 'marked', ...args];
+        await main(mocks.process);
+        assert.strictEqual(mocks.code, 0);
+        assert.strictEqual(JSON.parse(mocks.stdout)[0].text, 'Hi');
+      });
+    }
+
+    it('keeps attached input, config and output paths intact', async() => {
+      const dir = await mkdtemp(resolve(tmpdir(), 'marked-short-'));
+      try {
+        await writeFile(resolve(dir, 'input file.md'), 'line1\nline2');
+        await writeFile(resolve(dir, 'config.json'), '{"breaks":true}');
+        const { stdout, stderr } = await execFileAsync(process.execPath, [
+          resolve(import.meta.dirname, '../../bin/marked.js'),
+          '-iinput file.md', '-cconfig.json', '-nooutput file.txt',
+        ], { cwd: dir });
+        assert.strictEqual(stdout, '');
+        assert.strictEqual(stderr, '');
+        assert.strictEqual(await readFile(resolve(dir, 'output file.txt'), 'utf8'), '<p>line1<br>line2</p>\n');
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+  });
+
   describe('string', () => {
     it('--string= accepts empty input instead of reading stdin', testInput({
       args: ['--string='],

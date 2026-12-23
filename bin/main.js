@@ -80,10 +80,17 @@ export async function main(nodeProcess) {
     let opt;
     let noclobber;
     let argValue;
+    let shortOptions = '';
 
     function getArg() {
-      let arg = argv.shift();
       argValue = undefined;
+      if (shortOptions) {
+        const flag = '-' + shortOptions[0];
+        shortOptions = shortOptions.slice(1);
+        return flag;
+      }
+
+      let arg = argv.shift();
 
       if (arg.indexOf('--') === 0) {
         // e.g. --opt
@@ -93,18 +100,10 @@ export async function main(nodeProcess) {
           argValue = arg.slice(eqIndex + 1);
           arg = arg.slice(0, eqIndex);
         }
-      } else if (arg[0] === '-') {
-        if (arg.length > 2) {
-          // e.g. -abc
-          argv = arg.substring(1).split('').map(function(ch) {
-            return '-' + ch;
-          }).concat(argv);
-          arg = argv.shift();
-        } else {
-          // e.g. -a
-        }
-      } else {
-        // e.g. foo
+      } else if (arg[0] === '-' && arg.length > 2) {
+        // Keep the suffix intact until we know whether the flag takes a value.
+        shortOptions = arg.slice(2);
+        arg = arg.slice(0, 2);
       }
 
       return arg;
@@ -113,6 +112,11 @@ export async function main(nodeProcess) {
     function getOptionValue(option) {
       if (argValue !== undefined) {
         return argValue;
+      }
+      if (shortOptions) {
+        const value = shortOptions;
+        shortOptions = '';
+        return value;
       }
       if (argv.length === 0) {
         throw new Error(`marked: option '${option}' requires an argument`);
@@ -128,8 +132,8 @@ export async function main(nodeProcess) {
       return value;
     }
 
-    while (argv.length) {
-      if (argv[0] === '--') {
+    while (shortOptions || argv.length) {
+      if (!shortOptions && argv[0] === '--') {
         files.push(...argv.slice(1));
         break;
       }
