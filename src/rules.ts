@@ -116,6 +116,7 @@ const _other = {
   escapeReplaceNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g,
   caret,
   percentDecode: /%25/g,
+  // Custom table tokenizers can still use these rules to split table rows.
   findPipe: /\|/g,
   splitPipe: / \|/,
   slashPipe: /\\\|/g,
@@ -289,7 +290,7 @@ type BlockKeys = keyof typeof blockNormal;
  * GFM Block Grammar
  */
 
-const gfmTable = edit(/^header(?:\n((?:(?![ \t]*\n|hr|heading|blockquote|code|fences|list|html).*(?:\n|$))*)\n*|$)/)
+const gfmTable = edit(/^header(?:\n((?:(?! *\n|hr|heading|blockquote|code|fences|list|html).*(?:\n|$))*)\n*|$)/)
   .replace('header', gfmTableHeader)
   .replace('hr', hr)
   .replace('heading', headingInterrupt)

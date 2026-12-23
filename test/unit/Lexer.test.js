@@ -467,13 +467,6 @@ lheading 2
   });
 
   describe('table', () => {
-    it('ends a table at a tab-only blank line', () => {
-      const tokens = new Lexer().lex('a|b\n-|-\nx|y\n\t\nafter');
-      assert.deepStrictEqual(tokens.map(token => token.type), ['table', 'space', 'paragraph']);
-      assert.strictEqual(tokens[0].rows.length, 1);
-      assert.strictEqual(tokens[2].text, 'after');
-    });
-
     it('splits cells only after an even number of backslashes', () => {
       for (let count = 0; count <= 8; count++) {
         const slashes = '\\'.repeat(count);

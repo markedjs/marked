@@ -58,7 +58,7 @@ export function cleanUrl(href: string) {
   return href;
 }
 
-export function splitCells(tableRow: string, count?: number) {
+function splitEscapedCells(tableRow: string) {
   const cells: string[] = [];
   let start = 0;
   for (let i = tableRow.indexOf('|'); i !== -1; i = tableRow.indexOf('|', i + 1)) {
@@ -70,6 +70,13 @@ export function splitCells(tableRow: string, count?: number) {
     start = i + 1;
   }
   cells.push(tableRow.slice(start));
+  return cells;
+}
+
+export function splitCells(tableRow: string, count?: number) {
+  // Without a backslash directly before a pipe, every pipe separates cells.
+  const checkEscapes = tableRow.includes('\\|');
+  const cells = checkEscapes ? splitEscapedCells(tableRow) : tableRow.split('|');
 
   // First/last cell in a row cannot be empty if it has no leading/trailing pipe
   if (!other.tableContent.test(cells[0])) {
@@ -96,7 +103,8 @@ export function splitCells(tableRow: string, count?: number) {
     while (!other.tableContent.test(cell[end - 1])) {
       end--;
     }
-    cells[i] = cell.slice(start, end).replace(other.slashPipe, '|');
+    const text = cell.slice(start, end);
+    cells[i] = checkEscapes ? text.replace(other.slashPipe, '|') : text;
   }
   return cells;
 }
