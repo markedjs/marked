@@ -30,3 +30,10 @@ paragraph
 1.   1. > a
          > 2. b
 :-:
+
+paragraph
+
+1.   1. > a
+    b
+    ===
+|-|
