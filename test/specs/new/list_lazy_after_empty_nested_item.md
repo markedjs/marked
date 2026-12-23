@@ -269,3 +269,156 @@ lazy line in the list
     text
     *
 lazy line in the list
+
+* [a]:
+  /url
+  "title"
+  --
+lazy line in the list
+
+* [a]: /url
+  [a]: /url
+  --
+lazy line in the list
+
+* <!--
+  comment
+  -->
+  text
+  *
+lazy line in the list
+
+* a
+  <b>
+  *
+lazy line in the list
+
+* - one
+  -
+
+    text
+  *
+lazy line in the list
+
+* -
+    one
+
+      two
+    *
+lazy line in the list
+
+* > one
+  > *
+lazy line in the list
+  > *
+lazy line in the list
+
+* -
+       text
+    *
+lazy line in the list
+
+paragraph
+
+- - one
+  -    two
+    *
+not in the list
+
+- - ```
+
+    code
+    *
+not in the list
+
+- Tasks
+  - one
+  -
+
+    more
+  --
+not in the list
+
+* [a]: /url
+  paragraph text
+  --
+not in the list
+
+* [a]: /url
+  para
+  ===
+  *
+not in the list
+
+- [b]: not a def
+  --
+not in the list
+
+- [b]: /url "title" text
+  --
+not in the list
+
+- [a]: /url
+  --
+  --
+not in the list
+
+- <!--
+  comment
+  -->
+  -
+not in the list
+
+- <pre>
+  code
+  </pre>
+  -
+not in the list
+
+- <script>
+  x
+  </script>
+  -
+not in the list
+
+- <style>
+
+  x
+  </style>
+  -
+not in the list
+
+- <?php
+  x
+  ?>
+  -
+not in the list
+
+- <!DOCTYPE
+  html>
+  -
+not in the list
+
+- <![CDATA[
+  x
+  ]]>
+  -
+not in the list
+
+- text
+  <!--
+  comment
+  -->
+  -
+not in the list
+
+- > <!--
+  > comment
+  > -->
+  > -
+not in the list
+
+* <img src="a.png" title="a tag that is longer than ninety-nine characters, all of them on the first line of the block">
+  text
+  *
+not in the list

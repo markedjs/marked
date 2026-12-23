@@ -249,97 +249,75 @@ function skipNestedMarkers(line: string, rules: Rules) {
   return block;
 }
 
-interface OpenBlocks {
-  // Content offset of each open nested list item, 0 for a block quote
-  containers: number[];
-  // Whether a lazy line can continue a paragraph; true if unsure
-  paragraph: boolean;
-  // Open code fence, '<' for HTML that ends at a blank line, or '<!' for other HTML, kept until its container ends
-  fence: string;
-  // Whether the paragraph may be a link reference definition, which cannot be a setext heading
-  definition: boolean;
-  // Whether the innermost list item is still empty
-  emptyItem: boolean;
-  // Whether the last line was blank
-  blank: boolean;
-}
+// Follow the blocks that the lines of a list item leave open. The returned function takes the
+// next line and returns the open paragraph, or '' if there is none for a lazy line to continue
+function blockTracker({ block, other }: Rules) {
+  // Content offset of each open list item, negative while it is empty, or 0 for a block quote
+  const containers: number[] = [];
+  // Start of the open code fence or HTML block
+  let leaf = '';
+  let paragraph = '';
 
-// Update the blocks the lines of a list item leave open with its next line
-function trackBlocks(open: OpenBlocks, line: string, { block, other }: Rules) {
-  const { containers, blank } = open;
-  open.blank = other.blankLine.test(line);
-  if (blank && open.blank) {
-    return; // Only the first blank line can close a block
-  }
-  let rest = line;
-  let depth = 0;
-  for (; depth < containers.length; depth++) {
-    const offset = containers[depth];
-    const indent = rest.search(other.nonSpaceChar);
-    if (!offset) {
-      if (!other.blockquoteStart.test(rest)) break;
-      rest = rest.slice(other.nestedBlockMarker.exec(rest)![0].length);
-    } else if (indent >= offset) {
-      rest = rest.slice(offset);
-    } else if (indent >= 0 || (open.emptyItem && depth === containers.length - 1)) {
-      break;
+  return (line: string) => {
+    // The space gives a marker at the end of the line its full width
+    let rest = line + ' ';
+    let indent = rest.search(other.nonSpaceChar);
+    let depth = 0;
+    let inside;
+    let marker;
+    while (true) {
+      inside = depth === containers.length; // All open containers go on
+      const offset = Math.abs(containers[depth]);
+      if (offset && (indent < 0 ? containers[depth] > 0 : indent >= offset)) {
+        containers[depth] = offset;
+        rest = rest.slice(offset);
+        indent -= offset;
+      } else if ((inside && leaf) || block.hr.test(rest) || !(marker = other.nestedBlockMarker.exec(rest)?.[0])) {
+        break;
+      } else {
+        const quote = marker.includes('>');
+        if (inside && paragraph && !quote && !other.listInterruptsParagraph.test(rest)) {
+          break;
+        }
+        rest = rest.slice(marker.length);
+        indent = rest.search(other.nonSpaceChar);
+        if (!quote || offset !== 0) {
+          containers.length = depth;
+          containers[depth] = quote ? 0 : indent < 0 ? -marker.length : marker.length;
+          leaf = paragraph = '';
+        }
+      }
+      depth++;
     }
-  }
 
-  open.emptyItem = false;
-  let inParagraph = open.paragraph;
-  if (depth < containers.length) {
-    inParagraph = false;
-    if (open.fence) {
-      open.fence = '';
-      open.paragraph = false;
+    if (!inside) {
+      leaf = '';
+    } else if (paragraph && other.listSetextUnderline.test(rest)) {
+      // Link reference definitions cannot be a setext heading
+      while (block.def.test(paragraph)) {
+        paragraph = paragraph.replace(block.def, '');
+      }
+      if (paragraph) {
+        indent = -1; // The underline ends the paragraph like a blank line
+      }
     }
-  } else if (open.fence) {
-    if (open.fence === '<' ? other.blankLine.test(rest) : closesFence(rest, open.fence, other)) {
-      open.fence = '';
-      open.paragraph = false;
-    }
-    return;
-  }
 
-  const setext = inParagraph && !open.definition && other.listSetextUnderline.test(rest);
-  let marker;
-  while (!block.hr.test(rest) && (marker = other.nestedBlockMarker.exec(rest)?.[0])) {
-    const quote = marker.includes('>');
-    if (inParagraph && !quote && !other.listInterruptsParagraph.test(rest)) {
-      break;
+    // The added line is in the match if the block is still open
+    const src = (leaf && leaf + '\n') + rest + '\n.';
+    const match = block.fences.exec(src) || ((!paragraph || other.htmlBeginRegex(4).test(rest)) && block.html.exec(src));
+    if (match || indent < 0 || block.heading.test(rest) || block.hr.test(rest)) {
+      // Later lines only need the start of the block, or any tag if a blank line ends it
+      leaf = match && match[0].endsWith('\n.') ? leaf || (match[4] ? '<p>' : rest.slice(0, 99)) : '';
+      paragraph = '';
+    } else if (paragraph) {
+      paragraph += '\n' + rest;
+      return paragraph; // A lazy line leaves the containers open
+    } else if (indent < 4) {
+      paragraph = rest;
     }
-    let offset = marker.length;
-    if (!quote) {
-      const width = marker.trimEnd().length;
-      const padding = rest.slice(width).search(other.nonSpaceChar);
-      offset = width + (padding > 4 || padding < 0 ? 1 : padding);
-    }
-    rest = rest.slice(offset);
     containers.length = depth;
-    containers[depth++] = quote ? 0 : offset;
-    inParagraph = open.paragraph = false;
-    open.emptyItem = !quote;
-  }
-
-  const indent = rest.search(other.nonSpaceChar);
-  // Not every HTML block can interrupt a paragraph. The added line is in the match if the block is still open
-  const html = rest[indent] === '<' && (!open.paragraph || other.htmlBeginRegex(3).test(rest)) && block.html.exec(rest + '\n.');
-  open.emptyItem &&= indent < 0;
-  open.fence = other.blockquoteFenceOpen.exec(rest)?.[1] ?? '';
-  if (indent < 0 || setext || open.fence || block.heading.test(rest) || block.hr.test(rest)
-    || (html && !html[0].endsWith('\n.'))) {
-    open.paragraph = false;
-  } else if (html) {
-    open.paragraph = true;
-    open.fence = html[1] || '!?'.includes(rest[indent + 1]) ? '<!' : '<';
-  } else if (open.paragraph) {
-    return; // A lazy line leaves the containers open
-  } else {
-    open.paragraph = indent < 4;
-    open.definition = rest[indent] === '[' && rest.includes(']:');
-  }
-  containers.length = depth;
+    return paragraph;
+  };
 }
 
 function isLabelEndInsideToken(src: string, label: string, labelStart: number, rules: Rules, tokenizer: object) {
@@ -777,8 +755,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           let textPad = 0;
           // Where the lines of itemContents not yet checked for textCol start
           let textChecked = 0;
-          // Blocks the lines of itemContents before blocksChecked leave open
-          const open: OpenBlocks = { containers: [], paragraph: false, fence: '', definition: false, emptyItem: false, blank: false };
+          // Tracks the paragraph the lines of itemContents before blocksChecked leave open
+          let trackParagraph: ReturnType<typeof blockTracker> | undefined;
           let blocksChecked = 0;
           // Code fence the item's lines leave open (see trackFence)
           let fence = '';
@@ -875,11 +853,13 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 }
                 // A line of only markers can end in an empty list item, which leaves no paragraph open
                 if (other.onlyMarkers.test(line)) {
+                  trackParagraph ??= blockTracker(this.rules);
+                  let paragraph;
                   for (const added of itemContents.slice(blocksChecked).split('\n')) {
-                    trackBlocks(open, added.includes('\t') ? expandTabs(added, parentIndent + indent) : added, this.rules);
+                    paragraph = trackParagraph(added.includes('\t') ? expandTabs(added, parentIndent + indent) : added);
                   }
                   blocksChecked = itemContents.length + 1;
-                  if (!open.paragraph) {
+                  if (!paragraph) {
                     break;
                   }
                 }
@@ -895,9 +875,6 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               let lastBlock = line;
               if (!pedantic && !itemContents.includes('\n') && !line.includes('\t')) {
                 lastBlock = skipNestedMarkers(line, this.rules);
-                if (other.blankLine.test(lastBlock)) { // empty list item or block quote
-                  break;
-                }
               }
 
               // paragraph continuation unless last line was a different block level element.
