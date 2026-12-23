@@ -5,12 +5,15 @@ import { setImmediate as nextTurn } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
 
 const demo = await readFile(new URL('../../docs/demo/demo.js', import.meta.url), 'utf8');
+const demoHtml = await readFile(new URL('../../docs/demo/index.html', import.meta.url), 'utf8');
+const demoWorker = await readFile(new URL('../../docs/demo/worker.js', import.meta.url), 'utf8');
 
 async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onCreate, onPost, replaceState = () => {} } = {}) {
   const elements = {};
   const panes = ['preview', 'html', 'lexer', 'quickref'].map(id => ({ id, style: {} }));
   const workers = [];
   const warnings = new Set();
+  const timeouts = [];
   let poll;
 
   function element(selector) {
@@ -72,17 +75,24 @@ async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onCr
       }
     },
     window: { setTimeout(callback) { poll = callback; } },
-    setTimeout(callback) {
+    setTimeout(callback, delay) {
       warnings.add(callback);
+      timeouts.push({ callback, delay, cleared: false });
       return callback;
     },
-    clearTimeout: callback => warnings.delete(callback),
+    clearTimeout(callback) {
+      warnings.delete(callback);
+      const entry = timeouts.find(t => t.callback === callback);
+      if (entry) {
+        entry.cleared = true;
+      }
+    },
   };
   // Worker messages are cloned into the receiving window's realm.
   const clone = runInNewContext('value => JSON.parse(JSON.stringify(value))', context);
   runInNewContext(demo, context);
   await nextTurn();
-  return { elements, panes, workers, warnings, poll: () => poll() };
+  return { elements, panes, workers, warnings, timeouts, poll: () => poll() };
 }
 
 describe('demo', () => {
@@ -458,6 +468,145 @@ describe('demo', () => {
       const page = await openLink('?text=Hello&options={}&outputType=bogus');
       assert.deepEqual(page.output, ['preview']);
       assert.doesNotMatch(page.link, /outputType=/);
+    });
+  });
+
+  describe('gfm versions', () => {
+    function loadWorker(fetchImpl) {
+      const messages = [];
+      let pending;
+      const context = {
+        fetch: fetchImpl,
+        postMessage(data) {
+          messages.push(data);
+          pending?.(data);
+        },
+        console,
+      };
+      runInNewContext(demoWorker, context);
+      return {
+        messages,
+        send(data) {
+          return new Promise(resolve => {
+            pending = resolve;
+            context.onmessage({ data });
+          });
+        },
+      };
+    }
+
+    it('exposes GFM Comment and GFM Readme options in demo HTML', () => {
+      assert.match(demoHtml, /<option value="gfm-comment">GFM Comment<\/option>/);
+      assert.match(demoHtml, /<option value="gfm-readme">GFM Readme<\/option>/);
+      assert.doesNotMatch(demoHtml, /<option value="gfm">/);
+    });
+
+    it('accepts version=gfm-comment and version=gfm-readme in permalinks', async() => {
+      const fetchCatalog = async() => Response.json({ versions: ['18.1.0'], tags: { latest: '18.1.0' } });
+      const comment = await loadDemo({ search: '?text=Hello&options={}&version=gfm-comment', fetch: fetchCatalog });
+      assert.equal(comment.elements['#markedVersion'].value, 'gfm-comment');
+      assert.equal(comment.elements['#versionStatus'].textContent, '');
+      assert.equal(comment.workers[0].request.version, 'gfm-comment');
+      assert.match(comment.elements['#permalink'].href, /version=gfm-comment$/);
+
+      const readme = await loadDemo({ search: '?text=Hello&options={}&version=gfm-readme', fetch: fetchCatalog });
+      assert.equal(readme.elements['#markedVersion'].value, 'gfm-readme');
+      assert.equal(readme.elements['#versionStatus'].textContent, '');
+      assert.equal(readme.workers[0].request.version, 'gfm-readme');
+      assert.match(readme.elements['#permalink'].href, /version=gfm-readme$/);
+    });
+
+    it('aliases legacy version=gfm permalinks to gfm-readme', async() => {
+      const { elements, workers } = await loadDemo({
+        search: '?text=Hello&options={}&version=gfm',
+        fetch: async() => Response.json({ versions: ['18.1.0'], tags: { latest: '18.1.0' } }),
+      });
+      assert.equal(elements['#markedVersion'].value, 'gfm-readme');
+      assert.equal(elements['#versionStatus'].textContent, '');
+      assert.equal(workers[0].request.version, 'gfm-readme');
+      assert.match(elements['#permalink'].href, /version=gfm-readme$/);
+    });
+
+    for (const version of ['gfm-comment', 'gfm-readme']) {
+      it(`debounces edits for ${version} and cancels debounce when switching to master`, async() => {
+        const requests = [];
+        const { elements, workers: [worker], timeouts, poll } = await loadDemo({
+          search: `?text=Hello&options={}&version=${version}`,
+          onPost: w => requests.push(w.request),
+        });
+        worker.reply({ parsed: '<p>Hello</p>' });
+        assert.equal(requests.length, 1);
+
+        elements['#markdown'].value = 'Updated';
+        elements['#markdown'].input();
+        const debounce = timeouts.findLast(t => t.delay === 500);
+        assert.ok(debounce);
+        assert.equal(debounce.cleared, false);
+
+        poll();
+        assert.equal(requests.length, 1);
+
+        debounce.callback();
+        poll();
+        assert.equal(requests.length, 2);
+        assert.equal(requests[1].markdown, 'Updated');
+        worker.reply({ parsed: '<p>Updated</p>' });
+
+        elements['#markdown'].value = 'Pending';
+        elements['#markdown'].input();
+        const pendingDebounce = timeouts.findLast(t => t.delay === 500);
+        assert.equal(pendingDebounce.cleared, false);
+
+        elements['#markedVersion'].value = 'master';
+        elements['#markedVersion'].change();
+        assert.equal(pendingDebounce.cleared, true);
+        poll();
+        assert.equal(requests.length, 3);
+        assert.equal(requests[2].version, '../');
+      });
+    }
+
+    it('returns empty defaults for gfm-comment and gfm-readme in worker', async() => {
+      const worker = loadWorker(async() => {
+        throw new Error('Should not fetch');
+      });
+      const commentDefaults = await worker.send({ id: 1, task: 'defaults', version: 'gfm-comment' });
+      assert.deepEqual({ ...commentDefaults.defaults }, {});
+
+      const readmeDefaults = await worker.send({ id: 2, task: 'defaults', version: 'gfm-readme' });
+      assert.deepEqual({ ...readmeDefaults.defaults }, {});
+    });
+
+    it('sends the right mode and keeps separate caches for gfm-comment and gfm-readme', async() => {
+      const calls = [];
+      const worker = loadWorker(async(url, init) => {
+        const body = JSON.parse(init.body);
+        calls.push({ url, method: init.method, body });
+        return new Response(`<p>${body.mode}:${body.text}</p>`, { status: 200 });
+      });
+
+      const r1 = await worker.send({ id: 1, task: 'parse', version: 'gfm-comment', markdown: 'Hello' });
+      assert.equal(r1.parsed, '<p>gfm:Hello</p>');
+
+      const r2 = await worker.send({ id: 2, task: 'parse', version: 'gfm-readme', markdown: 'Hello' });
+      assert.equal(r2.parsed, '<p>markdown:Hello</p>');
+
+      const r3 = await worker.send({ id: 3, task: 'parse', version: 'gfm-comment', markdown: 'Hello' });
+      assert.equal(r3.parsed, '<p>gfm:Hello</p>');
+
+      assert.deepEqual(calls, [
+        { url: 'https://api.github.com/markdown', method: 'POST', body: { text: 'Hello', mode: 'gfm' } },
+        { url: 'https://api.github.com/markdown', method: 'POST', body: { text: 'Hello', mode: 'markdown' } },
+      ]);
+    });
+
+    it('surfaces GitHub API error messages from worker', async() => {
+      const worker = loadWorker(async() =>
+        new Response(JSON.stringify({ message: 'API rate limit exceeded' }), { status: 403 }),
+      );
+      const res = await worker.send({ id: 1, task: 'parse', version: 'gfm-readme', markdown: 'Hello' });
+      assert.equal(res.error, true);
+      assert.equal(res.parsed, 'Error: API rate limit exceeded');
     });
   });
 });

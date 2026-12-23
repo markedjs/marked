@@ -188,5 +188,5 @@ To run a single test during development:
    - Query parameters (must be URL-encoded):
      - `text`: Markdown source string to parse.
      - `options`: JSON object string of Marked options (e.g. `{"gfm":true}`).
-     - `version`: Any Marked version, typically set to the latest release (e.g., `18.1.2`), or `master`. To compare with reference parsers, set to `commonmark` or `gfm`.
+     - `version`: Any Marked version, typically set to the latest release (e.g., `18.1.2`), or `master`. To compare with reference parsers, set to `commonmark`, `gfm-comment`, or `gfm-readme`.
      - `outputType`: Display format on the demo page; use `html` to show the output HTML source text or `preview` to show the rendered HTML.
