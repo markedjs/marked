@@ -89,7 +89,7 @@ const _other = {
   listReplaceTask: edit(/^marker[ \t]+/, 'u').replace('marker', gfmTaskMarker).getRegex(),
   listTaskCheckbox: gfmTaskMarker,
   anyLine: /\n.*\n/,
-  hrefBrackets: /^<(.*)>$/,
+  hrefBrackets: /^<([^\n]*)>$/,
   tableHeader: edit(/^header(?:\n|$)/).replace('header', gfmTableHeader).getRegex(),
   tableDelimiter: /[:|]/,
   tableDelimiterRow: edit(/^(?=[- \t]*[:|])[ \t]*delimiter$/).replace('delimiter', gfmTableDelimiter).getRegex(),
