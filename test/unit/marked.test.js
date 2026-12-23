@@ -1,4 +1,4 @@
-import { Marked, Renderer, lexer, parseInline, getDefaults, walkTokens, defaults, setOptions } from '../../lib/marked.esm.js';
+import { Marked, Renderer, Tokenizer, lexer, parseInline, getDefaults, walkTokens, defaults, setOptions } from '../../lib/marked.esm.js';
 import { timeout } from './utils.js';
 import assert from 'node:assert';
 import { describe, it, beforeEach, mock } from 'node:test';
@@ -1817,6 +1817,23 @@ br
 
   describe('list fenced code tabs with custom tokenizers', () => {
     const md = '- a\n  ```\n  \tx\n  ```\n';
+
+    it('does not overwrite the tokens of a custom list tokenizer', () => {
+      const nested = '- a\n  - ```\n    \tb\n    ```\n';
+      marked.use({
+        tokenizer: {
+          list(src) {
+            const token = Tokenizer.prototype.list.call(this, src);
+            const code = token?.items[0].tokens.find(t => t.type === 'code');
+            if (code) {
+              code.text = 'custom list';
+            }
+            return token;
+          },
+        },
+      });
+      assert.strictEqual(marked.parse(nested), '<ul>\n<li>a<ul>\n<li><pre><code>custom list\n</code></pre>\n</li>\n</ul>\n</li>\n</ul>\n');
+    });
 
     it('does not overwrite a custom fences tokenizer code token', () => {
       marked.use({
