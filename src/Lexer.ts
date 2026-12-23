@@ -238,7 +238,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
           this.#appendRaw(lastToken, token.raw);
           // The code text keeps the newline that ends its last line; paragraph text does not
-          lastToken.text += '\n' + rtrim(token.text, '\n');
+          lastToken.text += '\n' + rtrim(token.text, '\n').replace(other.leadingSpaceTabGlobal, '');
           this.inlineQueue.at(-1)!.src = lastToken.text;
           if (lheadingBlocked && token.raw.includes('\n') && other.lheadingContInterrupt.test(token.raw)) {
             lheadingBlocked = false;
