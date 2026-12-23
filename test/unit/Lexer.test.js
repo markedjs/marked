@@ -2728,5 +2728,74 @@ paragraph
         lexer.tokenizer.rules.inline.tag = originalTag;
       }
     });
+
+    it('does not bypass custom rules.block overrides including in-place mutations', () => {
+      const customHeading = /^(=+) (.*)(?:\n+|$)/;
+      const replaced = new Lexer({ gfm: false, pedantic: false });
+      replaced.tokenizer.rules.block = {
+        ...replaced.tokenizer.rules.block,
+        heading: customHeading,
+      };
+      const replacedTokens = replaced.lex('== Title');
+      assert.strictEqual(replacedTokens[0].type, 'heading');
+      assert.strictEqual(replacedTokens[0].raw, '== Title');
+
+      const mutated = new Lexer({ gfm: false, pedantic: false });
+      const originalHeading = mutated.tokenizer.rules.block.heading;
+      try {
+        mutated.tokenizer.rules.block.heading = customHeading;
+        const mutatedTokens = mutated.lex('== Title');
+        assert.strictEqual(mutatedTokens[0].type, 'heading');
+        assert.strictEqual(mutatedTokens[0].raw, '== Title');
+      } finally {
+        mutated.tokenizer.rules.block.heading = originalHeading;
+      }
+    });
+
+    it('does not bypass custom rules.inline.blockSkip overrides including in-place mutations', () => {
+      const customBlockSkip = /\{[^}]*\}/g;
+      const replaced = new Lexer({ gfm: false, pedantic: false });
+      replaced.tokenizer.rules.inline = {
+        ...replaced.tokenizer.rules.inline,
+        blockSkip: customBlockSkip,
+      };
+      const [replacedEm] = replaced.inlineTokens('*a {b*} c*');
+      assert.strictEqual(replacedEm.type, 'em');
+      assert.strictEqual(replacedEm.raw, '*a {b*} c*');
+
+      const mutated = new Lexer({ gfm: false, pedantic: false });
+      const originalBlockSkip = mutated.tokenizer.rules.inline.blockSkip;
+      try {
+        mutated.tokenizer.rules.inline.blockSkip = customBlockSkip;
+        const [mutatedEm] = mutated.inlineTokens('*a {b*} c*');
+        assert.strictEqual(mutatedEm.type, 'em');
+        assert.strictEqual(mutatedEm.raw, '*a {b*} c*');
+      } finally {
+        mutated.tokenizer.rules.inline.blockSkip = originalBlockSkip;
+      }
+    });
+
+    it('does not bypass custom rules.inline.anyPunctuationOutsideCode overrides including in-place mutations', () => {
+      const customEscapeMask = /()(!(\*))/g;
+      const replaced = new Lexer({ gfm: false, pedantic: false });
+      replaced.tokenizer.rules.inline = {
+        ...replaced.tokenizer.rules.inline,
+        anyPunctuationOutsideCode: customEscapeMask,
+      };
+      const [replacedEm] = replaced.inlineTokens('*a !* b*');
+      assert.strictEqual(replacedEm.type, 'em');
+      assert.strictEqual(replacedEm.raw, '*a !* b*');
+
+      const mutated = new Lexer({ gfm: false, pedantic: false });
+      const originalEscapeMask = mutated.tokenizer.rules.inline.anyPunctuationOutsideCode;
+      try {
+        mutated.tokenizer.rules.inline.anyPunctuationOutsideCode = customEscapeMask;
+        const [mutatedEm] = mutated.inlineTokens('*a !* b*');
+        assert.strictEqual(mutatedEm.type, 'em');
+        assert.strictEqual(mutatedEm.raw, '*a !* b*');
+      } finally {
+        mutated.tokenizer.rules.inline.anyPunctuationOutsideCode = originalEscapeMask;
+      }
+    });
   });
 });

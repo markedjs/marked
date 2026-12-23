@@ -14,6 +14,39 @@ import type { TagCloserHintFrame } from './helpers.ts';
 import type { Links, Token, TokensList, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
+const CHAR_TAB = 9; // \t
+const CHAR_LF = 10; // \n
+const CHAR_SPACE = 32; // ' '
+const CHAR_EXCLAMATION = 33; // !
+const CHAR_HASH = 35; // #
+const CHAR_ASTERISK = 42; // *
+const CHAR_PLUS = 43; // +
+const CHAR_HYPHEN = 45; // -
+const CHAR_ZERO = 48; // 0
+const CHAR_NINE = 57; // 9
+const CHAR_LT = 60; // <
+const CHAR_GT = 62; // >
+const CHAR_UPPER_F = 70; // F
+const CHAR_UPPER_H = 72; // H
+const CHAR_LBRACKET = 91; // [
+const CHAR_BACKSLASH = 92; // \
+const CHAR_UNDERSCORE = 95; // _
+const CHAR_BACKTICK = 96; // `
+const CHAR_LOWER_F = 102; // f
+const CHAR_LOWER_H = 104; // h
+const CHAR_LOWER_M = 109; // m
+const CHAR_LOWER_W = 119; // w
+const CHAR_LOWER_X = 120; // x
+const CHAR_TILDE = 126; // ~
+
+// Snapshot the built-in block rule sets and inline masking regexes so in-place
+// mutations of `rules.block.*` or `rules.inline.*` bypass the fast-path guards.
+const defaultBlockNormal = { ...block.normal };
+const defaultBlockGfm = { ...block.gfm };
+const defaultBlockPedantic = { ...block.pedantic };
+const defaultInlineAnyPunctuationOutsideCode = inline.normal.anyPunctuationOutsideCode;
+const defaultInlineBlockSkip = inline.normal.blockSkip;
+
 function hasLinks(links: Links | undefined): boolean {
   if (!links) return false;
   for (const key in links) {
@@ -198,7 +231,21 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const proto = _Tokenizer.prototype;
     const gfmTable = this.options.gfm && !pedantic;
     const mergeAdjacentParagraphs = gfmTable && tokenizer.paragraph === proto.paragraph;
-    const useDefaultBlock = tokenizer.rules.block === (pedantic ? block.pedantic : this.options.gfm ? block.gfm : block.normal)
+    const blockRules = tokenizer.rules.block;
+    const defaultBlock = pedantic ? defaultBlockPedantic : this.options.gfm ? defaultBlockGfm : defaultBlockNormal;
+    const useDefaultBlock = blockRules.newline === defaultBlock.newline
+      && blockRules.code === defaultBlock.code
+      && blockRules.fences === defaultBlock.fences
+      && blockRules.heading === defaultBlock.heading
+      && blockRules.hr === defaultBlock.hr
+      && blockRules.blockquote === defaultBlock.blockquote
+      && blockRules.list === defaultBlock.list
+      && blockRules.html === defaultBlock.html
+      && blockRules.def === defaultBlock.def
+      && blockRules.table === defaultBlock.table
+      && blockRules.lheading === defaultBlock.lheading
+      && blockRules.lheadingAfterDef === defaultBlock.lheadingAfterDef
+      && blockRules.text === defaultBlock.text
       && tokenizer.space === proto.space
       && tokenizer.code === proto.code
       && tokenizer.fences === proto.fences
@@ -238,17 +285,17 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       let c = 0;
       if (useDefaultBlock) {
         c0 = src.charCodeAt(0);
-        if (c0 === 32) {
+        if (c0 === CHAR_SPACE) {
           p = 1;
-          while (p < 4 && src.charCodeAt(p) === 32) p++;
-          c = p < 4 ? src.charCodeAt(p) : 32;
+          while (p < 4 && src.charCodeAt(p) === CHAR_SPACE) p++;
+          c = p < 4 ? src.charCodeAt(p) : CHAR_SPACE;
         } else {
           c = c0;
         }
       }
 
       // newline
-      if ((!useDefaultBlock || c0 === 10 || c0 === 32 || c0 === 9) && (token = tokenizer.space(src))) {
+      if ((!useDefaultBlock || c0 === CHAR_LF || c0 === CHAR_SPACE || c0 === CHAR_TAB) && (token = tokenizer.space(src))) {
         src = src.substring(token.raw.length);
         const lastToken = tokens.at(-1);
         if (token.raw.length === 1 && lastToken !== undefined) {
@@ -268,7 +315,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // code
-      if ((!useDefaultBlock || p === 4 || c === 9) && (token = tokenizer.code(src))) {
+      if ((!useDefaultBlock || p === 4 || c === CHAR_TAB) && (token = tokenizer.code(src))) {
         src = src.substring(token.raw.length);
         const lastToken = tokens.at(-1);
         // An indented code block cannot interrupt a paragraph.
@@ -287,7 +334,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // fences
-      if ((!useDefaultBlock || (!pedantic && p < 4 && (c === 96 || c === 126))) && (token = tokenizer.fences(src))) {
+      if ((!useDefaultBlock || (!pedantic && p < 4 && (c === CHAR_BACKTICK || c === CHAR_TILDE))) && (token = tokenizer.fences(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         lheadingBlocked = false;
@@ -295,7 +342,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // heading
-      if ((!useDefaultBlock || (p < 4 && c === 35)) && (token = tokenizer.heading(src))) {
+      if ((!useDefaultBlock || (p < 4 && c === CHAR_HASH)) && (token = tokenizer.heading(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         lheadingBlocked = false;
@@ -303,7 +350,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // hr
-      if ((!useDefaultBlock || (p < 4 && (c === 45 || c === 95 || c === 42))) && (token = tokenizer.hr(src))) {
+      if ((!useDefaultBlock || (p < 4 && (c === CHAR_HYPHEN || c === CHAR_UNDERSCORE || c === CHAR_ASTERISK))) && (token = tokenizer.hr(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         lheadingBlocked = false;
@@ -311,7 +358,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // blockquote
-      if ((!useDefaultBlock || (p < 4 && c === 62)) && (token = tokenizer.blockquote(src))) {
+      if ((!useDefaultBlock || (p < 4 && c === CHAR_GT)) && (token = tokenizer.blockquote(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         lheadingBlocked = false;
@@ -319,7 +366,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // list
-      if ((!useDefaultBlock || (p < 4 && (c === 42 || c === 43 || c === 45 || (c >= 48 && c <= 57)))) && (token = tokenizer.list(src))) {
+      if ((!useDefaultBlock || (p < 4 && (c === CHAR_ASTERISK || c === CHAR_PLUS || c === CHAR_HYPHEN || (c >= CHAR_ZERO && c <= CHAR_NINE)))) && (token = tokenizer.list(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         lheadingBlocked = false;
@@ -327,7 +374,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // html
-      if ((!useDefaultBlock || (pedantic ? (p === 4 || c === 60) : (p < 4 && c === 60))) && (token = tokenizer.html(src))) {
+      if ((!useDefaultBlock || (pedantic ? (p === 4 || c === CHAR_LT) : (p < 4 && c === CHAR_LT))) && (token = tokenizer.html(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         lheadingBlocked = false;
@@ -335,7 +382,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // def
-      if ((!useDefaultBlock || (pedantic ? (p === 4 || c === 91) : (p < 4 && c === 91))) && (token = tokenizer.def(src))) {
+      if ((!useDefaultBlock || (pedantic ? (p === 4 || c === CHAR_LBRACKET) : (p < 4 && c === CHAR_LBRACKET))) && (token = tokenizer.def(src))) {
         src = src.substring(token.raw.length);
         const lastToken = tokens.at(-1);
         if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
@@ -543,16 +590,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       && tokenizer.codespan === proto.codespan
       && tokenizer.br === proto.br
       && tokenizer.autolink === proto.autolink;
-    const inlineRules = tokenizer.rules.inline;
-    const useDefaultInline = hasDefaultInlineTokenizers
-      && (inlineRules === inline.normal || inlineRules === inline.gfm
-        || inlineRules === inline.breaks || inlineRules === inline.pedantic);
     const maskedSrc = hasDelimiter || this.options.hooks?.emStrongMask || !hasDefaultDelimiterTokenizers
       ? this.#maskSrc(src, tagCloserFrame)
       : src;
 
     if (!hasDelimiter && !tagCloserFrame) {
-      return this.#tokenizeInlines(src, maskedSrc, tokens, false, useDefaultInline);
+      return this.#tokenizeInlines(src, maskedSrc, tokens, false, hasDefaultInlineTokenizers);
     }
 
     // Collapsing an unmatched delimiter run skips the later tokenizers at its
@@ -567,7 +610,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // so source strings are not retained (#4099).
     beginInlineCloserScan(tokenizer, hasDelimiter ? maskedSrc : undefined, tagCloserFrame);
     try {
-      return this.#tokenizeInlines(src, maskedSrc, tokens, canSkipUnmatchedDelimiters, useDefaultInline, tagCloserFrame);
+      return this.#tokenizeInlines(src, maskedSrc, tokens, canSkipUnmatchedDelimiters, hasDefaultInlineTokenizers, tagCloserFrame);
     } finally {
       endInlineCloserScan(tokenizer);
     }
@@ -637,28 +680,28 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       const c = src.charCodeAt(0);
 
       // escape
-      if ((!useDefaultInline || c === 92) && (token = tokenizer.escape(src))) {
+      if ((!useDefaultInline || c === CHAR_BACKSLASH) && (token = tokenizer.escape(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         continue;
       }
 
       // tag
-      if ((!useDefaultInline || c === 60) && (token = tokenizer.tag(src))) {
+      if ((!useDefaultInline || c === CHAR_LT) && (token = tokenizer.tag(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         continue;
       }
 
       // link
-      if ((!useDefaultInline || c === 91 || c === 33) && (token = tokenizer.link(src))) {
+      if ((!useDefaultInline || c === CHAR_LBRACKET || c === CHAR_EXCLAMATION) && (token = tokenizer.link(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         continue;
       }
 
       // reflink, nolink
-      if ((!useDefaultInline || c === 91 || c === 33) && (token = tokenizer.reflink(src, this.tokens.links))) {
+      if ((!useDefaultInline || c === CHAR_LBRACKET || c === CHAR_EXCLAMATION) && (token = tokenizer.reflink(src, this.tokens.links))) {
         src = src.substring(token.raw.length);
         const lastToken = tokens.at(-1);
         if (token.type === 'text' && lastToken?.type === 'text') {
@@ -676,8 +719,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       // Consume the whole run as literal text in one step — but only when no
       // extension or override could match inside it, since collapsing the run
       // skips those tokenizers at the delimiters it consumes.
-      if (skipUnmatchedDelimiters && (c === 42 || c === 95)) {
-        const firstChar = c === 42 ? '*' : '_';
+      if (skipUnmatchedDelimiters && (c === CHAR_ASTERISK || c === CHAR_UNDERSCORE)) {
+        const firstChar = c === CHAR_ASTERISK ? '*' : '_';
         const pos = maskedSrc.length - src.length;
         const lastCloser = cachedLastPossibleEmStrongCloserIndex(tokenizer, maskedSrc, firstChar);
         if (lastCloser <= pos) {
@@ -741,12 +784,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             }
           }
         }
-      } else if (skipUnmatchedDelimiters && c === 126) {
+      } else if (skipUnmatchedDelimiters && c === CHAR_TILDE) {
         const pos = maskedSrc.length - src.length;
         const lastCloser = cachedLastPossibleDelCloserIndex(tokenizer, maskedSrc);
         if (lastCloser <= pos) {
           let runEnd = 1;
-          while (runEnd < src.length && src.charCodeAt(runEnd) === 126 /* ~ */) runEnd++;
+          while (runEnd < src.length && src.charCodeAt(runEnd) === CHAR_TILDE) runEnd++;
           this.#pushLiteralText(tokens, src.substring(0, runEnd));
           src = src.substring(runEnd);
           prevChar = '~';
@@ -756,35 +799,35 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // em & strong
-      if ((!useDefaultInline || c === 42 || c === 95) && (token = tokenizer.emStrong(src, maskedSrc, prevChar))) {
+      if ((!useDefaultInline || c === CHAR_ASTERISK || c === CHAR_UNDERSCORE) && (token = tokenizer.emStrong(src, maskedSrc, prevChar))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         continue;
       }
 
       // code
-      if ((!useDefaultInline || c === 96) && (token = tokenizer.codespan(src))) {
+      if ((!useDefaultInline || c === CHAR_BACKTICK) && (token = tokenizer.codespan(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         continue;
       }
 
       // br
-      if ((!useDefaultInline || c === 32 || c === 92 || c === 10) && (token = tokenizer.br(src))) {
+      if ((!useDefaultInline || c === CHAR_SPACE || c === CHAR_BACKSLASH || c === CHAR_LF) && (token = tokenizer.br(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         continue;
       }
 
       // del (gfm)
-      if ((!useDefaultInline || c === 126) && (token = tokenizer.del(src, maskedSrc, prevChar))) {
+      if ((!useDefaultInline || c === CHAR_TILDE) && (token = tokenizer.del(src, maskedSrc, prevChar))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         continue;
       }
 
       // autolink
-      if ((!useDefaultInline || c === 60) && (token = tokenizer.autolink(src))) {
+      if ((!useDefaultInline || c === CHAR_LT) && (token = tokenizer.autolink(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         continue;
@@ -804,7 +847,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         }
       }
       if (!this.state.inLink && (!emailRules || emailStart <= 0
-        || ((c === 104 || c === 72 || c === 102 || c === 70 || c === 119 || c === 109 || c === 120) && emailRules.urlStart.test(src)))
+        || ((c === CHAR_LOWER_H || c === CHAR_UPPER_H || c === CHAR_LOWER_F || c === CHAR_UPPER_F || c === CHAR_LOWER_W || c === CHAR_LOWER_M || c === CHAR_LOWER_X) && emailRules.urlStart.test(src)))
         && (token = tokenizer.url(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
@@ -950,7 +993,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // A backslash inside a code span is literal, not an escape. Mask the
     // backticks inside the span instead, so blockSkip still skips all of it.
     const inlineRules = this.tokenizer.rules.inline;
-    if (inlineRules.anyPunctuationOutsideCode !== inline.normal.anyPunctuationOutsideCode || maskedSrc.includes('\\') || maskedSrc.includes('`')) {
+    if (inlineRules.anyPunctuationOutsideCode !== defaultInlineAnyPunctuationOutsideCode || maskedSrc.includes('\\') || maskedSrc.includes('`')) {
       maskedSrc = maskedSrc.replace(inlineRules.anyPunctuationOutsideCode, (match0, code, punct) => {
         if (punct) {
           return '+'.repeat(match0.length);
@@ -963,7 +1006,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     }
 
     // Mask out other blocks
-    if (inlineRules.blockSkip !== inline.normal.blockSkip || maskedSrc.includes('[') || maskedSrc.includes('`') || maskedSrc.includes('<')) {
+    if (inlineRules.blockSkip !== defaultInlineBlockSkip || maskedSrc.includes('[') || maskedSrc.includes('`') || maskedSrc.includes('<')) {
       maskedSrc = this.#maskBlocks(maskedSrc, src, tagCloserFrame);
     }
 
