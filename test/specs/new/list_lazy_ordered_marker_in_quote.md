@@ -68,7 +68,34 @@ paragraph
 
 paragraph
 
-1.   a
-       > b
-         > 2. c
-    d
+1. - x
+     >- a
+        > 2. ***
+c
+
+paragraph
+
+10.    a
+       > - b
+       > c
+      # not a heading
+
+paragraph
+
+1.   1. > a
+    b
+        > 2.
+
+paragraph
+
+10.    1. > a
+   =
+     b
+       =
+
+paragraph
+
+10.    a
+    ***
+       2. b
+    <div>

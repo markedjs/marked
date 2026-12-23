@@ -723,7 +723,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     continue;
                   }
                   const addedIndent = added.search(other.nonSpaceChar);
-                  const textUnsure = textCol === -1 && !textClosed;
+                  const textUnsure = (textCol === -1 || textListIndent < 0) && !textClosed;
                   textClosed = addedIndent < 0;
                   textChecked += added.length + 1;
                   if (nestedFence && (addedIndent < 0 || addedIndent >= textCol)) {
@@ -772,7 +772,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     // A nested block's tokenizer handles the underline as its own lazy line
                     textPad = nested === expanded ? textCol + 4 : 0;
                     textListIndent = listIndent;
-                    textInQuote = quote >= listIndent && expanded.lastIndexOf('>', textCol) === quote;
+                    textInQuote = quote === listIndent && expanded.lastIndexOf('>', textCol) === quote;
                     // After a line that may leave a paragraph open, a line that does not surely start a block may be
                     // its text instead. A link definition is not paragraph text that a lazy line continues here.
                     // The table checks take a pipe for text and end textCol at a quote, so those are unsure too
@@ -844,6 +844,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               const setextContinuation = !pedantic
                 && other.listSetextUnderline.test(nextLine)
                 && (indented || lineIsLazy || (!nextLine.includes('\t') && block.lheading.test(`${line}\n${nextLine}`)));
+              const nextLineText = nextLineWithoutTabs.slice(nextLineIndent);
               let continuation = setextContinuation
                 ? ' '.repeat(indented ? textPad : (textCol >= 0 && !textPad ? 0 : 4)) + nextLine.trimStart()
                 : nextLine;
@@ -852,12 +853,15 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 // item owns the paragraph, table() checks the exact row offset.
                 (lazyRows ??= new Set()).add(itemContents.length + 1);
                 continuation = nextLine.trimStart();
-              } else if (textCol >= 0 && !textPad && textListIndent >= 0 && nextLineIndent >= 4 && textListIndent + 4 <= nextLineIndent + indent) {
+              } else if (textCol >= 0 && !textPad && textListIndent >= 0 && nextLineIndent >= 4 && textListIndent + 4 <= nextLineIndent + indent
+                // In a block quote, plain text needs no padding, and as indented code it could end the text before a later line
+                && (textCol <= textListIndent || !isListText(nextLineText, other))) {
                 // A line indented 4+ columns cannot start a block, so it continues the nested block's
-                // paragraph at textCol. Give it 4 columns past what the nested list items take off, so their
-                // tokenizers cannot read it as the start of a block either. Every nesting level copies
-                // the line, so it is not made more than the item indent wider than in the source
-                continuation = ' '.repeat(textListIndent + 4) + nextLineWithoutTabs.slice(nextLineIndent);
+                // paragraph at textCol. Give it at least 4 columns past what the nested list items take off, so
+                // their tokenizers cannot read it as the start of a block either. A block quote can hold more list
+                // items, so do not move the line left there. Every nesting level copies the line, so it is not
+                // made more than the item indent wider than in the source
+                continuation = ' '.repeat(Math.max(textListIndent + 4, textCol > textListIndent ? nextLineIndent : 0)) + nextLineText;
               } else {
                 const nestedItem = !pedantic && !lineIsLazy && nextLineWithoutTabs.startsWith('    ')
                   ? block.list.exec(line)
@@ -874,6 +878,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     continuation = `    ${nextLineWithoutTabs}`;
                   }
                 }
+                // The nested tokenizers may be unsure after such a line, so do not pad the ones after it
+                if (!isListText(nextLineText, other)) textListIndent = -1;
               }
               itemContents += '\n' + continuation;
               textChecked = itemContents.length + 1;
