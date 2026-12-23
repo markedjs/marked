@@ -853,15 +853,17 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 // item owns the paragraph, table() checks the exact row offset.
                 (lazyRows ??= new Set()).add(itemContents.length + 1);
                 continuation = nextLine.trimStart();
-              } else if (textCol >= 0 && !textPad && textListIndent >= 0 && nextLineIndent >= 4 && textListIndent + 4 <= nextLineIndent + indent
-                // Without GFM, indented code in a block quote can end the text before a later line, so do not pad plain text there
-                && (gfm || textCol <= textListIndent || !isListText(nextLineText, other))) {
+              } else if (textCol >= 0 && !textPad && textListIndent >= 0 && nextLineIndent >= 4 && textListIndent + 4 <= nextLineIndent + indent) {
                 // A line indented 4+ columns cannot start a block, so it continues the nested block's
                 // paragraph at textCol. Give it at least 4 columns past what the nested list items take off, so
                 // their tokenizers cannot read it as the start of a block either. A block quote can hold more list
                 // items, so do not move the line left there. Every nesting level copies the line, so it is not
-                // made more than the item indent wider than in the source
-                continuation = ' '.repeat(Math.max(textListIndent + 4, textCol > textListIndent ? nextLineIndent : 0)) + nextLineText;
+                // made more than the item indent wider than in the source.
+                // Without GFM, indented code in a block quote can end the text before a later line, so plain text
+                // there, which cannot start a block, loses its indent instead
+                continuation = !gfm && textCol > textListIndent && isListText(nextLineText, other)
+                  ? nextLineText
+                  : ' '.repeat(Math.max(textListIndent + 4, textCol > textListIndent ? nextLineIndent : 0)) + nextLineText;
               } else {
                 const nestedItem = !pedantic && !lineIsLazy && nextLineWithoutTabs.startsWith('    ')
                   ? block.list.exec(line)
