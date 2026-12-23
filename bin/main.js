@@ -260,9 +260,15 @@ export async function main(nodeProcess) {
     }
 
     const options = { ...marked.defaults, ...cliOptions };
-    const html = tokens
-      ? JSON.stringify(marked.lexer(data, options), null, 2)
-      : await marked.parse(data, options);
+    let html;
+    if (tokens) {
+      if (options.hooks && typeof options.hooks.preprocess === 'function') {
+        data = await options.hooks.preprocess(data);
+      }
+      html = JSON.stringify(marked.lexer(data, options), null, 2);
+    } else {
+      html = await marked.parse(data, options);
+    }
 
     if (output) {
       try {

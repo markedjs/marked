@@ -448,6 +448,12 @@ describe('bin/marked', () => {
       assert.strictEqual(result[0].tokens[0].text, 'TEST');
     });
 
+    it('runs the config preprocess hook before lexing', async() => {
+      const result = await tokens(['--config', fixturePath('bin-config-preprocess.js')], 'TITLE');
+      assert.strictEqual(result[0].type, 'heading');
+      assert.strictEqual(result[0].text, 'Example');
+    });
+
     it('lets command-line options override config options', async() => {
       const result = await tokens(['--config', fixturePath('bin-config.js'), '--no-breaks'], 'line1\nline2');
       assert.deepStrictEqual(result[0].tokens.map(token => token.type), ['text']);
