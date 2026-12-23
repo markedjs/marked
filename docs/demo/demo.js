@@ -543,7 +543,13 @@ async function messageWorker(message) {
     stopWorker(new Error('Worker request superseded'));
   }
   if (!markedWorker) {
-    const worker = new Worker('worker.js');
+    let worker;
+    try {
+      worker = new Worker('worker.js');
+    } catch(err) {
+      showWorkerError('Failed to start the Worker. Try opening the demo in its own tab.');
+      throw err;
+    }
     markedWorker = worker;
     worker.onmessage = (e) => {
       if (markedWorker !== worker) {

@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm';
 
 const demo = await readFile(new URL('../../docs/demo/demo.js', import.meta.url), 'utf8');
 
-async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onPost, replaceState = () => {} } = {}) {
+async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onCreate, onPost, replaceState = () => {} } = {}) {
   const elements = {};
   const panes = ['preview', 'html', 'lexer', 'quickref'].map(id => ({ id, style: {} }));
   const workers = [];
@@ -54,6 +54,7 @@ async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onPo
     fetch: customFetch ?? (async() => ({ ok: false, text: async() => '' })),
     Worker: class {
       constructor() {
+        onCreate?.();
         workers.push(this);
       }
 
@@ -96,6 +97,15 @@ describe('demo', () => {
       assert.ok(elements['#loading'].classList.contains('loadingError'));
       assert.equal(elements['#loading'].textContent, 'Failed to load marked. Refresh the page to try again.');
       assert.equal(worker.terminated, true);
+    });
+
+    it('shows an error when Worker construction fails on a link with options', async() => {
+      const { elements, workers } = await loadDemo({
+        onCreate() { throw new Error('Worker unavailable'); },
+      });
+      assert.equal(workers.length, 0);
+      assert.equal(elements['#html'].value, 'Failed to start the Worker. Try opening the demo in its own tab.');
+      assert.ok(elements['#preview'].classList.contains('error'));
     });
 
     it('handles a synchronous Worker reply', async() => {
