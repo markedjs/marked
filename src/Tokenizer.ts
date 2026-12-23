@@ -213,12 +213,12 @@ function restoreFenceTabs(tokens: Token[], text: string, itemRaw: string, itemIn
 // Drop the list item and blockquote markers that open nested blocks at the start of a line, and count the columns the
 // nested list items among them take off a later line before it reaches the text after them. Spaces before the first
 // marker, or before text with no markers, may be the indent of list items opened on earlier lines, so they count.
-// A block quote passes its lazy lines on unchanged, so its marker and the indent after it do not count, and spaces
-// before a block quote make the count unsure (-1)
+// A block quote passes its lazy lines on unchanged, so its marker and the indent after it do not count. Two or
+// more spaces before a block quote make the count unsure (-1), but one is too few for the indent of a list item
 function skipNestedMarkers(line: string, hr: RegExp, rules: Rules): [string, number] {
   let block = line;
   let indent = 0;
-  let start = 0;
+  let start = line.startsWith(' >') ? 1 : 0;
   let inList = true;
   let marker;
   while (!hr.test(block) && (marker = rules.other.nestedBlockMarker.exec(block))) {
@@ -234,7 +234,7 @@ function skipNestedMarkers(line: string, hr: RegExp, rules: Rules): [string, num
     }
   }
   const lineIndent = line.search(rules.other.nonSpaceChar);
-  if (lineIndent > 0 && line[lineIndent] === '>') {
+  if (lineIndent > 1 && line[lineIndent] === '>') {
     return [block, -1];
   }
   return [block, inList ? indent + line.length - block.length + block.search(rules.other.nonSpaceChar) - start : indent];
@@ -772,7 +772,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     // A nested block's tokenizer handles the underline as its own lazy line
                     textPad = nested === expanded ? textCol + 4 : 0;
                     textListIndent = listIndent;
-                    textInQuote = quote === listIndent && expanded.lastIndexOf('>', textCol) === quote;
+                    textInQuote = quote >= listIndent && expanded.lastIndexOf('>', textCol) === quote;
                     // After a line that may leave a paragraph open, a line that does not surely start a block may be
                     // its text instead. A link definition is not paragraph text that a lazy line continues here.
                     // The table checks take a pipe for text and end textCol at a quote, so those are unsure too

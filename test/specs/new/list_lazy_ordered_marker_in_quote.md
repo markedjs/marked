@@ -53,3 +53,22 @@ paragraph
 1.   - > a
      > 2. <div>
     b
+
+paragraph
+
+1.   - > a
+       >   2. b
+    # not a heading
+
+paragraph
+
+1.   - > a
+      > 2. b
+    # not a heading
+
+paragraph
+
+1.   a
+       > b
+         > 2. c
+    d
