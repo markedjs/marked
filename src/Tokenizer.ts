@@ -227,7 +227,7 @@ function skipNestedMarkers(line: string, hr: RegExp, rules: Rules): [string, num
       indent += markerCol - start;
       start = markerCol;
     }
-    inList = !marker[0].includes('>');
+    inList = line[markerCol] !== '>';
     block = block.slice(marker[0].length);
     if (!inList) {
       start = line.length - block.length;
@@ -723,7 +723,6 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     continue;
                   }
                   const addedIndent = added.search(other.nonSpaceChar);
-                  const addedText = added.slice(addedIndent);
                   const textUnsure = textCol === -1 && !textClosed;
                   textClosed = addedIndent < 0;
                   textChecked += added.length + 1;
@@ -738,10 +737,15 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   }
                   if (betweenBlocks && addedIndent >= textCol + 4) continue;
                   betweenBlocks = false;
+                  if (addedIndent < 0) {
+                    textCol = -1;
+                    continue;
+                  }
+                  const addedText = added.slice(addedIndent);
                   // The table checks can keep textCol for a line that is not in the same nested list items
                   if (tableContinuation) textListIndent = -1;
                   // Indented code, plain text and an ordered list not starting at 1 cannot interrupt a paragraph
-                  if (textCol >= 0 && addedIndent >= 0) {
+                  if (textCol >= 0) {
                     const baseIndent = textListIndent >= 0 ? textListIndent : textCol;
                     if (addedIndent >= baseIndent + 4 || isListText(addedText, other, tableContinuation)
                       || (tableContinuation && other.blockquoteListItemStart.test(addedText) && !other.listInterruptsParagraph.test(addedText))
