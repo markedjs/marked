@@ -742,11 +742,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   if (tableContinuation) textListIndent = -1;
                   // Indented code, plain text and an ordered list not starting at 1 cannot interrupt a paragraph
                   if (textCol >= 0 && addedIndent >= 0) {
-                    if (addedIndent >= (textListIndent >= 0 ? textListIndent : textCol) + 4 || isListText(addedText, other, tableContinuation)
+                    const baseIndent = textListIndent >= 0 ? textListIndent : textCol;
+                    if (addedIndent >= baseIndent + 4 || isListText(addedText, other, tableContinuation)
                       || (tableContinuation && other.blockquoteListItemStart.test(addedText) && !other.listInterruptsParagraph.test(addedText))
                       // Outside a block quote that holds the paragraph such a list does start
                       || (addedIndent >= textCol && textListIndent === textCol && isOrderedText(addedText, other))
-                      || (textInQuote && addedText[0] === '>' && isOrderedText(addedText.replace(other.blockquoteSetextReplace2, ''), other))) {
+                      || (textInQuote && addedIndent >= baseIndent && addedText[0] === '>' && isOrderedText(addedText.replace(other.blockquoteSetextReplace2, ''), other))) {
                       continue;
                     }
                   }
