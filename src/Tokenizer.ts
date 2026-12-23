@@ -1200,16 +1200,18 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         return;
       }
 
-      const trimmedUrl = cap[2].trim();
-      if (!this.options.pedantic && this.rules.other.startAngleBracket.test(trimmedUrl)) {
+      // The link rule already skipped ASCII whitespace. A non-ASCII space
+      // before "<" is part of a bare destination, not an opening delimiter.
+      const destination = cap[2];
+      if (!this.options.pedantic && this.rules.other.startAngleBracket.test(destination)) {
         // commonmark requires matching angle brackets
-        if (!(this.rules.other.endAngleBracket.test(trimmedUrl))) {
+        if (!(this.rules.other.endAngleBracket.test(destination))) {
           return;
         }
 
         // ending angle bracket cannot be escaped
-        const rtrimSlash = rtrim(trimmedUrl.slice(0, -1), '\\');
-        if ((trimmedUrl.length - rtrimSlash.length) % 2 === 0) {
+        const rtrimSlash = rtrim(destination.slice(0, -1), '\\');
+        if ((destination.length - rtrimSlash.length) % 2 === 0) {
           return;
         }
       } else {
@@ -1254,7 +1256,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         href = href.trim();
       }
       if (this.rules.other.startAngleBracket.test(href)) {
-        if (this.options.pedantic && !(this.rules.other.endAngleBracket.test(trimmedUrl))) {
+        if (this.options.pedantic && !(this.rules.other.endAngleBracket.test(destination.trim()))) {
           // pedantic allows starting angle bracket without ending angle bracket
           href = href.slice(1);
         } else {
