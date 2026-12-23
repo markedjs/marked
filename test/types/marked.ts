@@ -362,8 +362,21 @@ marked.use({
     },
     async processAllTokens(tokens) {
       return tokens;
-    }
+    },
+    emStrongMask(src) {
+      return src.toLowerCase();
+    },
   }
+});
+
+marked.use({
+  async: true,
+  hooks: {
+    // @ts-expect-error the inline lexer consumes the mask synchronously
+    async emStrongMask(src) {
+      return src;
+    },
+  },
 });
 
 // @ts-expect-error block is not exported
