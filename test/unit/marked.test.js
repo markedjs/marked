@@ -44,6 +44,147 @@ describe('marked unit', () => {
     });
   });
 
+  describe('custom tokenizers and setext headings', () => {
+    for (const marker of ['-', '1.']) {
+      it(`keeps a tab-delimited ${marker} marker in a heading when the list tokenizer declines it`, () => {
+        marked.use({
+          tokenizer: {
+            list(src) {
+              if (src.startsWith(`${marker}\t`)) {
+                return undefined;
+              }
+              return false;
+            },
+          },
+        });
+
+        assert.strictEqual(marked.parse(`- a\n  ${marker}\tx\n  b\n  ===\n`), `<ul>\n<li>a<h1>${marker}\tx\nb</h1>\n</li>\n</ul>\n`);
+      });
+    }
+
+    it('preserves a heading after a custom space tokenizer splits blank lines', () => {
+      marked.use({
+        tokenizer: {
+          space(src) {
+            if (src.startsWith('\n')) {
+              return { type: 'space', raw: '\n' };
+            }
+            return false;
+          },
+        },
+      });
+
+      assert.strictEqual(marked.parse('- a\n\n  b\n  ===\n'), '<ul>\n<li>a<h1>b</h1>\n</li>\n</ul>\n');
+    });
+
+    it('preserves a heading after a custom code tokenizer merges a single-line interrupt', () => {
+      marked.use({
+        tokenizer: {
+          code(src) {
+            if (src.startsWith('> q\n')) {
+              return { type: 'code', raw: '> q\n', text: '> q' };
+            }
+            return false;
+          },
+        },
+      });
+
+      assert.strictEqual(marked.parse('- a\n  > q\n  b\n  ===\n'), '<ul>\n<li>a\n&gt; q<h1>b</h1>\n</li>\n</ul>\n');
+    });
+
+    it('preserves a heading after a custom def tokenizer consumes a trailing newline before a blank line', () => {
+      marked.use({
+        tokenizer: {
+          def(src) {
+            if (src.startsWith('[foo]: /url\n')) {
+              return { type: 'def', raw: '[foo]: /url\n', tag: 'foo', href: '/url', title: '' };
+            }
+            return false;
+          },
+        },
+      });
+
+      assert.strictEqual(marked.parse('- a\n  [foo]: /url\n\n  b\n  ===\n'), '<ul>\n<li>a\n[foo]: /url\n<h1>b</h1>\n</li>\n</ul>\n');
+    });
+
+    it('should still match setext heading after custom html tokenizer returns undefined', () => {
+      marked.use({
+        tokenizer: {
+          html() {
+            return undefined;
+          },
+        },
+      });
+      const html = marked.parse('- a\n  <div\n  b\n  ===\n');
+      assert.strictEqual(html, '<ul>\n<li>a\n&lt;div<h1>b</h1>\n</li>\n</ul>\n');
+    });
+
+    it('should still match setext heading after custom multi-line text tokenizer', () => {
+      marked.use({
+        tokenizer: {
+          text(src) {
+            const match = /^[^\n]+\n# h\n/.exec(src);
+            if (match) {
+              return {
+                type: 'text',
+                raw: match[0],
+                text: match[0],
+                tokens: this.lexer.inline(match[0]),
+              };
+            }
+            return false;
+          },
+        },
+      });
+      const html = marked.parse('- a\n  x\n  # h\n  b\n  ===\n');
+      assert.strictEqual(html, '<ul>\n<li>a\nx\n# h\n<h1>b</h1>\n</li>\n</ul>\n');
+    });
+
+    it('should still match setext heading after custom block tokenizer returns text token', () => {
+      marked.use({
+        tokenizer: {
+          heading(src) {
+            if (src.startsWith('# h\n')) {
+              return {
+                type: 'text',
+                raw: '# h\n',
+                text: '# h',
+                tokens: this.lexer.inline('# h'),
+              };
+            }
+            return false;
+          },
+        },
+      });
+      const html = marked.parse('- a\n  # h\n  b\n  ===\n');
+      assert.strictEqual(html, '<ul>\n<li>a# h<h1>b</h1>\n</li>\n</ul>\n');
+    });
+
+    for (const [name, input, expected] of [
+      [
+        'pipe table delimiter',
+        '- a\n  h | y\n  --- | ---\n  b\n  ===\n',
+        '<ul>\n<li>a\nh | y<h1>--- | ---\nb</h1>\n</li>\n</ul>\n',
+      ],
+      [
+        'colon table delimiter',
+        '- a\n  h\n  :---\n  b\n  ===\n',
+        '<ul>\n<li>a\nh<h1>:---\nb</h1>\n</li>\n</ul>\n',
+      ],
+    ]) {
+      it(`preserves a heading when custom table tokenizer declines ${name}`, () => {
+        marked.use({
+          tokenizer: {
+            table() {
+              return undefined;
+            },
+          },
+        });
+        assert.strictEqual(marked.parse(input), expected);
+      });
+    }
+  });
+
   describe('fenced code info string whitespace', () => {
     it('preserves metadata while trimming only ASCII spaces and tabs', () => {
       const token = marked.lexer('~~~ \t\u00a0js meta\u00a0 \t\nx\n~~~')[0];
@@ -180,6 +321,119 @@ describe('marked unit', () => {
   });
 
   describe('use extension', () => {
+    for (const [method, type] of [['emStrong', 'em'], ['del', 'del']]) {
+      it(`should let a custom ${method} tokenizer match delimiters without a closer`, () => {
+        marked.use({
+          tokenizer: {
+            [method](src) {
+              const match = /^[*_~] ?(\d+)/.exec(src);
+              if (!match) return false;
+              return { type, raw: match[0], text: match[1], tokens: this.lexer.inlineTokens(match[1]) };
+            },
+          },
+        });
+
+        assert.strictEqual(
+          marked.parseInline('Price 5 * 3, room _2, about ~5 km'),
+          `Price 5 <${type}>3</${type}>, room <${type}>2</${type}>, about <${type}>5</${type}> km`,
+        );
+        assert.strictEqual(marked.parseInline('Price 5 ** 3'), `Price 5 *<${type}>3</${type}>`);
+        assert.strictEqual(marked.parseInline('*em* and ~~del~~'), '<em>em</em> and <del>del</del>');
+      });
+    }
+
+    for (const method of ['escape', 'tag', 'link', 'reflink', 'codespan', 'br', 'autolink', 'url', 'inlineText']) {
+      it(`should let a custom ${method} tokenizer match inside an unmatched run`, () => {
+        marked.use({
+          tokenizer: {
+            [method](src) {
+              if (!src.startsWith('*3')) return false;
+              return { type: 'text', raw: '*3', text: 'times three' };
+            },
+          },
+        });
+
+        assert.strictEqual(marked.parseInline('5 *3'), '5 times three');
+        assert.strictEqual(marked.parseInline('5 **3'), '5 *times three');
+      });
+    }
+
+    it('should skip opener matching when inline overrides fall back without a possible closer', (t) => {
+      const { emStrongLDelim, delLDelim } = marked.Lexer.rules.inline.gfm;
+      const emphasis = t.mock.method(emStrongLDelim, 'exec');
+      const deletion = t.mock.method(delLDelim, 'exec');
+      marked.use({
+        tokenizer: {
+          emStrong() { return false; },
+          del() { return false; },
+        },
+      });
+
+      assert.strictEqual(marked.parseInline('*one _two ~three'), '*one _two ~three');
+      assert.strictEqual(emphasis.mock.callCount(), 0);
+      assert.strictEqual(deletion.mock.callCount(), 0);
+    });
+
+    it('should allow an inline extension to start partway through an unmatched run', () => {
+      marked.use({
+        extensions: [{
+          name: 'approx',
+          level: 'inline',
+          start(src) {
+            return src.search(/~\d/);
+          },
+          tokenizer(src) {
+            const match = /^~(\d+)/.exec(src);
+            if (match) return { type: 'approx', raw: match[0], text: match[1] };
+          },
+          renderer(token) {
+            return '<approx>' + token.text + '</approx>';
+          },
+        }],
+      });
+
+      assert.strictEqual(marked.parseInline('About ~~5 km'), 'About ~<approx>5</approx> km');
+    });
+
+    it('should let an inline extension start inside a delimiter run with a closer ahead', () => {
+      // `****a*` does not hit the no-closer fast path because the trailing `*`
+      // can close, so it exercises the surplus-delimiter branch. Collapsing the
+      // leading `*`s in one step must not skip an extension that starts partway
+      // through the run.
+      marked.use({
+        extensions: [{
+          name: 'starpair',
+          level: 'inline',
+          start(src) { return src.indexOf('**a'); },
+          tokenizer(src) {
+            const match = /^\*\*a/.exec(src);
+            if (match) {
+              return { type: 'starpair', raw: '**a', text: 'a' };
+            }
+          },
+          renderer(token) { return `<X>${token.text}</X>`; },
+        }],
+      });
+      assert.strictEqual(marked.parseInline('****a*'), '**<X>a</X>*');
+    });
+
+    it('should honor a custom emStrong tokenizer on a delimiter run with a closer ahead', () => {
+      marked.use({
+        tokenizer: {
+          emStrong(src) {
+            const match = /^\*\*\*\*/.exec(src);
+            if (match) {
+              return { type: 'text', raw: '****', text: 'QUAD' };
+            }
+            return false;
+          },
+        },
+      });
+      // Without the override the default output is `***<em>a</em>`; the override
+      // must see the leading run instead of having it consumed as literal text.
+      assert.strictEqual(marked.parseInline('****a*'), 'QUADa*');
+    });
+
     it('should use custom block tokenizer + renderer extensions', () => {
       const underline = {
         name: 'underline',
@@ -313,19 +567,21 @@ describe('marked unit', () => {
       assert.strictEqual(html, '<p><em>Before $dollar * dollar$ =equal * equal= after</em></p>\n');
     });
 
-    it('should pass the masked source to a custom emStrong tokenizer without em delimiters', () => {
-      const maskedSources = [];
-      marked.use({
-        tokenizer: {
-          emStrong(src, maskedSrc) {
-            maskedSources.push(maskedSrc);
-            return false;
+    for (const method of ['emStrong', 'del']) {
+      it(`should pass the masked source to a custom ${method} tokenizer without delimiters`, () => {
+        const maskedSources = [];
+        marked.use({
+          tokenizer: {
+            [method](src, maskedSrc) {
+              maskedSources.push(maskedSrc);
+              return false;
+            },
           },
-        },
+        });
+        marked.parseInline('a `b` [c](d) e');
+        assert.strictEqual(maskedSources[0], 'a [a] [aaaa] e');
       });
-      marked.parseInline('a `b` [c](d) e');
-      assert.strictEqual(maskedSources[0], 'a [a] [aaaa] e');
-    });
+    }
 
     it('should handle interacting block and inline extensions', () => {
       const descriptionlist = {
@@ -1556,6 +1812,40 @@ br
       assert.ok(promise instanceof Promise);
       const html = await promise;
       assert.strictEqual(html.trim(), '<p><em>text</em></p>');
+    });
+  });
+
+  describe('list fenced code tabs with custom tokenizers', () => {
+    const md = '- a\n  ```\n  \tx\n  ```\n';
+
+    it('does not overwrite a custom fences tokenizer code token', () => {
+      marked.use({
+        tokenizer: {
+          fences(src) {
+            const match = /^```\n[\s\S]*?\n```\n?/.exec(src);
+            if (match) {
+              return { type: 'code', raw: match[0], lang: '', text: 'custom fences' };
+            }
+          },
+        },
+      });
+      assert.strictEqual(marked.parse(md), '<ul>\n<li>a<pre><code>custom fences\n</code></pre>\n</li>\n</ul>\n');
+    });
+
+    it('does not overwrite a block extension code token', () => {
+      marked.use({
+        extensions: [{
+          name: 'customCode',
+          level: 'block',
+          tokenizer(src) {
+            const match = /^```\n[\s\S]*?\n```\n?/.exec(src);
+            if (match) {
+              return { type: 'code', raw: match[0], lang: '', text: 'custom extension' };
+            }
+          },
+        }],
+      });
+      assert.strictEqual(marked.parse(md), '<ul>\n<li>a<pre><code>custom extension\n</code></pre>\n</li>\n</ul>\n');
     });
   });
 });
