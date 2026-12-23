@@ -88,10 +88,10 @@ paragraph
 
 paragraph
 
-10.    1. > a
-   =
-     b
-       =
+10.    - 1. a
+  =
+    =
+b
 
 paragraph
 
