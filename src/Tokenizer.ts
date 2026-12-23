@@ -14,7 +14,9 @@ import {
   trimTrailingSpaceTabNewline,
   cachedLastPossibleEmStrongCloserIndex,
   cachedLastPossibleDelCloserIndex,
+  activeCodeCloserHintFrame,
   activeTagCloserHintFrame,
+  backtickRunLength,
   hasPossibleTagCloser,
 } from './helpers.ts';
 import { getParagraphRule, inline, type Rules } from './rules.ts';
@@ -26,6 +28,7 @@ import type { MarkedOptions } from './MarkedOptions.ts';
 // in CommonMark mode (which aliases `inline.normal`) bypass the closer guards.
 export const defaultInlineTag = inline.normal.tag;
 export const defaultInlineAutolink = inline.normal.autolink;
+export const defaultInlineCode = inline.normal.code;
 
 /**
  * Remove the bracket escapes that the label match consumed, but leave code
@@ -1448,8 +1451,13 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
   codespan(src: string): Tokens.Codespan | undefined {
     if (src.charCodeAt(0) !== 96) return; // `
+    const frame = this.rules.inline.code === defaultInlineCode ? activeCodeCloserHintFrame(this, src) : undefined;
+    const runLength = frame ? backtickRunLength(src, 0) : 0;
+    if (frame?.unclosed.has(runLength)) return;
     const cap = this.rules.inline.code.exec(src);
-    if (cap) {
+    if (!cap) {
+      frame?.unclosed.add(runLength);
+    } else {
       let text = cap[2].replace(this.rules.other.newLineCharGlobal, ' ');
       const hasNonSpaceChars = this.rules.other.nonSpaceChar.test(text);
       const hasSpaceCharsOnBothEnds = this.rules.other.startingSpaceChar.test(text) && this.rules.other.endingSpaceChar.test(text);
