@@ -645,14 +645,23 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         const pos = maskedSrc.length - src.length;
         const lastCloser = cachedLastPossibleEmStrongCloserIndex(this.tokenizer, maskedSrc, firstChar);
         if (lastCloser <= pos) {
-          // No closer lies ahead, so the whole run is literal text.
-          let runEnd = 1;
-          while (runEnd < src.length && src.charCodeAt(runEnd) === firstChar.charCodeAt(0)) runEnd++;
-          this.#pushLiteralText(tokens, src.substring(0, runEnd));
-          src = src.substring(runEnd);
-          prevChar = firstChar;
-          keepPrevChar = true;
-          continue;
+          let emailCoversPos = false;
+          if (firstChar === '_' && emails && !this.state.inLink) {
+            while (email && email.index + email[0].length <= pos) {
+              email = emails.next().value;
+            }
+            emailCoversPos = !!email && email.index + email[1].length <= pos;
+          }
+          if (!emailCoversPos) {
+            // No closer lies ahead, so the whole run is literal text.
+            let runEnd = 1;
+            while (runEnd < src.length && src.charCodeAt(runEnd) === firstChar.charCodeAt(0)) runEnd++;
+            this.#pushLiteralText(tokens, src.substring(0, runEnd));
+            src = src.substring(runEnd);
+            prevChar = firstChar;
+            keepPrevChar = true;
+            continue;
+          }
         } else if (pos >= surplusCheckedUntil) {
           // A delimiter run with a closer somewhere ahead. A run of `runEnd`
           // openers can be paired by at most the closing delimiters that follow
