@@ -5,6 +5,8 @@ import { Parser as CommonMarkParser, HtmlRenderer as CommonMarkHtmlRenderer } fr
 import { load as loadHtml } from 'cheerio';
 import { getTests, htmlIsEqual, firstDiff } from '@markedjs/testutils';
 
+const UNICODE_OR_TAB_WS = /[\t\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/;
+
 const USAGE = [
   'Usage: node check-spec-outputs.mjs [options] [spec-file.md ...]',
   '',
@@ -510,6 +512,9 @@ async function checkSpec(spec, opts) {
 
   console.log(`\nFile: ${spec.relPath}`);
   console.log(`  Flavor: ${flavor} | Options: ${JSON.stringify(spec.options)}`);
+  if (!renderExact && UNICODE_OR_TAB_WS.test(spec.html)) {
+    console.log('  Note: .html contains tabs or Unicode whitespace without renderExact: true (HTML differ normalizes whitespace).');
+  }
 
   if (flavor === 'pedantic') {
     try {
@@ -663,6 +668,16 @@ async function main() {
     console.log('\nDUPLICATE Against Existing test/specs/new/ Detected:');
     for (const dup of duplicates.existing) {
       console.log(`  - ${dup.prFile} <-> ${dup.existingFile} (${dup.reason})`);
+    }
+  }
+
+  const missingRenderExact = specs.filter(
+    (spec) => spec.options.renderExact !== true && UNICODE_OR_TAB_WS.test(spec.html),
+  );
+  if (missingRenderExact.length > 0) {
+    console.log('\nWARN: Specs with tabs/Unicode whitespace without renderExact: true:');
+    for (const spec of missingRenderExact) {
+      console.log(`  - ${spec.relPath}`);
     }
   }
 
