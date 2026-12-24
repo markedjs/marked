@@ -17,4 +17,12 @@
 <p><em>a <a href="/outside">\<code>[inner]</code> b*</a> c</em></p>
 <p><em>a <a href="/outside">[inner <code>[x]</code>] b*</a> c</em></p>
 <p><em>a [<a href="/test"><code>code</code></a> b</em>]<a href="/outside">outer</a> c*</p>
+<p><em>a [<img src="/img" alt="img"><a href="/inside">inner</a> b</em>]<a href="/outside">outer</a> c*</p>
+<p><em>a [!<code>[</code><a href="/inside">inner</a> b</em>]<a href="/outside">outer</a> c*</p>
+<p><em>a [!<a title="[x]"><a href="/inside">inner</a> b</em>]<a href="/outside">outer</a> c*</p>
+<p><em>a [!<!-- [] --><a href="/inside">inner</a> b</em>]<a href="/outside">outer</a> c*</p>
+<p><em>a <a href="/outside"><code>[</code>[inner][unknown] b*</a> c</em></p>
+<p><em>a <a href="/outside"><a title="[]">[inner][unknown] b*</a> c</em></p>
+<p><em>a <a href="/outside"><!-- [] -->[inner][unknown] b*</a> c</em></p>
+<p><em>a [<img src="/x" alt="x"><a href="/inside">inner</a> b</em>]<a href="/outside">outer</a> c*</p>
 <p><em>See [missing</em>][] here.*</p>

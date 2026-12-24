@@ -500,8 +500,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
       // Brackets in code, tags and inline images do not start nested links.
       if (text.slice(start, blockSkip.lastIndex).includes('[')) {
-        // A space could turn a label containing code into a defined shortcut.
-        visible += text.slice(last, start) + '[]';
+        // Spaces keep the placeholder from joining an adjacent `!` or `[...]`,
+        // while `[]` prevents a label containing code from matching a shortcut.
+        visible += text.slice(last, start) + ' [] ';
         last = blockSkip.lastIndex;
       }
     }

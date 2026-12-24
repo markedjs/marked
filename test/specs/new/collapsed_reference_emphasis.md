@@ -40,6 +40,22 @@ _See ![icon_ [inner][]][icon] here._
 
 *a [[`code`][] b*][outer] c*
 
+*a [![img](/img)[inner] b*][outer] c*
+
+*a [!`[`[inner] b*][outer] c*
+
+*a [!<a title="[x]">[inner] b*][outer] c*
+
+*a [!<!-- [] -->[inner] b*][outer] c*
+
+*a [`[`[inner][unknown] b*][outer] c*
+
+*a [<a title="[]">[inner][unknown] b*][outer] c*
+
+*a [<!-- [] -->[inner][unknown] b*][outer] c*
+
+*a [![x](/x)[inner][] b*][outer] c*
+
 *See [missing*][] here.*
 
 [guide*]: /guide
