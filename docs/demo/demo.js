@@ -19,7 +19,7 @@ const $htmlElem = document.querySelector('#html');
 const $lexerElem = document.querySelector('#lexer');
 const $panes = document.querySelectorAll('.pane');
 const $inputPanes = document.querySelectorAll('.inputPane');
-let lastInput = '';
+let lastInput = null;
 let inputDirty = true;
 let activeDefaultsId = 0;
 let $activeOutputElem = null;
@@ -273,7 +273,7 @@ function setInitialOutputType() {
 }
 
 function handleIframeLoad() {
-  lastInput = '';
+  lastInput = null;
   inputDirty = true;
 
   // Apply current theme to the iframe
@@ -470,9 +470,8 @@ function checkForChanges() {
 
     const version = markedVersions[$markedVerElem.value];
     const markdown = $markdownElem.value;
-    const hash = version + markdown + optionsString;
-    if (lastInput !== hash) {
-      lastInput = hash;
+    if (!lastInput || lastInput.version !== version || lastInput.markdown !== markdown || lastInput.optionsString !== optionsString) {
+      lastInput = { version, markdown, optionsString };
       delayTime = 100;
       messageWorker({
         task: 'parse',

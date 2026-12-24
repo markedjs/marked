@@ -125,6 +125,28 @@ describe('demo', () => {
       assert.equal(warnings.size, 0);
     });
 
+    it('distinguishes Markdown whitespace from leading options whitespace', async() => {
+      const requests = [];
+      const { elements, poll } = await loadDemo({
+        search: '?text=Hello&version=master&options=%20%7B%7D',
+        onPost(worker) {
+          requests.push(worker.request.markdown);
+          worker.reply({ parsed: worker.request.markdown });
+        },
+      });
+
+      elements['#markdown'].value = 'Hello ';
+      elements['#markdown'].input();
+      elements['#options'].value = '{}';
+      elements['#options'].input();
+      poll();
+      assert.deepEqual(requests, ['Hello', 'Hello ']);
+
+      elements['#markdown'].input();
+      poll();
+      assert.equal(requests.length, 2);
+    });
+
     it('supersedes an in-flight parse and ignores messages from the old Worker', async() => {
       const { elements, workers, poll } = await loadDemo();
       const first = workers[0];
