@@ -185,6 +185,41 @@ describe('marked unit', () => {
     }
   });
 
+  describe('custom blockquote tokenizer', () => {
+    it('should replay a nested custom blockquote without tokens', () => {
+      const customMarked = new Marked({
+        tokenizer: {
+          blockquote(src) {
+            const match = /^>x[^\n]*(?:\n[^\n]+)?/.exec(src);
+            return match ? { type: 'blockquote', raw: match[0], text: 'custom' } : false;
+          },
+        },
+        renderer: {
+          blockquote(token) {
+            return token.tokens ? false : `<q>${token.text}</q>\n`;
+          },
+        },
+      });
+      assert.strictEqual(customMarked.parse('> >x\nb\n'), '<blockquote>\n<q>custom</q>\n</blockquote>\n');
+    });
+
+    it('should continue a nested blockquote after a custom token type', () => {
+      const customMarked = new Marked({
+        tokenizer: {
+          fences(src) {
+            const match = /^:::[^\n]*(?:\n|$)/.exec(src);
+            return match ? { type: 'note', raw: match[0] } : false;
+          },
+        },
+        extensions: [{ name: 'note', renderer: () => '<hr class="note">\n' }],
+      });
+      assert.strictEqual(
+        customMarked.parse('> > :::\nb\n'),
+        '<blockquote>\n<blockquote>\n<hr class="note">\n<p>b</p>\n</blockquote>\n</blockquote>\n',
+      );
+    });
+  });
+
   describe('fenced code info string whitespace', () => {
     it('preserves metadata while trimming only ASCII spaces and tabs', () => {
       const token = marked.lexer('~~~ \t\u00a0js meta\u00a0 \t\nx\n~~~')[0];

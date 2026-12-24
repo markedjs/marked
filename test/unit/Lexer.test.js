@@ -750,6 +750,21 @@ a | b
       assert.strictEqual(quote.tokens[0].items[0].tokens[0].type, 'text');
     });
 
+    it('reads the whole quote for a custom rule', () => {
+      const lexer = new Lexer();
+      const { rules } = lexer.tokenizer;
+      const blockquote = /^(?: {0,3}>[^\n]*(?:\n[^\n>][^\n]*)*(?:\n+|$))+/;
+      lexer.tokenizer.rules = { ...rules, block: { ...rules.block, blockquote } };
+      const [quote] = lexer.lex('> a\nb\n\n> c\nd');
+      assert.strictEqual(quote.text, 'a\nb\n\nc\nd');
+    });
+
+    it('keeps the text of a nested quote that ends before an unquoted line', () => {
+      const [quote] = Lexer.lex('> > # a\n> > # b\nc');
+      assert.strictEqual(quote.text, '> # a\n> # b');
+      assert.strictEqual(quote.tokens[0].text, '# a\n# b');
+    });
+
     it('strips markers from text when replaying lazy list continuations', () => {
       const [token] = new Lexer().lex('> - a\nlazy\n> - b\nlazy\n');
       assert.strictEqual(token.type, 'blockquote');

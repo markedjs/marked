@@ -70,6 +70,9 @@ const _other = {
   doubleBlankLine: /\n[ \t]*\n[ \t]*$/,
   textIndentedContinuation: /^(?:\n(?: {4}| {0,3}\t)[ \t]*[^ \t\n][^\n]*)+/,
   blockquoteStart: /^ {0,3}>/,
+  blockquoteLines: /^(?: {0,3}>[^\n]*(?:\n|$))+/,
+  // a blank line, or an unquoted line before a quoted one
+  blockquoteBreak: /\n(?:[ \t]*\n|(?! {0,3}>)[^\n]*\n(?= {0,3}>))/,
   // Custom quote tokenizers may still use these Setext and marker rules.
   // Neutralize a lazy setext underline, including one with trailing tabs.
   // CommonMark §4.3 allows those tabs on a real underline, so the same class

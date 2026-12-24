@@ -17,7 +17,7 @@ import {
   activeTagCloserHintFrame,
   hasPossibleTagCloser,
 } from './helpers.ts';
-import { getParagraphRule, inline, type Rules } from './rules.ts';
+import { block, getParagraphRule, inline, type Rules } from './rules.ts';
 import type { _Lexer } from './Lexer.ts';
 import type { Links, Tokens, Token } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
@@ -26,6 +26,10 @@ import type { MarkedOptions } from './MarkedOptions.ts';
 // in CommonMark mode (which aliases `inline.normal`) bypass the closer guards.
 export const defaultInlineTag = inline.normal.tag;
 export const defaultInlineAutolink = inline.normal.autolink;
+
+// Only the built-in rules are known to match the same lines when they read a
+// blockquote in parts.
+const defaultBlockquotes = new Set([block.normal.blockquote, block.pedantic.blockquote]);
 
 /**
  * Remove the bracket escapes that the label match consumed, but leave code
@@ -308,6 +312,24 @@ function endsInParagraph(tokens: Token[] | undefined): boolean {
   return false;
 }
 
+// Whether no unquoted line can continue a nested blockquote. All its lines have
+// to be quoted at every level, otherwise replaying it may accept the next one.
+function isClosedBlockquote({ raw, tokens }: Tokens.Blockquote, other: Rules['other']): boolean {
+  const last = tokens.at(-1);
+  // a custom tokenizer may return its own type, which accepts any line
+  if (last && !quoteEnd.has(last.type) && !quoteOpen.has(last.type)) return false;
+  return raw.split('\n').every(line => other.blockquoteStart.test(line))
+    && (last?.type === 'blockquote' ? isClosedBlockquote(last as Tokens.Blockquote, other) : !endsInParagraph(tokens));
+}
+
+// The start of a blockquote, up to the next quoted line after an unquoted one.
+// Lexing it can show that the quote ends there. At least `length` characters
+// are read, so that a long quote takes few reads.
+function blockquotePart(src: string, length: number, other: Rules['other']) {
+  const index = (length ? src.slice(length) : src).search(other.blockquoteBreak);
+  return index < 0 ? src : src.slice(0, src.indexOf('\n', length + index + 1) + 1);
+}
+
 // Block tokenization consumes from the front. Use the remaining length to
 // identify the next line, including repeated headers and delimiters.
 function isLazyDelimiter(src: string, state: _Lexer['state']) {
@@ -325,6 +347,7 @@ function tableColumns(header: RegExpExecArray | null, rules: Rules) {
 }
 
 const quoteEnd = new Set(['code', 'heading', 'hr', 'html', 'table']);
+const quoteOpen = new Set(['blockquote', 'def', 'list', 'paragraph', 'space', 'text']);
 
 /**
  * Tokenizer
@@ -437,18 +460,33 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   blockquote(src: string): Tokens.Blockquote | undefined {
-    const cap = this.rules.block.blockquote.exec(src);
+    const { block, other } = this.rules;
+    const builtIn = defaultBlockquotes.has(block.blockquote);
+    let first = src;
+    let cap: RegExpExecArray | null | undefined;
+    if (builtIn) {
+      const quoted = other.blockquoteLines.exec(src);
+      if (!quoted) return;
+      const { length } = quoted[0];
+      if (length === src.length || src[length] === '\n') {
+        cap = quoted;
+      } else if (!this.lexer.state.lineColumn) {
+        // Matching the whole quote first would scan the rest of the document again
+        // for each quote that ends early. Tab columns depend on the whole quote.
+        first = blockquotePart(src, length - 1, other);
+      }
+    }
+    cap ??= block.blockquote.exec(first);
     if (cap) {
       const lines = rtrim(cap[0], '\n').split('\n');
-      const total = lines.length;
+      let rest = cap[0].length === first.length ? src.slice(first.length) : '';
       const textParts: string[] = [];
       const tokens: Token[] = [];
       const { pedantic, gfm } = this.options;
       const tables = gfm && !pedantic;
       const { state } = this.lexer;
-      const { other } = this.rules;
       const { top, lineColumn, inBlockquote, lastToken } = state;
-      const tabs = cap[0].includes('\t');
+      let tabs = cap[0].includes('\t');
       const columns = lineColumn && tabs ? new Map<number, number>() : undefined;
       // Advance in the stripped text independently from the raw source.
       // Both offsets keep increasing when a nested list or quote is replayed.
@@ -461,15 +499,24 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       state.inBlockquote = true;
       state.lineColumn = columns && (remaining => columns.get(end - 1 - remaining) ?? 0);
       try {
-        while (lineStart < total) {
+        while (lineStart < lines.length) {
           // A lazy delimiter cannot turn preceding text into a table.
           // Replay consumes the remaining input with the prefix's column map.
-          let i = replay ? total : lineStart;
-          while (i < total && !other.blockquoteStart.test(lines[i])) {
+          let i = replay ? lines.length : lineStart;
+          while (i < lines.length && !other.blockquoteStart.test(lines[i])) {
             if (i > lineStart && tables && other.tableDelimiterRow.test(lines[i])) break;
             i++;
           }
-          while (i < total && other.blockquoteStart.test(lines[i])) i++;
+          if (rest && i === lines.length) {
+            const part = replay ? rest : blockquotePart(rest, src.length - rest.length, other);
+            // The rule treats the first line of a quote differently, so add one.
+            const raw = block.blockquote.exec('>\n' + part)![0].slice(2);
+            rest = raw.length === part.length ? rest.slice(part.length) : '';
+            tabs ||= raw.includes('\t');
+            for (const line of rtrim(raw, '\n').split('\n')) lines.push(line);
+            if (replay) i = lines.length;
+          }
+          while (i < lines.length && other.blockquoteStart.test(lines[i])) i++;
 
           // The normal path strips a marker in place. Only a quote with
           // tabs needs to expand indentation or track child columns.
@@ -522,7 +569,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               if (replay.type === 'list') textParts.push(other.blockquoteStart.test(line) ? chunk[j] : line);
             }
             replay = undefined;
-            if (lineStart === total || !other.blockquoteStart.test(lines[lineStart])) break;
+            if (lineStart === lines.length || !other.blockquoteStart.test(lines[lineStart])) break;
             continue;
           }
 
@@ -532,7 +579,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           state.top = true;
           state.lastToken = lastToken;
           this.lexer.blockTokens(currentText, tokens, true);
-          if (i === total) break;
+          if (i === lines.length) break;
 
           let index = tokens.length - 1;
           trailing = '';
@@ -543,6 +590,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           if (quoteEnd.has(type)) break;
           // A lazy line only continues a paragraph, so a list whose last block is not a paragraph ends the blockquote.
           if (type === 'list' && !pedantic && !endsInParagraph((tokens[index] as Tokens.List).items.at(-1)?.tokens)) break;
+          // A custom rule, tokenizer or extension may accept the line, and tabs are expanded differently in a replay.
+          if (type === 'blockquote' && builtIn && !pedantic && !tabs && !this.options.extensions?.block
+            && this.blockquote === defaultBlockquote
+            && isClosedBlockquote(tokens[index] as Tokens.Blockquote, other)) break;
           if (type === 'blockquote' || type === 'list') {
             replay = tokens[index] as Tokens.Blockquote | Tokens.List;
             tokens.length = index;
@@ -1623,3 +1674,6 @@ export function tokenizeText(src: string, rule: RegExp, escaped: boolean): Token
     };
   }
 }
+
+// Taken when the module loads, so that a later change to the prototype counts as custom.
+const defaultBlockquote = _Tokenizer.prototype.blockquote;
