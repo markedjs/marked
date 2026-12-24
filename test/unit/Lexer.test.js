@@ -2547,6 +2547,21 @@ paragraph
           });
         });
 
+        it('preserves the leading escape only in the raw email source', () => {
+          expectInlineTokens({
+            md: '\\_john@example.com',
+            options: { gfm: true, breaks: true },
+            tokens: [{
+              type: 'link',
+              raw: '\\_john@example.com',
+              text: '_john@example.com',
+              href: 'mailto:_john@example.com',
+              autolink: true,
+              tokens: [{ type: 'text', raw: '_john@example.com', text: '_john@example.com' }],
+            }],
+          });
+        });
+
         it('url email', () => {
           expectInlineTokens({
             md: 'test@example.com',
