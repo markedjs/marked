@@ -1846,6 +1846,17 @@ br
       assert.strictEqual(marked.parse('- x\n  \tfoo\n     ```\n  foo\n     ```\n'), '<ul>\n<li><pre><code>foo\n</code></pre>\n</li>\n</ul>\n');
     });
 
+    it('does not drop code lines after a custom text token with extra line breaks', () => {
+      marked.use({
+        tokenizer: {
+          text(src) {
+            return src.startsWith('x    \n') && { type: 'text', raw: 'x\n\n\n\n\n', text: 'x', tokens: [] };
+          },
+        },
+      });
+      assert.strictEqual(marked.parse('- x    \n  ```\n  \ta\n  \tb\n  ```\n  ```\n  \ta'), '<ul>\n<li><pre><code>  a\n  b\n</code></pre>\n<pre><code>  a\n</code></pre>\n</li>\n</ul>\n');
+    });
+
     it('does not overwrite a custom fences tokenizer code token', () => {
       marked.use({
         tokenizer: {

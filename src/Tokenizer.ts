@@ -216,8 +216,11 @@ function restoreFenceTabs(tokens: Token[], tabLines: string[], startLine: number
     if (!open || !tabLines[openLine]?.endsWith(opener)) {
       continue;
     }
-    const content = tabLines.slice(openLine + 1,
-      openLine + rawLines.length - (close?.[0] === open[0] && close.length >= open.length ? 1 : 0));
+    const contentEnd = openLine + rawLines.length - (close?.[0] === open[0] && close.length >= open.length ? 1 : 0);
+    if (contentEnd > tabLines.length) {
+      continue;
+    }
+    const content = tabLines.slice(openLine + 1, contentEnd);
     if (!content.some(line => line.includes('\t'))) {
       continue;
     }
@@ -227,8 +230,9 @@ function restoreFenceTabs(tokens: Token[], tabLines: string[], startLine: number
     if (itemColumn < 0 || !content.every((line, j) => {
       const lexed = rawLines[j + 1];
       const expanded = expandIndent(line, 0, other);
+      const lead = expanded.search(other.nonSpaceChar);
       // A line indented less than the item is lexed with its indentation
-      const source = expanded.length - expanded.trimStart().length < itemColumn && expanded === lexed
+      const source = lead >= 0 && lead < itemColumn && expanded === lexed
         ? expanded
         : expanded.slice(itemColumn);
       // The end of an unclosed fence was trimmed with its list item
