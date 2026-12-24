@@ -14,7 +14,7 @@ const USAGE = [
   '  --base <ref>               Auto-discover added/modified .md spec files vs <ref>',
   '  --repo <dir>               Repository directory for --base (default: cwd)',
   '  --mode <mode>              Override flavor: auto | commonmark | gfm | pedantic',
-  '  --gfm-mode <mode>          GitHub API mode: auto | markdown | gfm',
+  '  --gfm-mode <mode>          GitHub API mode: auto | markdown (gfm-readme) | gfm (gfm-comment)',
   '  -h, --help                 Show this help message',
 ].join('\n');
 
@@ -58,6 +58,14 @@ function parseArgs(argv) {
   if (!['auto', 'commonmark', 'gfm', 'pedantic'].includes(opts.mode)) {
     throw new Error(`Invalid --mode: ${opts.mode}`);
   }
+  const gfmModeAliases = {
+    'gfm-readme': 'markdown',
+    'gfm-comment': 'gfm',
+  };
+  if (Object.hasOwn(gfmModeAliases, opts.gfmMode)) {
+    opts.gfmMode = gfmModeAliases[opts.gfmMode];
+  }
+
   if (!['auto', 'markdown', 'gfm'].includes(opts.gfmMode)) {
     throw new Error(`Invalid --gfm-mode: ${opts.gfmMode}`);
   }
@@ -225,10 +233,7 @@ function selectGitHubApiMode(spec, gfmModeOverride) {
   if (gfmModeOverride !== 'auto') {
     return gfmModeOverride;
   }
-  if (spec.options.breaks === true || /^\s*(?:[-*+]|\d+\.)\s+\[[ xX]\]/m.test(spec.markdown)) {
-    return 'gfm';
-  }
-  return 'markdown';
+  return spec.options.breaks === true ? 'gfm' : 'markdown';
 }
 
 const cmParser = new CommonMarkParser();
@@ -555,11 +560,14 @@ async function checkSpec(spec, opts) {
 
   // 'gfm' or 'default'
   const apiMode = selectGitHubApiMode(spec, opts.gfmMode);
+  const gfmLabel = apiMode === 'gfm'
+    ? 'GFM Comment (mode=gfm)'
+    : 'GFM Readme (mode=markdown)';
   try {
     const refHtml = await runGfm(spec.markdown, apiMode);
     const cmp = compareOutput(spec.html, refHtml, renderExact);
     if (cmp.equal) {
-      console.log(`  GFM (${apiMode}): PASS`);
+      console.log(`  ${gfmLabel}: PASS`);
       if (renderExact && !cmp.exactEqual) {
         console.log('  Note: renderExact is true and whitespace/newlines differ from GFM raw output.');
       }
@@ -567,19 +575,19 @@ async function checkSpec(spec, opts) {
       const stripped = stripGitHubWrappers(refHtml);
       const strippedCmp = compareOutput(spec.html, stripped, renderExact);
       if (strippedCmp.equal) {
-        console.log(`  GFM (${apiMode}): PASS (GitHub wrapper diff only)`);
+        console.log(`  ${gfmLabel}: PASS (GitHub wrapper diff only)`);
         if (renderExact && !strippedCmp.exactEqual) {
           console.log('  Note: renderExact is true and whitespace/newlines differ from stripped GFM output.');
         }
       } else {
         failed = true;
-        console.log(`  GFM (${apiMode}): MISMATCH`);
-        printMismatchDetails(`GFM (${apiMode})`, spec.html, refHtml, cmp.diff);
+        console.log(`  ${gfmLabel}: MISMATCH`);
+        printMismatchDetails(gfmLabel, spec.html, refHtml, cmp.diff);
       }
     }
   } catch(err) {
     failed = true;
-    console.log(`  GFM (${apiMode}): ERROR (${err.message})`);
+    console.log(`  ${gfmLabel}: ERROR (${err.message})`);
   }
 
   if (flavor === 'default') {

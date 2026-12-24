@@ -29,8 +29,13 @@ const search = searchToObject();
 const markedVersions = {
   master: '../',
   commonmark: 'commonmark',
-  gfm: 'gfm',
+  'gfm-comment': 'gfm-comment',
+  'gfm-readme': 'gfm-readme',
 };
+const versionAliases = {
+  gfm: 'gfm-readme',
+};
+const gfmVersions = new Set(['gfm-comment', 'gfm-readme']);
 let delayTime = 1;
 let checkChangeTimeout = null;
 let markedWorker;
@@ -242,7 +247,10 @@ async function setInitialVersion() {
     releaseListStatus = 'Release list unavailable.';
   }
 
-  const hasVersion = Object.hasOwn(markedVersions, search.version);
+  const requestedVersion = Object.hasOwn(versionAliases, search.version)
+    ? versionAliases[search.version]
+    : search.version;
+  const hasVersion = Object.hasOwn(markedVersions, requestedVersion);
   if (search.version && !hasVersion) {
     const fallback = latestVersion === 'master' ? 'the bundled build' : `version ${latestVersion}`;
     $versionStatusElem.textContent =
@@ -254,7 +262,7 @@ async function setInitialVersion() {
   if (location.host !== 'marked.js.org') {
     $markedVerElem.querySelector('option[value="master"]').textContent = 'This Build';
   }
-  $markedVerElem.value = hasVersion ? search.version : latestVersion;
+  $markedVerElem.value = hasVersion ? requestedVersion : latestVersion;
   updateVersion();
 }
 
@@ -295,10 +303,10 @@ function handleIframeLoad() {
 
 let debounceInputDirty;
 function handleInput() {
-  if ($markedVerElem.value === 'gfm') {
+  clearTimeout(debounceInputDirty);
+  if (gfmVersions.has($markedVerElem.value)) {
     // GFM api limits requests to 60 per hour so we
     // are debouncing here to limit unnecessary requests
-    clearTimeout(debounceInputDirty);
     debounceInputDirty = setTimeout(() => {
       inputDirty = true;
     }, 500);
