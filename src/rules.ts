@@ -513,10 +513,15 @@ const tag = edit(
   .replace('attribute', /\s+[a-zA-Z:_][\w.:-]*(?:\s*=\s*"[^"]*"|\s*=\s*'[^']*'|\s*=\s*[^\s"'=<>`]+)?/)
   .getRegex();
 
-// Backticks in a link label: a code span, or a run that opens none. Code spans
-// bind tighter than brackets, so a bracket pair cannot end inside one.
-const _inlineLabelBackticks = edit(/`+(?!`)[^`]*?`+(?!`)|unpaired/)
-  .replace('unpaired', _unpairedBackticks)
+// Backticks in a link label: a code span, or a run that is literal text because
+// no run of the same length follows. Code spans bind tighter than brackets, so a
+// bracket pair cannot end inside one. A label is used more than once in a rule, so
+// the lengths are spelled out (1, 2, 3 or more) instead of using a backreference.
+// Looking at most nine other runs ahead keeps this linear.
+const _inlineLabelBackticks = edit(/one|two|more/)
+  .replace('one', /`(?!`)(?:[^`]*(?:``+(?!`)[^`]*){0,9}?`(?!`)|(?![^`]*(?:``+(?!`)[^`]*){0,9}`(?!`)))/)
+  .replace('two', /``(?!`)(?:[^`]*(?:(?:`|`{3,})(?!`)[^`]*){0,9}?``(?!`)|(?![^`]*(?:(?:`|`{3,})(?!`)[^`]*){0,9}``(?!`)))/)
+  .replace('more', /`{3,}(?!`)(?:[^`]*(?:``?(?!`)[^`]*){0,9}?`{3,}(?!`)|(?![^`]*(?:``?(?!`)[^`]*){0,9}`{3,}(?!`)))/)
   .getRegex();
 // One matched pair of brackets, holding no bracket of its own.
 const _inlineLabelBrackets = edit(/\[(?:\\[\s\S]|backticks|[^\[\]\\`])*\]/)

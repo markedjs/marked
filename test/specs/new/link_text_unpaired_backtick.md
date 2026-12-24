@@ -16,6 +16,14 @@ Press the [backtick (`) key](/keys) now.
 
 *[a ` b*][ref]*
 
+[``[a`b`c](/url)
+
+![``[a`b`c](/url)
+
+[``[a``b`c](/url)
+
+[```[a``b```c](/url)
+
 [a ` b](/url) and `code`
 
 [a ` b][ref] and `code`
