@@ -291,11 +291,11 @@ type BlockKeys = keyof typeof blockNormal;
  */
 
 // HTML block of type (7): a complete open or closing tag alone on its line
-const _htmlTagLine = edit(/ {0,3}<(?:(?!(?:script|pre|style|textarea)(?![a-zA-Z0-9-]))[a-zA-Z][a-zA-Z0-9-]*(?:attribute)*?[ \t]*\/?|\/[a-zA-Z][a-zA-Z0-9-]*[ \t]*)>[ \t]*(?:\n|$)/)
+const _htmlTagLine = edit(/ {0,3}<(?:(?!(?:script|pre|style|textarea)(?![a-z0-9-]))[a-z][a-z0-9-]*(?:attribute)*?[ \t]*\/?|\/[a-z][a-z0-9-]*[ \t]*)>[ \t]*(?:\n|$)/, 'i')
   .replace('attribute', _attribute)
   .getRegex();
 
-const gfmTable = edit(/^header(?:\n((?:(?! *\n|hr|heading|blockquote|code|fences|list|html|tagLine).*(?:\n|$))*)\n*|$)/)
+const gfmTable = edit(/^header(?:\n((?:(?! *\n|hr|heading|blockquote|code|fences|list|html|tagLine).*(?:\n|$))*)\n*|$)/, 'i')
   .replace('header', gfmTableHeader)
   .replace('hr', hr)
   .replace('heading', headingInterrupt)
