@@ -383,6 +383,29 @@ describe('demo', () => {
       assert.equal(url, elements['#permalink'].href);
     });
 
+    it('keeps parsing edits when a permalink field contains a lone surrogate', async() => {
+      const { elements, workers: [worker], poll } = await loadDemo();
+      worker.reply({ parsed: 'Hello' });
+
+      elements['#markdown'].value = '😀\uD800';
+      elements['#markdown'].input();
+      elements['#options'].value = '{"name":"\uDC00"}';
+      elements['#options'].input();
+      poll();
+
+      const params = new URLSearchParams(elements['#permalink'].href);
+      assert.equal(params.get('text'), '😀\uFFFD');
+      assert.equal(params.get('options'), '{"name":"\uFFFD"}');
+      assert.equal(worker.request.markdown, '😀\uD800');
+      assert.equal(worker.request.options.name, '\uDC00');
+      worker.reply({ parsed: 'First result' });
+
+      elements['#markdown'].value = 'Next edit';
+      elements['#markdown'].input();
+      poll();
+      assert.equal(worker.request.markdown, 'Next edit');
+    });
+
     it('opens a demo link with a stray percent sign and keeps the other parameters', async() => {
       const page = await openLink('?text=100%&options=%7B%7D&outputType=html');
       assert.equal(page.text, '100%');
