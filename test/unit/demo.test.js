@@ -174,6 +174,29 @@ describe('demo', () => {
       assert.equal(elements['#html'].value, 'New result');
     });
 
+    it('waits for the sample before parsing when defaults arrive first', async() => {
+      let finishSample;
+      const sample = new Promise(resolve => { finishSample = resolve; });
+      const requests = [];
+      const { workers, elements } = await loadDemo({
+        search: '',
+        fetch: async path => path === './initial.md' ? sample : { ok: false },
+        onPost: worker => requests.push(worker.request),
+      });
+
+      workers[0].reply({ defaults: { gfm: true } });
+      await nextTurn();
+      assert.deepEqual(requests.map(request => request.task), ['defaults']);
+
+      finishSample(new Response('Sample'));
+      await nextTurn();
+      assert.equal(workers.length, 1);
+      assert.deepEqual(requests.map(request => request.task), ['defaults', 'parse']);
+      assert.equal(requests[1].markdown, 'Sample');
+      workers[0].reply({ parsed: '<p>Sample</p>' });
+      assert.equal(elements['#html'].value, '<p>Sample</p>');
+    });
+
     it('loads defaults before parsing on startup without replacing the Worker', async() => {
       const requests = [];
       const { workers } = await loadDemo({
