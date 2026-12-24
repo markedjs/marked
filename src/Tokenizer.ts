@@ -1610,6 +1610,17 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 }
 
+export function tokenizeEscapedEmail(tokenizer: _Tokenizer, src: string, prevChar: string): Tokens.Link | undefined {
+  const punctuation = '._+-';
+  if (!punctuation.includes(src[1])) return;
+  // Don't start a new address in the middle of a local part (GFM 606).
+  if (prevChar && (tokenizer.rules.other.unicodeAlphaNumeric.test(prevChar) || punctuation.includes(prevChar))) return;
+  const link = tokenizer.url(src.slice(1));
+  if (link) {
+    return { ...link, raw: src.slice(0, link.raw.length + 1) };
+  }
+}
+
 export function tokenizeText(src: string, rule: RegExp, escaped: boolean): Tokens.Text | undefined {
   const cap = rule.exec(src);
   if (cap) {

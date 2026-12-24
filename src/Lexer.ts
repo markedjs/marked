@@ -1,4 +1,4 @@
-import { _Tokenizer, defaultInlineAutolink, defaultInlineTag, tokenizeText } from './Tokenizer.ts';
+import { _Tokenizer, defaultInlineAutolink, defaultInlineTag, tokenizeEscapedEmail, tokenizeText } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import { other, block, inline, getEmailRules } from './rules.ts';
 import {
@@ -602,6 +602,10 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
       // escape
       if (token = this.tokenizer.escape(src)) {
+        // A leading escaped punctuation mark can belong to a GFM email.
+        if (email && !this.state.inLink && this.tokenizer.escape === _Tokenizer.prototype.escape) {
+          token = tokenizeEscapedEmail(this.tokenizer, src, prevChar) ?? token;
+        }
         src = src.substring(token.raw.length);
         tokens.push(token);
         continue;
