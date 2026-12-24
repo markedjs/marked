@@ -37,12 +37,17 @@ When proposing changes, fixing bugs, or implementing features, strictly adhere t
 
 - **Parsing speed takes precedence over strict edge-case spec compliance**: Marked must remain the fastest Markdown parser. If a CommonMark or GFM spec edge-case requires complex regexes, quadratic parsing, or heavy state tracking that hurts benchmark performance, prioritize speed. Minor edge-case spec divergences can be tolerated or delegated to extensions.
 - **Zero Runtime Dependencies**: The core library MUST NOT add any runtime `dependencies` in `package.json`. Everything must run natively and efficiently.
-- **No Hot-Path Waste**: Avoid unnecessary object allocations, deep closures, regex recreation, superfluous string allocations, and unconditional writes to uninitialized optional `this.state.*` properties inside hot parsing loops (`Lexer.ts`, `Tokenizer.ts`). Writing an uninitialized property (even `= undefined`) on every iteration triggers a V8 hidden-class transition on `this.state` for every `new _Lexer()`; guard reads/resets behind `if (this.state.prop)` unless the field is always initialized in the constructor.
+- **No Hot-Path Waste**: Avoid unnecessary object allocations, deep closures, regex recreation, superfluous string allocations, `.split('\n')` solely to count newlines (use an `indexOf('\n')` loop), and `Object.defineProperty` / `delete` on `Lexer`/`Tokenizer` instances (which transition instances out of V8 fast properties and poison inline caches). Guard regexes and `WeakMap.get` lookups behind cheap pre-checks (`includes('\t')`, `includes('\\')`, first-char checks, active-frame counters), and defer allocations/closures until after early-return guards. Do not unconditionally write uninitialized optional `this.state.*` properties inside hot parsing loops (`Lexer.ts`, `Tokenizer.ts`); writing an uninitialized property (even `= undefined`) on every iteration triggers a V8 hidden-class transition on `this.state` for every `new _Lexer()`, so guard reads/resets behind `if (this.state.prop)` unless the field is always initialized in the constructor. Also watch for algorithmic O(n²) JS loops (not caught by `recheck`) and direct recursive replay calls (e.g., `this.blockquote(newText)`) that bypass block depth caps.
 
 ### 2. Extension-First Architecture (Keep Core Lean)
 
 - **Do NOT add non-spec features to core**: Any feature, syntax, or option that is not part of the CommonMark or GFM specifications should NOT be merged into core or added behind new configuration options.
 - **Direct users and enhancements to extensions**: Use `marked.use({ extensions, renderer, tokenizer, walkTokens, hooks })`. Marked follows the Open/Closed Principle: provide extension hooks rather than bloating core with endless configuration toggles.
+- **Preserve Extension & Override Compatibility**:
+  - Prefer `src/Tokenizer.ts` and `src/Renderer.ts` over `src/Lexer.ts` and `src/Parser.ts`; never edit tokenizer output in `Lexer` or renderer output in `Parser`. Keep tokens representing Markdown source/structure rather than output HTML (apply HTML transformations in renderers), and keep internal helpers for `_Tokenizer`, `_Renderer`, and `_Hooks` at module scope.
+  - **Snapshot default rules and prototypes at module load time** when guarding fast paths: never compare against live `block.normal`, `inline.normal.*`, `_Renderer.prototype.*`, or `_TextRenderer.prototype.*` (`_Lexer` aliases `block.normal`/`inline.normal` by reference, so in-place mutations and post-import prototype patches silently bypass custom overrides).
+  - Put internal helper regexes under `other` (not `block.*`/`inline.*`), preserve existing rule capture groups, wrap temporary `lexer.state` mutations in `try ... finally`, and avoid module-level mutable globals or mutating shared `marked.defaults.*`.
+  - Guard loops and trackers over overridable rules/tokenizers: use `exec` + non-empty `cap[0]` instead of `while (rule.test(s)) s = s.replace(rule, '')`, avoid `replace(..., (...args) => ...)` (breaks on named capture groups), and guard against custom tokenizers changing `token.raw` newline counts.
 
 ### 3. Security & Scope Boundaries
 
@@ -97,7 +102,7 @@ When writing tests for parsing behavior or Markdown-to-HTML output, **prefer add
    - `test/specs/new/<test_name>.md`: The input Markdown.
    - `test/specs/new/<test_name>.html`: The expected HTML output.
 2. **Exact Output / Whitespace Comparison (`renderExact: true`)**:
-   By default, the spec test runner uses an HTML differ that normalizes whitespace and ignores minor structural spacing. If your test requires exact output verification that the HTML differ does not catch (such as whitespace preservation, indentation, or trailing newline changes), add `renderExact: true` in the YAML front-matter of the `.md` file:
+   By default, the spec test runner uses an HTML differ that normalizes whitespace (including tabs and Unicode whitespace such as `\u00a0`, `\u2003`, `\u3000`) and ignores minor structural spacing. If your test requires exact output verification that the HTML differ does not catch (such as leading/trailing spaces, tab preservation, Unicode whitespace, indentation, or trailing newline changes), add `renderExact: true` in the YAML front-matter of the `.md` file:
 
    ```markdown
    ---
@@ -106,7 +111,8 @@ When writing tests for parsing behavior or Markdown-to-HTML output, **prefer add
    ```
 
 3. **Spec Options**: You can configure Marked options in front-matter as needed (e.g. `gfm: false`, `pedantic: true`, `breaks: true`).
-4. **Running a Single Spec Test (`only: true`)**:
+4. **No Duplicate CommonMark / GFM Fixtures & Proper Placement**: Avoid separate `gfm: false` and `gfm: true`/default fixtures when syntax behaves identically across both flavors. Keep `test/specs/new/` strictly to paired `<name>.md` and `<name>.html` files, and place ReDoS, quadratic-time, and deep-nesting regression tests in `test/specs/redos/`.
+5. **Running a Single Spec Test (`only: true`)**:
    To run only a specific spec test during development, add `only: true` to the YAML front-matter of the `.md` file:
 
    ```markdown
@@ -119,7 +125,7 @@ When writing tests for parsing behavior or Markdown-to-HTML output, **prefer add
 
 ### Writing & Running Unit Tests
 
-Reserve unit tests (`test/unit/*.test.js`) for JavaScript API behavior, option handling, AST token inspection, extensions (`marked.use`), and hooks. Unit tests use the built-in Node.js test runner (`node:test`) and `node:assert`:
+Reserve unit tests (`test/unit/*.test.js`) for JavaScript API behavior, option handling, AST token inspection, extensions (`marked.use`), and hooks. Add unit tests to the appropriate existing `test/unit/*.test.js` file rather than creating new files unless strictly necessary, and ensure mock/override tests assert observable, distinct behavior that fails if the fix is reverted. Unit tests use the built-in Node.js test runner (`node:test`) and `node:assert`:
 
 ```javascript
 import { marked } from '../../lib/marked.esm.js';
@@ -143,23 +149,30 @@ To run a single test during development:
 ## 4. Coding Conventions & Best Practices
 
 1. **Working with Regular Expressions (`src/rules.ts`)**:
-   - Use the `edit()` helper in `src/rules.ts` for constructing composed regular expressions.
+   - Define all regexes in `src/rules.ts` (never inline regex literals or `new RegExp(...)` in other `src/` files) and compose them with `edit(...).replace(...).getRegex()` instead of string concatenation.
+   - Prefer `[^\n]` over `[^\r\n]` in `src/rules.ts` (`Lexer.lex` already normalizes `\r\n`/`\r` to `\n`), and guard any lookbehind (`(?<=...)` / `(?<!...)`) with `supportsLookbehind`.
    - Use fast lookaheads / delimiter checks before executing heavier regular expressions to fail fast on non-matching text.
-2. **TypeScript & Types**:
+   - Verify added/modified rules with `recheck` (`node test/recheck.ts --safe <rule.path>`), including factory-generated regexes and non-`block`/`inline`/`other` objects such as `gfmEmail` that `test/recheck.ts` skips.
+2. **Whitespace, Pedantic Mode & Pre-Scanners**:
+   - Use ASCII `[ \t]` checks/trimming rather than `.trim()` / `.trimStart()` / `\s` where CommonMark/GFM specifies ASCII spaces/tabs (preserving Unicode whitespace such as `\u00a0`, `\u2003`, `\u3000`).
+   - Guard CommonMark/GFM-only behavior with `!this.options.pedantic` so `pedantic: true` (Original `Markdown.pl`) is not unintentionally altered.
+   - Keep line trackers, masking pre-scanners, and thresholded caches aligned with actual `Lexer`/`Tokenizer` rules (paragraph-interrupting vs. block-starting rules, `/i` flags, structural vs. literal interior tabs, multi-line link reference definitions, and `silent: true` tag balance in `Parser`).
+3. **TypeScript & Types**:
    - Maintain strict typing in `src/Tokens.ts` and `src/MarkedOptions.ts`.
    - Avoid `any` where possible.
-   - Ensure changes pass `npm run test:types`.
-3. **Commit Messages**:
+   - Ensure changes pass `npm run test:types`, and check generated `lib/marked.d.ts` so internal tracking fields do not leak onto public types (e.g., `Lexer.state`).
+4. **Commit Messages**:
    - Strictly follow [Conventional Commits](https://www.conventionalcommits.org/):
      - `fix: <description>` (patch release)
      - `feat: <description>` (minor release)
      - `fix!: <description>` or `feat!: <description>` (breaking change / major release)
      - `chore: <description>`, `docs: <description>`, `refactor: <description>`
-4. **Git Hygiene**:
+5. **Git Hygiene & CLI Docs**:
    - Do NOT commit generated build artifacts in `lib/` or `man/marked.1`.
+   - Keep option descriptions in `man/marked.1.md` on a single line (`marked-man` turns mid-sentence wraps into forced `.br` breaks in `man/marked.1`).
    - Do NOT commit tests with `only: true` or `.only(...)`.
    - Run `npm run build:reset` before pushing or staging git changes if compiled files appear dirty in git status.
-5. **Pull Requests & Demo Links**:
+6. **Pull Requests & Demo Links**:
    - **Self-Review with `review-pr`**: Before finalizing a change or opening a PR, run the `review-pr` skill (`.agents/skills/review-pr/SKILL.md`) against your branch/diff to test and verify your changes (code quality, regex/ReDoS safety, breaking changes, test suite, spec compliance, benchmarks, and bundle size) and include the resulting checklist table in the PR description.
    - When submitting a PR that alters parsing or rendering behavior, include demo links in the PR description showing the behavior on the Marked demo page:
      `https://marked.js.org/demo/?text={markdown}&options={options}&version={version}&outputType={outputType}`
