@@ -436,9 +436,9 @@ function updateLink() {
   $permalinkElem.href = '?'
     + outputType
     + 'text='
-    + encodeURIComponent($markdownElem.value)
+    + encodeURIComponent($markdownElem.value.toWellFormed())
     + '&options='
-    + encodeURIComponent($optionsElem.value)
+    + encodeURIComponent($optionsElem.value.toWellFormed())
     + '&version='
     + encodeURIComponent($markedVerElem.value);
   try {
