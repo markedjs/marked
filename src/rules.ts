@@ -13,12 +13,14 @@ function cachedIndentRegex(createRegex: (indent: number) => RegExp) {
   };
 }
 
+const caret = /(^|[^\[])\^/g;
+
 function edit(regex: string | RegExp, opt = '') {
   let source = typeof regex === 'string' ? regex : regex.source;
   const obj = {
     replace: (name: string | RegExp, val: string | RegExp) => {
       let valSource = typeof val === 'string' ? val : val.source;
-      valSource = valSource.replace(other.caret, '$1');
+      valSource = valSource.replace(caret, '$1');
       source = source.replace(name, valSource);
       return obj;
     },
@@ -40,10 +42,15 @@ try {
 }
 })();
 
-const gfmTableHeader = '^ *([^\\n ].*)\\n' // Header
-  + ' {0,3}((?:\\| *)?:?-+:? *(?:\\| *:?-+:? *)*(?:\\| *)?)'; // Align
+// A delimiter row starting with a single dash and whitespace is a list item.
+const gfmTableDelimiter = /(?!-[ \t])(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?/;
+const gfmTableHeader = edit(/^ *([^\n ].*)\n {0,3}(delimiter)/)
+  .replace('delimiter', gfmTableDelimiter)
+  .getRegex();
 
-export const other = {
+const gfmTaskMarker = /\[[\t\fxX\p{Z}]\]/u;
+
+const _other = {
   codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm,
   listInterruptsParagraph: /^ {0,3}(?:[*+-]|0{0,8}1[.)])[ \t]+[^ \t\n]/,
   indentCodeCompensation: /^( {1,3})(?:`{3}|~{3})/,
@@ -63,11 +70,13 @@ export const other = {
   doubleBlankLine: /\n[ \t]*\n[ \t]*$/,
   textIndentedContinuation: /^(?:\n(?: {4}| {0,3}\t)[ \t]*[^ \t\n][^\n]*)+/,
   blockquoteStart: /^ {0,3}>/,
+  // Custom quote tokenizers may still use these Setext and marker rules.
   // Neutralize a lazy setext underline, including one with trailing tabs.
   // CommonMark §4.3 allows those tabs on a real underline, so the same class
   // has to be recognized here or a lazy `===\t` becomes a heading.
   blockquoteSetextReplace: /\n {0,3}((?:=+|-+)[ \t]*)(?=\n|$)/g,
   blockquoteSetextReplace2: /^ {0,3}>[ \t]?/gm,
+  // Retained for custom tokenizers that expand tabs after a quote marker.
   blockquoteMarkerWhitespace: /^( {0,3}>)(\t[ \t]*)/gm,
   blockquoteFenceOpen: /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/,
   blockquoteFenceClose: /^ {0,3}(`{3,}|~{3,})[ \t]*$/,
@@ -76,19 +85,21 @@ export const other = {
   listSetextUnderline: /^ {0,3}(?:=+|-+)[ \t]*$/,
   setextContinuationIndent: /\n[ \t]+/g,
   listReplaceNesting: /^ {1,4}(?=( {4})*[^ ])/g,
-  listIsTask: /^\[[ xX]\][ \t]+\S/,
-  listReplaceTask: /^\[[ xX]\][ \t]+/,
-  listTaskCheckbox: /\[[ xX]\]/,
+  listIsTask: edit(/^marker[ \t]+\S/, 'u').replace('marker', gfmTaskMarker).getRegex(),
+  listReplaceTask: edit(/^marker[ \t]+/, 'u').replace('marker', gfmTaskMarker).getRegex(),
+  listTaskCheckbox: gfmTaskMarker,
   anyLine: /\n.*\n/,
   hrefBrackets: /^<(.*)>$/,
-  tableHeader: new RegExp(gfmTableHeader + '(?:\\n|$)'),
+  tableHeader: edit(/^header(?:\n|$)/).replace('header', gfmTableHeader).getRegex(),
   tableDelimiter: /[:|]/,
+  tableDelimiterRow: edit(/^(?=[- \t]*[:|])[ \t]*delimiter$/).replace('delimiter', gfmTableDelimiter).getRegex(),
   tableContent: /[^ \t\r\n]/,
-  tableAlignChars: /^\||\| *$/g,
   tableRowBlankLine: /\n[ \t]*$/,
-  tableAlignRight: /^ *-+: *$/,
-  tableAlignCenter: /^ *:-+: *$/,
-  tableAlignLeft: /^ *:-+ *$/,
+  // Custom table tokenizers can still use these rules on the raw delimiter row.
+  tableAlignChars: /^\||\|[ \t]*$/g,
+  tableAlignRight: /^[ \t]*-+:[ \t]*$/,
+  tableAlignCenter: /^[ \t]*:-+:[ \t]*$/,
+  tableAlignLeft: /^[ \t]*:-+[ \t]*$/,
   startATag: /^<a /i,
   endATag: /^<\/a>/i,
   startPreScriptTag: /^<(pre|code|kbd|script)(\s|>)/i,
@@ -103,7 +114,7 @@ export const other = {
   escapeReplace: /[&<>"']/g,
   escapeTestNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/,
   escapeReplaceNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g,
-  caret: /(^|[^\[])\^/g,
+  caret,
   percentDecode: /%25/g,
   findPipe: /\|/g,
   splitPipe: / \|/,
@@ -156,30 +167,29 @@ const _htmlInterrupt = edit(' {0,3}(?:</?(?:tag)(?:[ \\t]+|\\n|/?>)|<(?:(?:scrip
 // The underline may end with spaces or tabs (CommonMark §4.3). Internal
 // spaces or tabs still fail to match, and more than three spaces of indent
 // still do not.
-const lheadingCore = /^(?!bull |blockCode|fences|blockquote|heading|html|table)((?:.|\n(?![ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html|table))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
-const createLheading = (headingInterruptRegex: RegExp, listInterrupt: RegExp = other.listInterruptsParagraph) => edit(lheadingCore)
-  .replace('listInterrupt', listInterrupt) // a list interrupts only where its marker can start a list
-  .replace(/bull/g, bullet) // a list can start a block with any number
-  .replace(/blockCode/g, /(?: {4}| {0,3}\t)/) // indented code can start a block but cannot interrupt a paragraph
-  .replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/) // fenced code blocks can interrupt
-  .replace(/blockquote/g, / {0,3}>/) // blockquote can interrupt
-  .replace(/heading/g, headingInterruptRegex) // ATX heading can interrupt
-  .replace(/hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/) // thematic break can interrupt
-  .replace(/\|table/g, '') // table not in commonmark
-  .replace(/html/g, _htmlInterrupt) // block html of types (1) to (6) can interrupt
-  .getRegex();
-const lheading = createLheading(headingInterrupt);
-const lheadingGfm = edit(lheadingCore)
-  .replace('listInterrupt', other.listInterruptsParagraph) // a list interrupts only where its marker can start a list
-  .replace(/bull/g, bullet) // a list can start a block with any number
-  .replace(/blockCode/g, /(?: {4}| {0,3}\t)/) // indented code can start a block but cannot interrupt a paragraph
-  .replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/) // fenced code blocks can interrupt
-  .replace(/blockquote/g, / {0,3}>/) // blockquote can interrupt
-  .replace(/heading/g, headingInterrupt) // ATX heading can interrupt
-  .replace(/hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/) // thematic break can interrupt
-  .replace(/table/g, / {0,3}\|?(?:[:\- ]*\|)+[\:\- ]*\n/) // table can interrupt
-  .replace(/html/g, _htmlInterrupt) // block html of types (1) to (6) can interrupt
-  .getRegex();
+const lheadingCore = /^(?!bull |blockCode|fences|blockquote|heading|html)((?:.|\n(?![ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
+const createLheading = (core: RegExp, headingInterruptRegex: RegExp, listInterrupt: RegExp = _other.listInterruptsParagraph) => {
+  return edit(core)
+    .replace('listInterrupt', listInterrupt)
+    .replace(/bull/g, bullet)
+    .replace(/blockCode/g, /(?: {4}| {0,3}\t)/)
+    .replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/)
+    .replace(/blockquote/g, / {0,3}>/)
+    .replace(/heading/g, headingInterruptRegex)
+    .replace(/hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/)
+    .replace(/html/g, _htmlInterrupt)
+    .getRegex();
+};
+const lheading = createLheading(lheadingCore, headingInterrupt);
+const lheadingStartBlockerCore = /^(?:bull |blockCode)/;
+const lheadingInterruptCore = /^(?:[ \t]*(?:\n|$)|listInterrupt|fences|blockquote|heading|hr|html)/;
+const lheadingContInterruptCore = /\n(?:[ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html)/;
+export const other = {
+  ..._other,
+  lheadingStartBlocker: createLheading(lheadingStartBlockerCore, headingInterrupt),
+  lheadingLineInterrupt: createLheading(lheadingInterruptCore, headingInterrupt),
+  lheadingContInterrupt: createLheading(lheadingContInterruptCore, headingInterrupt),
+};
 const _paragraph = /^([^\n]+(?:\n(?!hr|heading|lheading|blockquote|fences|list|html|table|[ \t]+\n)[^\n]+)*)/;
 const blockText = /^[^\n]+/;
 const _blockLabel = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\\n]|\n(?![ \t]*\n))+/;
@@ -212,11 +222,11 @@ const html = edit(
   .replace('attribute', /[ \t]+[a-zA-Z:_][\w.:-]*(?:[ \t]*=[ \t]*"[^"\n]*"|[ \t]*=[ \t]*'[^'\n]*'|[ \t]*=[ \t]*[^\s"'=<>`]+)?/)
   .getRegex();
 
-const createParagraph = (listInterrupt: RegExp, headingInterruptRegex: RegExp = headingInterrupt) => edit(_paragraph)
+const createParagraph = (listInterrupt: RegExp, headingInterruptRegex: RegExp = headingInterrupt, gfm = false) => edit(_paragraph)
   .replace('hr', hr)
   .replace('heading', headingInterruptRegex)
   .replace('|lheading', '') // setext headings don't interrupt commonmark paragraphs
-  .replace('|table', '')
+  .replace(gfm ? 'table' : '|table', gfm ? other.tableHeader : '')
   .replace('blockquote', ' {0,3}>')
   .replace('fences', ' {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)')
   .replace('list', listInterrupt)
@@ -225,6 +235,14 @@ const createParagraph = (listInterrupt: RegExp, headingInterruptRegex: RegExp = 
 
 // only non-empty lists starting from 1 can interrupt paragraphs
 const paragraph = createParagraph(other.listInterruptsParagraph);
+const gfmParagraph = createParagraph(other.listInterruptsParagraph, headingInterrupt, true);
+
+// A failed delimiter cannot start a second table in the same paragraph.
+// Custom paragraph rules still decide where to stop.
+export function getParagraphRule(rule: RegExp) {
+  return rule === gfmParagraph ? paragraph : rule;
+}
+
 const listStartsBlock = / {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|\n|$)/;
 // inside a blockquote a bare list marker (any number) starts a sibling list,
 // so it must not be lazily continued as paragraph text (unlike a top level
@@ -271,8 +289,8 @@ type BlockKeys = keyof typeof blockNormal;
  * GFM Block Grammar
  */
 
-const gfmTable = edit(gfmTableHeader
-+ '(?:\\n((?:(?! *\\n|hr|heading|blockquote|code|fences|list|html).*(?:\\n|$))*)\\n*|$)') // Cells
+const gfmTable = edit(/^header(?:\n((?:(?! *\n|hr|heading|blockquote|code|fences|list|html).*(?:\n|$))*)\n*|$)/)
+  .replace('header', gfmTableHeader)
   .replace('hr', hr)
   .replace('heading', headingInterrupt)
   .replace('blockquote', ' {0,3}>')
@@ -284,19 +302,8 @@ const gfmTable = edit(gfmTableHeader
 
 const blockGfm: Record<BlockKeys, RegExp> = {
   ...blockNormal,
-  lheading: lheadingGfm,
-  lheadingAfterDef: edit(lheadingGfm).replace('(?: {4}| {0,3}\\t)|', '').getRegex(),
   table: gfmTable,
-  paragraph: edit(_paragraph)
-    .replace('hr', hr)
-    .replace('heading', headingInterrupt)
-    .replace('|lheading', '') // setext headings don't interrupt commonmark paragraphs
-    .replace('table', other.tableHeader) // only the header and delimiter are needed to interrupt
-    .replace('blockquote', ' {0,3}>')
-    .replace('fences', ' {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)')
-    .replace('list', other.listInterruptsParagraph) // only non-empty lists starting from 1 can interrupt
-    .replace('html', _htmlInterrupt) // pars can be interrupted by html blocks of types (1) to (6)
-    .getRegex(),
+  paragraph: gfmParagraph,
 };
 
 /**
@@ -304,7 +311,7 @@ const blockGfm: Record<BlockKeys, RegExp> = {
  */
 
 const legacyHeadingInterrupt = / {0,3}#{1,6}(?:\s|$)/;
-const legacyLheading = createLheading(legacyHeadingInterrupt, /bull /);
+const legacyLheading = createLheading(lheadingCore, legacyHeadingInterrupt, /bull /);
 
 const blockPedantic: Record<BlockKeys, RegExp> = {
   ...blockNormal,

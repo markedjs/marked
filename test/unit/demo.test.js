@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm';
 
 const demo = await readFile(new URL('../../docs/demo/demo.js', import.meta.url), 'utf8');
 
-async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onPost, replaceState = () => {} } = {}) {
+async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onCreate, onPost, replaceState = () => {} } = {}) {
   const elements = {};
   const panes = ['preview', 'html', 'lexer', 'quickref'].map(id => ({ id, style: {} }));
   const workers = [];
@@ -54,6 +54,7 @@ async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onPo
     fetch: customFetch ?? (async() => ({ ok: false, text: async() => '' })),
     Worker: class {
       constructor() {
+        onCreate?.();
         workers.push(this);
       }
 
@@ -98,6 +99,15 @@ describe('demo', () => {
       assert.equal(worker.terminated, true);
     });
 
+    it('shows an error when Worker construction fails on a link with options', async() => {
+      const { elements, workers } = await loadDemo({
+        onCreate() { throw new Error('Worker unavailable'); },
+      });
+      assert.equal(workers.length, 0);
+      assert.equal(elements['#html'].value, 'Failed to start the Worker. Try opening the demo in its own tab.');
+      assert.ok(elements['#preview'].classList.contains('error'));
+    });
+
     it('handles a synchronous Worker reply', async() => {
       const { elements, warnings } = await loadDemo({
         onPost: worker => worker.reply({ parsed: 'Immediate result' }),
@@ -113,6 +123,28 @@ describe('demo', () => {
       assert.equal(elements['#html'].value, 'Could not send request');
       assert.equal(workers[0].terminated, true);
       assert.equal(warnings.size, 0);
+    });
+
+    it('distinguishes Markdown whitespace from leading options whitespace', async() => {
+      const requests = [];
+      const { elements, poll } = await loadDemo({
+        search: '?text=Hello&version=master&options=%20%7B%7D',
+        onPost(worker) {
+          requests.push(worker.request.markdown);
+          worker.reply({ parsed: worker.request.markdown });
+        },
+      });
+
+      elements['#markdown'].value = 'Hello ';
+      elements['#markdown'].input();
+      elements['#options'].value = '{}';
+      elements['#options'].input();
+      poll();
+      assert.deepEqual(requests, ['Hello', 'Hello ']);
+
+      elements['#markdown'].input();
+      poll();
+      assert.equal(requests.length, 2);
     });
 
     it('supersedes an in-flight parse and ignores messages from the old Worker', async() => {
@@ -318,6 +350,28 @@ describe('demo', () => {
       };
     }
 
+    it('opens long HTML output at the top and preserves the scroll position on edits', async() => {
+      const { elements, panes, workers: [worker], poll } = await loadDemo({
+        search: '?text=Hello&options={}&outputType=html',
+      });
+      const pane = panes.find(pane => pane.id === 'html');
+      pane.clientHeight = 100;
+      pane.scrollTop = 0;
+      Object.defineProperty(pane, 'scrollHeight', {
+        get: () => Math.max(pane.clientHeight, elements['#html'].value.length),
+      });
+
+      worker.reply({ parsed: 'a'.repeat(500) });
+      assert.equal(pane.scrollTop, 0);
+
+      pane.scrollTop = 200;
+      elements['#markdown'].value = 'Updated';
+      elements['#markdown'].input();
+      poll();
+      worker.reply({ parsed: 'b'.repeat(900) });
+      assert.equal(pane.scrollTop, 400);
+    });
+
     it('opens the editor and parses the initial text when history updates are blocked', async() => {
       const { elements, workers } = await loadDemo({
         replaceState() { throw new DOMException('Blocked', 'SecurityError'); },
@@ -349,6 +403,29 @@ describe('demo', () => {
       assert.equal(worker.request.markdown, 'Second edit');
       assert.match(url, /text=Second%20edit&/);
       assert.equal(url, elements['#permalink'].href);
+    });
+
+    it('keeps parsing edits when a permalink field contains a lone surrogate', async() => {
+      const { elements, workers: [worker], poll } = await loadDemo();
+      worker.reply({ parsed: 'Hello' });
+
+      elements['#markdown'].value = '😀\uD800';
+      elements['#markdown'].input();
+      elements['#options'].value = '{"name":"\uDC00"}';
+      elements['#options'].input();
+      poll();
+
+      const params = new URLSearchParams(elements['#permalink'].href);
+      assert.equal(params.get('text'), '😀\uFFFD');
+      assert.equal(params.get('options'), '{"name":"\uFFFD"}');
+      assert.equal(worker.request.markdown, '😀\uD800');
+      assert.equal(worker.request.options.name, '\uDC00');
+      worker.reply({ parsed: 'First result' });
+
+      elements['#markdown'].value = 'Next edit';
+      elements['#markdown'].input();
+      poll();
+      assert.equal(worker.request.markdown, 'Next edit');
     });
 
     it('opens a demo link with a stray percent sign and keeps the other parameters', async() => {

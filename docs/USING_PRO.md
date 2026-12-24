@@ -253,6 +253,8 @@ The walkTokens function gets called with every token. Child tokens are called be
 
 Returning a token or an array from `walkTokens` does not replace the current token. To insert, remove, or replace tokens before the walk, use the [`processAllTokens` hook](#hooks).
 
+When calling `instance.walkTokens(tokens, callback)` directly, use a regular function to access the `Marked` instance as `this` inside the callback. With `marked.walkTokens(tokens, callback)`, `this` is the default instance. Arrow functions keep their enclosing `this`.
+
 `marked.use()` can be called multiple times with different `walkTokens` functions. Each function will be called in order, starting with the function that was assigned *last*.
 
 **Example:** Overriding heading tokens to start at h2.
@@ -602,6 +604,10 @@ The renderer function has access to the parser in the `this` object, which can b
 **Example:** <a name="custom-extensions-example"></a>Add a custom syntax to generate `<dl>` description lists.
 
 ``` js
+import { Marked } from 'marked';
+
+const marked = new Marked();
+
 const descriptionList = {
   name: 'descriptionList',
   level: 'block',                                     // Is this a block-level or inline-level tokenizer?
@@ -655,11 +661,10 @@ function walkTokens(token) {                        // Post-processing on the co
 }
 marked.use({ extensions: [descriptionList, description], walkTokens });
 
-// EQUIVALENT TO:
-
-marked.use({ extensions: [descriptionList] });
-marked.use({ extensions: [description]     });
-marked.use({ walkTokens })
+// These three calls are equivalent to the single call above.
+// marked.use({ extensions: [descriptionList] });
+// marked.use({ extensions: [description] });
+// marked.use({ walkTokens });
 
 console.log(marked.parse('A Description List:\n'
                  + ':   Topic 1   :  Description 1\n'
@@ -799,11 +804,13 @@ $ node
           {
             type: "text",
             raw: "I am using marked.",
-            text: "I am using marked."
+            text: "I am using marked.",
+            escaped: false
           }
         ]
       }
-    ]
+    ],
+    text: "I am using marked."
   },
   links: {}
 ]
@@ -833,39 +840,44 @@ console.log(html);
 ``` bash
 [
   {
+    type: "space",
+    raw: "\n"
+  },
+  {
     type: "heading",
-    raw: "  # heading\n\n",
+    raw: "  # heading",
     depth: 1,
     text: "heading",
     tokens: [
       {
         type: "text",
         raw: "heading",
-        text: "heading"
+        text: "heading",
+        escaped: false
       }
     ]
   },
   {
+    type: "space",
+    raw: "\n\n"
+  },
+  {
     type: "paragraph",
     raw: "  [link][1]",
-    text: "  [link][1]",
+    text: "[link][1]",
     tokens: [
-      {
-        type: "text",
-        raw: "  ",
-        text: "  "
-      },
       {
         type: "link",
         raw: "[link][1]",
-        text: "link",
         href: "#heading",
         title: "heading",
+        text: "link",
         tokens: [
           {
             type: "text",
             raw: "link",
-            text: "link"
+            text: "link",
+            escaped: false
           }
         ]
       }
@@ -875,6 +887,13 @@ console.log(html);
     type: "space",
     raw: "\n\n"
   },
+  {
+    type: "def",
+    tag: "1",
+    raw: "  [1]: #heading \"heading\"\n",
+    href: "#heading",
+    title: "heading"
+  },
   links: {
     "1": {
       href: "#heading",
@@ -883,5 +902,5 @@ console.log(html);
   }
 ]
 <h1>heading</h1>
-<p>  <a href="#heading" title="heading">link</a></p>
+<p><a href="#heading" title="heading">link</a></p>
 ```
