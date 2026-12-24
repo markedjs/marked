@@ -292,10 +292,14 @@ function blockTracker({ block, other }: Rules) {
 
     if (!inside) {
       leaf = '';
+    } else if ('`~'.includes(leaf[0])) {
+      leaf = closesFence(rest, leaf, other) ? '' : leaf;
+      return paragraph;
     } else if (paragraph && other.listSetextUnderline.test(rest)) {
       // Link reference definitions cannot be a setext heading
-      while (block.def.test(paragraph)) {
-        paragraph = paragraph.replace(block.def, '');
+      let def;
+      while ((def = block.def.exec(paragraph))?.[0]) {
+        paragraph = paragraph.slice(def[0].length);
       }
       if (paragraph) {
         indent = -1; // The underline ends the paragraph like a blank line
@@ -304,10 +308,15 @@ function blockTracker({ block, other }: Rules) {
 
     // The added line is in the match if the block is still open
     const src = (leaf && leaf + '\n') + rest + '\n.';
-    const match = block.fences.exec(src) || ((!paragraph || other.htmlBeginRegex(4).test(rest)) && block.html.exec(src));
+    const fence = block.fences.exec(src);
+    const match = fence || ((!paragraph || other.htmlBeginRegex(4).test(rest)) && block.html.exec(src));
     if (match || indent < 0 || block.heading.test(rest) || block.hr.test(rest)) {
-      // Later lines only need the start of the block, or any tag if a blank line ends it
-      leaf = match && match[0].endsWith('\n.') ? leaf || (match[4] ? '<p>' : rest.slice(0, 99)) : '';
+      if (match && match[0].endsWith('\n.')) {
+        // Later lines only need the fence or the start of the HTML block, or any tag if a blank line ends it
+        leaf ||= fence?.[1] || (match[3] || match[4] || rest[indent + 1] === '/' ? '<p>' : rest.slice(indent, indent + 9));
+      } else {
+        leaf = '';
+      }
       paragraph = '';
     } else if (paragraph) {
       paragraph += '\n' + rest;

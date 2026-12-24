@@ -881,6 +881,25 @@ a | b
   });
 
   describe('list', () => {
+    it('ends with a custom def rule that can match an empty string', () => {
+      const tokenizer = new Tokenizer();
+      tokenizer.def = () => undefined;
+      const lexer = new Lexer({ tokenizer });
+      const rules = tokenizer.rules;
+      tokenizer.rules = { ...rules, block: { ...rules.block, def: /^(?:%def\n)?/ } };
+      const tokens = lexer.lex('- text\n  --\nnot in the list');
+      assert.deepStrictEqual(tokens.map(token => token.type), ['list', 'paragraph']);
+    });
+
+    it('uses a custom fences rule to find the paragraph a lazy line continues', () => {
+      const tokenizer = new Tokenizer();
+      const lexer = new Lexer({ tokenizer });
+      const rules = tokenizer.rules;
+      tokenizer.rules = { ...rules, block: { ...rules.block, fences: /^(~~~)~\n/ } };
+      const tokens = lexer.lex('- - ```\n    *\nlazy line in the list');
+      assert.deepStrictEqual(tokens.map(token => token.type), ['list']);
+    });
+
     it('restores the enclosing column if a nested list tokenizer throws', () => {
       const lexer = new Lexer({ gfm: true });
       const error = new Error('stop');

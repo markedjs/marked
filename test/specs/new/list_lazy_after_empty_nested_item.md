@@ -422,3 +422,46 @@ not in the list
   text
   *
 not in the list
+
+* </aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa>
+  text
+  *
+not in the list
+
+- - ````````````````````````````````````````````````````````````````````````````````````````````````````
+    ```````````````````````````````````````````````````````````````````````````````````````````````````
+    text
+    *
+not in the list
+
+- - ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    text
+    *
+not in the list
+
+* <pre>
+
+  text
+  *
+not in the list
+
+* <?php
+
+  x
+  ?>
+  *
+not in the list
+
+* text
+   <![CDATA[
+
+  x
+  ]]>
+  *
+not in the list
+
+* <blockquote>
+  text
+  *
+not in the list
