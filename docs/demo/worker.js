@@ -186,7 +186,7 @@ function loadVersion(ver) {
           },
           body: JSON.stringify({
             text: markdown,
-            mode: 'gfm',
+            mode: 'markdown',
           }),
         });
         const text = await res.text();

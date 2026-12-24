@@ -5,6 +5,7 @@ import { setImmediate as nextTurn } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
 
 const demo = await readFile(new URL('../../docs/demo/demo.js', import.meta.url), 'utf8');
+const demoWorker = await readFile(new URL('../../docs/demo/worker.js', import.meta.url), 'utf8');
 
 async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onCreate, onPost, replaceState = () => {} } = {}) {
   const elements = {};
@@ -269,6 +270,56 @@ describe('demo', () => {
       workers[1].reply({ parsed: 'Recovered' });
       assert.equal(elements['#html'].value, 'Recovered');
       assert.ok(!elements['#html'].classList.contains('error'));
+    });
+
+    function loadWorker(fetchImpl) {
+      let pending;
+      const context = {
+        fetch: fetchImpl,
+        postMessage(data) {
+          pending?.(data);
+        },
+        console,
+      };
+      runInNewContext(demoWorker, context);
+      return {
+        send(data) {
+          return new Promise(resolve => {
+            pending = resolve;
+            context.onmessage({ data });
+          });
+        },
+      };
+    }
+
+    it('sends mode=markdown to the GitHub API for gfm and caches responses', async() => {
+      const calls = [];
+      const worker = loadWorker(async(url, init) => {
+        calls.push({
+          url,
+          method: init.method,
+          headers: { ...init.headers },
+          body: JSON.parse(init.body),
+        });
+        return new Response('<p>Hello\nWorld</p>', { status: 200 });
+      });
+
+      const first = await worker.send({ id: 1, task: 'parse', version: 'gfm', markdown: 'Hello\nWorld' });
+      assert.equal(first.version, 'gfm');
+      assert.equal(first.parsed, '<p>Hello\nWorld</p>');
+
+      const second = await worker.send({ id: 2, task: 'parse', version: 'gfm', markdown: 'Hello\nWorld' });
+      assert.equal(second.version, 'gfm');
+      assert.equal(second.parsed, '<p>Hello\nWorld</p>');
+
+      assert.deepEqual(calls, [
+        {
+          url: 'https://api.github.com/markdown',
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: { text: 'Hello\nWorld', mode: 'markdown' },
+        },
+      ]);
     });
   });
 
