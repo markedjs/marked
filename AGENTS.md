@@ -35,19 +35,20 @@ When proposing changes, fixing bugs, or implementing features, strictly adhere t
 
 ### 1. Speed is #1 Priority
 
-- **Parsing speed takes precedence over strict edge-case spec compliance**: Marked must remain the fastest Markdown parser. If a CommonMark or GFM spec edge-case requires complex regexes, quadratic parsing, or heavy state tracking that hurts benchmark performance, prioritize speed. Minor edge-case spec divergences can be tolerated or delegated to extensions.
+- **Parsing speed takes precedence over strict edge-case spec compliance**: Marked must remain the fastest Markdown parser. For **common / real-world issues**, up to ~3–5% slowdown vs `master` is acceptable *only if unavoidable*. For **uncommon / obscure edge cases** (e.g., 1000 nested lists, obscure Unicode whitespace characters, rare spec edge cases), there is **zero slowdown tolerance** — keep within noise via cheap fast-path guards, and do not add heavy state-tracking or pre-scanner complexity. Performance-only PRs adding tricky code should deliver a meaningful speedup (`>= ~5%`), and pure refactors must clearly improve readability/maintainability with zero benchmark regression.
 - **Zero Runtime Dependencies**: The core library MUST NOT add any runtime `dependencies` in `package.json`. Everything must run natively and efficiently.
 - **No Hot-Path Waste**: Avoid unnecessary object allocations, deep closures, regex recreation, superfluous string allocations, `.split('\n')` solely to count newlines (use an `indexOf('\n')` loop), and `Object.defineProperty` / `delete` on `Lexer`/`Tokenizer` instances (which transition instances out of V8 fast properties and poison inline caches). Guard regexes and `WeakMap.get` lookups behind cheap pre-checks (`includes('\t')`, `includes('\\')`, first-char checks, active-frame counters), and defer allocations/closures until after early-return guards. Do not unconditionally write uninitialized optional `this.state.*` properties inside hot parsing loops (`Lexer.ts`, `Tokenizer.ts`); writing an uninitialized property (even `= undefined`) on every iteration triggers a V8 hidden-class transition on `this.state` for every `new _Lexer()`, so guard reads/resets behind `if (this.state.prop)` unless the field is always initialized in the constructor. Also watch for algorithmic O(n²) JS loops (not caught by `recheck`) and direct recursive replay calls (e.g., `this.blockquote(newText)`) that bypass block depth caps.
 
 ### 2. Extension-First Architecture (Keep Core Lean)
 
-- **Do NOT add non-spec features to core**: Any feature, syntax, or option that is not part of the CommonMark or GFM specifications should NOT be merged into core or added behind new configuration options.
+- **Do NOT add non-spec features to core**: Any Markdown syntax, rendering feature, or parsing option that is not part of the CommonMark or GFM specifications should NOT be merged into core or added behind new configuration options (redirect to `marked.use(...)` extensions). New extension-enabling hooks/APIs (when an extension genuinely cannot be built without them) or small ergonomic CLI flags require maintainer discussion rather than silent addition.
 - **Direct users and enhancements to extensions**: Use `marked.use({ extensions, renderer, tokenizer, walkTokens, hooks })`. Marked follows the Open/Closed Principle: provide extension hooks rather than bloating core with endless configuration toggles.
 - **Preserve Extension & Override Compatibility**:
   - Prefer `src/Tokenizer.ts` and `src/Renderer.ts` over `src/Lexer.ts` and `src/Parser.ts`; never edit tokenizer output in `Lexer` or renderer output in `Parser`. Keep tokens representing Markdown source/structure rather than output HTML (apply HTML transformations in renderers), and keep internal helpers for `_Tokenizer`, `_Renderer`, and `_Hooks` at module scope.
   - **Snapshot default rules and prototypes at module load time** when guarding fast paths: never compare against live `block.normal`, `inline.normal.*`, `_Renderer.prototype.*`, or `_TextRenderer.prototype.*` (`_Lexer` aliases `block.normal`/`inline.normal` by reference, so in-place mutations and post-import prototype patches silently bypass custom overrides).
   - Put internal helper regexes under `other` (not `block.*`/`inline.*`), preserve existing rule capture groups, wrap temporary `lexer.state` mutations in `try ... finally`, and avoid module-level mutable globals or mutating shared `marked.defaults.*`.
   - Guard loops and trackers over overridable rules/tokenizers: use `exec` + non-empty `cap[0]` instead of `while (rule.test(s)) s = s.replace(rule, '')`, avoid `replace(..., (...args) => ...)` (breaks on named capture groups), and guard against custom tokenizers changing `token.raw` newline counts.
+  - **Avoid unnecessary breaking changes**: prefer non-breaking alternatives (e.g., non-capturing groups `(?:...)`, additive helper rules) for `Lexer.rules`, token shapes, and public APIs whenever feasible; only introduce a breaking change (`fix!:` / `feat!:`) when a non-breaking fix would be hacky, slow, or impossible for a real architectural or spec fix.
 
 ### 3. Security & Scope Boundaries
 
@@ -112,7 +113,8 @@ When writing tests for parsing behavior or Markdown-to-HTML output, **prefer add
 
 3. **Spec Options**: You can configure Marked options in front-matter as needed (e.g. `gfm: false`, `pedantic: true`, `breaks: true`).
 4. **No Duplicate CommonMark / GFM Fixtures & Proper Placement**: Avoid separate `gfm: false` and `gfm: true`/default fixtures when syntax behaves identically across both flavors. Keep `test/specs/new/` strictly to paired `<name>.md` and `<name>.html` files, and place ReDoS, quadratic-time, and deep-nesting regression tests in `test/specs/redos/`.
-5. **Running a Single Spec Test (`only: true`)**:
+5. **Spec Source-of-Truth & `shouldFail`**: For GFM, GitHub's live rendering (`/markdown` API) wins when it diverges from the frozen `0.29` GFM spec. For `pedantic: true`, follow Original `Markdown.pl` unless doing so would break long-standing `marked` pedantic behavior. Fixing `shouldFail` tests in `test/specs/commonmark/` or `test/specs/gfm/` is welcome as long as it introduces no slowdown or disproportionate complexity.
+6. **Running a Single Spec Test (`only: true`)**:
    To run only a specific spec test during development, add `only: true` to the YAML front-matter of the `.md` file:
 
    ```markdown

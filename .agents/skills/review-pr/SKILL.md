@@ -29,12 +29,38 @@ description: >-
 
 Follow this runbook when reviewing a `marked` pull request, branch, or local diff. Keep the user's main working tree clean by using temporary detached `git worktree` checkouts for `master` (and for remote PRs when not already checked out).
 
+## Maintainer Merge Bar & Verdict Policy
+
+Use this rubric to distinguish `Request Changes` blockers from non-blocking `Approve` notes and `Needs Discussion` calls:
+
+- **Blockers (`Request Changes`)**:
+  - Correctness bugs, security/ReDoS issues (`recheck` failures), browser/runtime incompatibility (unguarded lookbehinds, Node-only APIs in `src/`), missing `try ... finally` state restoration around nested lexing calls, or module-level mutable state.
+  - Unacceptable performance regressions (see **Speed vs. Issue Frequency** below).
+  - Avoidable breaking changes where a clean, fast non-breaking alternative exists (see **Breaking Changes** below).
+  - Architecture & regex rules: `Lexer` editing tokenizer output / `Parser` editing renderer output, tokens representing output HTML instead of Markdown, internal helpers added as methods on `_Tokenizer`/`_Renderer`/`_Hooks` prototypes, regexes outside `src/rules.ts`, regex composition via string concatenation instead of `edit(...).replace(...).getRegex()`, runtime dependencies added, or manual edits to generated `lib/` / `man/marked.1`.
+  - Test hygiene: missing coverage for changed code paths, bug-fix tests that already pass on `master`, `test/unit/` tests where `test/specs/new/` works, unnecessary new unit test files, duplicate CommonMark/GFM tests, missing `renderExact: true` on whitespace-sensitive spec tests, missing `test/specs/redos/` test for ReDoS fixes, or failing reference spec compliance.
+- **Non-Blocking Notes (note on `Approve`; do not block merge on their own)**:
+  - **Bundle size growth**: advisory smell check only (prompts checking for duplicated helpers, bloated regexes, or unnecessary abstractions). Rarely blocks merge on its own.
+  - **Code style & readability idioms**: `.slice()` vs `.substring()`, `CHAR_*` constants, `let` one-per-line, `#private` vs `private`, guard clauses, `Record<string, T>`, minor cleanup.
+  - **PR title / Conventional Commits**: remind the committer to set the right `fix:` / `feat:` / `fix!:` / `feat!:` title on Squash & Merge rather than blocking with `Request Changes` solely for the title.
+- **`Needs Discussion` triggers**:
+  - New extension-enabling hooks/APIs (`marked.use`) when an extension genuinely cannot be built without them, or small ergonomic CLI flags (do not auto-reject these like non-spec Markdown syntax).
+  - Obscure edge-case fixes that add heavy state-tracking or pre-scanner complexity.
+  - Performance-only PRs that add tricky code for `< ~5%` speedup.
+  - Overlapping approved open PRs where the approaches warrant maintainer comparison.
+- **Speed vs. Issue Frequency**:
+  - **Common / real-world issues**: up to `~3–5%` slowdown vs `master` is acceptable *only if unavoidable*.
+  - **Uncommon / obscure / pathological issues** (e.g., 1000 nested lists, obscure Unicode whitespace characters, rare spec edge cases): **0% slowdown tolerance** — keep strictly within noise via cheap fast-path guards, or optimize/reject.
+  - **Performance-only PRs & pure refactors**: tricky micro-optimizations need a meaningful gain (`>= ~5%`); pure refactors must clearly improve readability/maintainability with zero benchmark regression.
+- **Breaking Changes**: request a non-breaking alternative (e.g., non-capturing groups `(?:...)`, additive helper rule) whenever feasible; approve a breaking change (flagged for `fix!:` / `feat!:`) when a non-breaking fix would be hacky, slow, or impossible for a real architectural or spec fix.
+- **Spec Source-of-Truth**: for GFM, GitHub's live `/markdown` API wins when it diverges from the frozen `0.29` GFM spec; for `pedantic: true`, preserve Original `Markdown.pl` (Dingus) unless it would break long-standing `marked` pedantic behavior; any `shouldFail` fix is welcome as long as it does not slow down `marked` or add disproportionate complexity.
+
 ## 0. Inputs, Scope Triage & Safe Workspace Setup
 
 1. **Identify the review target**:
-   - **PR number / URL**: inspect metadata, title, diff, and mergeability/staleness against `<base>` with `gh pr view <num> --json mergeable,mergeStateStatus,baseRefOid`, `gh pr view <num>`, and `gh pr diff <num>`.
+   - **PR number / URL**: inspect metadata, title, diff, and mergeability/staleness against `<base>` with `gh pr view <num> --json mergeable,mergeStateStatus,baseRefOid`, `gh pr view <num> --comments`, and `gh pr diff <num>`. Also read any linked issue comments (`gh issue view <issue-num> --comments`) so prior maintainer decisions aren't contradicted and re-reviews verify whether previously requested changes were addressed.
    - **Local branch / working tree**: inspect against `<base>`.
-2. **Check for approved open (unmerged) PRs covering the same fix**:
+2. **Check for overlapping open PRs covering the same fix**:
    - Query open PRs on `markedjs/marked`:
 
      ```bash
@@ -43,7 +69,8 @@ Follow this runbook when reviewing a `marked` pull request, branch, or local dif
 
    - Filter for open PRs (excluding the PR under review, if reviewing an existing PR) where `reviewDecision` is `"APPROVED"` or `reviews` includes an `"APPROVED"` review without an unresolved `"CHANGES_REQUESTED"` review. (Note: `--search "review:approved"` can also be used, though branch-protection required-review counts may omit PRs that have an approval but haven't met the required count yet.)
    - Compare each approved open PR against the target PR/branch by title, linked issue(s), and modified files (`files`). For any candidate overlap, run `gh pr view <other-num> -R markedjs/marked` and `gh pr diff <other-num> -R markedjs/marked` to confirm whether it already covers the same bug, spec case, or feature.
-   - If an approved open PR covers the same (or substantially overlapping) fix, flag it prominently in the review report with the PR number, link, and brief comparison of approaches, and factor it into the verdict (e.g., `Needs Discussion` or `Request Changes` if duplicate/superseded).
+   - **Defer to approved open PRs by default**: if an approved open PR covers the same (or substantially overlapping) fix, flag it prominently in the review report with the PR number, link, and brief comparison of approaches, and factor it into the verdict (`Needs Discussion` or `Request Changes` unless the new PR is clearly superior or fixes a flaw in the approved one).
+   - Also check **unapproved** open PRs targeting the same issue/fix and briefly mention them as informational context when relevant.
    - If `gh` is unavailable or the GitHub API is unreachable, explicitly report the check as **unverified / blocked**, never as `Pass`.
 3. **Triage scope by PR type**:
 
@@ -130,7 +157,7 @@ Read the PR description, linked issue(s), and full diff (`git diff <base>...HEAD
     - Changed extension dispatch order, `childTokens` / `walkTokens` traversal, or `start()` / `tokenizer()` / `renderer()` invocation contracts.
     - Hot-path skip/short-circuit optimizations in `Lexer` (`blockTokens` / `inlineTokens`) that fail to disable or reset when a custom tokenizer overrides any rule whose accept/decline behavior can invalidate the skip assumption (e.g., tokenizers not covered by both start-blocker and line-interrupt rules, or lines whose trailing `\n` is stripped when consumed by `text`), or that miss state resets across merged-token branches (`code`, `def`, `space`, `paragraph`, `text`).
     - Changed default option values/semantics or public exports (`src/marked.ts`, `lib/marked.d.ts`).
-  - **Call out explicitly**: whenever any of the above is found, prominently label it as a **Breaking Change** in the review report, explain which rules/extensions could break, suggest a non-breaking alternative if feasible (e.g., `(?:...)` non-capturing groups or an additive helper rule), or note that it requires a major release (`fix!:` / `feat!:`).
+  - **Call out explicitly**: whenever any of the above is found, prominently label it as a **Breaking Change** in the review report and explain which rules/extensions could break. Request a non-breaking alternative (e.g., `(?:...)` non-capturing groups or an additive helper rule) whenever feasible; approve a breaking change (flagged for `fix!:` / `feat!:`) when a non-breaking fix would be hacky, slow, or impossible for a real architectural or spec fix.
 - **CLI (`bin/`, `man/marked.1.md`)**:
   - **Argument parsing & edge cases**: verify `--` end-of-options handling, `--opt=val` (including empty values like `--string=` and values containing `=`), short-flag clustering (e.g., `-nt`), missing required option values (`getOptionValue`), `--no-*` negation, dynamic `marked.defaults` flags, option precedence (CLI flags must override config file options), and input precedence (`--string` > `--input` > last positional file > `stdin`).
   - **Process I/O, exit codes, & testability**: verify `stdout` and `stderr` writes are fully flushed/awaited before `nodeProcess.exit(0 | 1)` (prevents truncation when piped), errors exit non-zero with clear messages on `stderr`, and `bin/main.js` uses the injected `nodeProcess` rather than bare global `process` so mocked tests keep working. Ensure CLI code does not mutate shared `marked.defaults.*` (e.g., `marked.defaults.hooks`) in place — clone `marked.Hooks` or save/restore in `try ... finally` so nested `marked.parseInline()` and repeated `main()` calls stay isolated — and preserves `Marked#parse` parity for `async` / `--no-async`.
@@ -140,6 +167,7 @@ Read the PR description, linked issue(s), and full diff (`git diff <base>...HEAD
   - **Man page & CLI docs sync**: whenever CLI flags, config discovery, or behavior change, confirm `man/marked.1.md` (which generates `man/marked.1` and serves as `--help` fallback) and CLI docs (`docs/INDEX.md`, `docs/USING_ADVANCED.md`) are updated in sync — while still rejecting manual edits to generated `man/marked.1`. Keep option descriptions in `man/marked.1.md` on a single line (mid-sentence line wraps cause `marked-man` to emit forced `.br` breaks in `man/marked.1`), and inspect the generated `man/marked.1` diff.
   - **CLI code style consistency**: verify all static and dynamic Node built-in imports use the `node:` protocol, errors are thrown with `new Error(...)`, prefix checks and callbacks prefer `.startsWith(...)` and arrow functions over `.indexOf(...) === 0` and anonymous `function(...)`, empty `else` branches and unnecessary `async` keywords are avoided, and pure helpers live at module scope.
 - **Readability, Consistency & Maintainability**:
+  *(Treat code style & readability idioms below as **non-blocking suggestions** on `Approve`; keep module-level helpers for extension-overridable classes, `try ... finally` state restoration, and avoiding module-level mutable globals as **blockers**.)*
   - **Avoid duplicated logic & regex builders**: flag copy-pasted `.replace(...)` chains in `src/rules.ts` (prefer parameterizing shared builders like `createLheading` / `createParagraph` and reusing shared sub-patterns; watch replacement order when `_tag` inside `_htmlInterrupt` contains tag names like `table`), and flag duplicated blocks across `src/Lexer.ts`, `src/Parser.ts`, `src/Tokenizer.ts`, and `src/helpers.ts` that can share a helper without hot-path overhead.
   - **Module-level helpers for extension-overridable classes**: keep internal helpers for `_Tokenizer`, `_Renderer`, and `_Hooks` as module-level functions (not extra methods on those classes), because `TokenizerApi` / `RendererApi` / `HooksApi` derive from their prototypes and `Marked#use` validates override names with `prop in instance`.
   - **No dead code, no-op replacements, or redundant guards/types**: flag unused rules in `src/rules.ts`, no-op `.replace(...)` calls, redundant type casts (`as Tokens.Text` when already assignable), redundant `Omit` + re-declarations in `src/MarkedOptions.ts`, redundant checks after type narrowing, and stale/misleading comments. Retain exposed `Lexer.rules` keys for backwards compatibility with an explicit comment unless making a planned breaking change.
@@ -153,7 +181,8 @@ Read the PR description, linked issue(s), and full diff (`git diff <base>...HEAD
     - Avoid module-level mutable globals (re-entrancy hazard for nested `marked.parse()` calls inside hooks or extensions).
     - Keep class member visibility consistent: omit redundant `public`, and use native JavaScript private fields/methods (`#name`) rather than TypeScript `private` so encapsulation is enforced at runtime in JavaScript too (avoid converting properties already accessed by JS callers/tests, such as `lexer.tokenizer`, without a breaking-change review).
 - **Scope & Core Hygiene**:
-  - No non-spec features or new core configuration options (direct non-spec requests to extensions via `marked.use(...)`).
+  - **Markdown syntax & core parsing options**: no non-spec features or new core configuration options (reject / direct non-spec requests to extensions via `marked.use(...)`).
+  - **Extension-enabling hooks/APIs & small ergonomic CLI flags**: mark as `Needs Discussion` rather than auto-rejecting when an extension genuinely cannot be built without a new `marked.use` hook/API, or for small ergonomic CLI flags.
   - No HTML sanitization logic in core.
   - **Browser / runtime compatibility**: verify no Node-only built-ins or globals (`node:*`, `Buffer`, `process`) are introduced in `src/` (only `bin/` is Node-only).
   - **No dependencies**: the PR MUST NOT add any runtime `dependencies` (or `peerDependencies` / `optionalDependencies`) to `package.json`.
@@ -161,7 +190,7 @@ Read the PR description, linked issue(s), and full diff (`git diff <base>...HEAD
   - No manual edits to generated `lib/` or `man/marked.1`.
   - No leftover `only: true` in spec front-matter or `.only(...)` in unit tests.
   - Strict TypeScript typing maintained (`src/Tokens.ts`, `src/MarkedOptions.ts`, no unwarranted `any`).
-  - **PR title / Conventional Commit check**: verify the PR title follows [Conventional Commits](https://www.conventionalcommits.org/) (`fix:`, `feat:`, `fix!:`, `feat!:`, etc.) because CI runs `semantic-release` on `master` and derives version bumps from squash-merged titles.
+  - **PR title / Conventional Commit check (non-blocking)**: verify the PR title follows [Conventional Commits](https://www.conventionalcommits.org/) (`fix:`, `feat:`, `fix!:`, `feat!:`, etc.) because CI runs `semantic-release` on `master` and derives version bumps from squash-merged titles. If the title needs updating, add a reminder for the committer to set it on Squash & Merge rather than issuing `Request Changes` solely for the title.
 
 ---
 
@@ -208,10 +237,11 @@ Also inspect the diff manually for semantic duplication:
 Review the reference checks reported by [check-spec-outputs.mjs](./scripts/check-spec-outputs.mjs):
 
 - **CommonMark tests** (`gfm: false`, non-pedantic): expected `.html` MUST match `commonmark` output.
-- **GFM tests** (`gfm: true` or default, non-pedantic): expected `.html` MUST match GitHub's GFM output (`gh api /markdown`).
+- **GFM tests** (`gfm: true` or default, non-pedantic): expected `.html` MUST match GitHub's GFM output (`gh api /markdown`). GitHub's live `/markdown` API wins when it diverges from the frozen `0.29` GFM spec.
   - Distinguish real spec mismatches from GitHub web-UI post-processing wrappers (`rel="nofollow"`, `<markdown-accessiblity-table>`, `role="table"`, `class="contains-task-list"`, `class="task-list-item"`, `aria-label`, or HTML tag sanitization such as stripping `<script>`).
   - Note: GitHub's `/markdown` endpoint uses `mode: "markdown"` when `breaks: false` and no task lists are present (to preserve soft line breaks), and `mode: "gfm"` when `breaks: true` or task lists are present. Override with `--gfm-mode` if needed.
-- **Pedantic tests** (`pedantic: true` or `test/specs/original/`): expected `.html` MUST match Original `Markdown.pl` output (via Daring Fireball Dingus; note that Daring Fireball's WAF may return HTTP 403 on inputs containing certain HTML tags/attributes).
+- **Pedantic tests** (`pedantic: true` or `test/specs/original/`): expected `.html` MUST match Original `Markdown.pl` output (via Daring Fireball Dingus; note that Daring Fireball's WAF may return HTTP 403 on inputs containing certain HTML tags/attributes), unless doing so would break long-standing `marked` pedantic behavior.
+- **`shouldFail` spec fixes**: any PR fixing `shouldFail` tests in `test/specs/commonmark/` or `test/specs/gfm/` is welcome as long as it does not slow down `marked` or add disproportionate complexity.
 - **Unit tests**: if `test/unit/*.test.js` asserts rendered HTML strings for markdown inputs, spot-check those inputs against the corresponding reference parser.
 - **Network failures**: if GitHub API or Daring Fireball is unreachable, report the check explicitly as **unverified / blocked**, never as passing.
 
@@ -242,7 +272,11 @@ Compare both:
 - `marked completed in <X>ms`
 - `<Z>% slower than commonmark` (controls for host CPU load variance)
 
-If the difference is close (~3-5%) or noisy, run 2-3 interleaved sequential rounds (`master` then PR, never in parallel) and compare medians. Flag any consistent regression slower than `master`.
+If the difference is close (~3-5%) or noisy, run 2-3 interleaved sequential rounds (`master` then PR, never in parallel) and compare medians. Apply the tiered merge bar:
+
+- **Common / real-world issues**: up to `~3–5%` slowdown vs `master` is acceptable *only if unavoidable*.
+- **Uncommon / obscure / pathological issues** (e.g., 1000 nested lists, obscure Unicode whitespace characters, rare spec edge cases): **0% slowdown tolerance** — keep strictly within noise via cheap fast-path guards, or optimize/reject.
+- **Performance-only PRs & pure refactors**: tricky micro-optimizations should deliver a meaningful gain (`>= ~5%`); pure refactors must clearly improve readability/maintainability with zero benchmark regression.
 
 ---
 
@@ -258,7 +292,7 @@ Check:
 
 - **Lean npm bundle**: the bundled code shipped to npm (`files`: `bin/`, `lib/`, `man/`) must stay lean and should not increase disproportionately to the PR's scope. For CLI PRs, also inspect `npm pack` size and file diffs for `bin/` and generated `man/marked.1` (ensuring `bin/marked.js` and `man/marked.1` remain packaged cleanly without stray files).
 - **No unexpected packaged files**: verify `compare-pr.mjs` reports no unexpected added files in `npm pack`.
-- **Flag disproportionate growth**: flag noticeable bundle growth (e.g., `> ~1 KB` minified or `> ~500 B` gzipped in `lib/marked.esm.js` / `lib/marked.umd.js`, or an unjustified jump in npm tarball/unpacked size) — inspect for bloated regexes, large inline lookup tables, duplicated helpers, or unnecessary abstractions (note that esbuild cannot mangle property names on internal state objects, so destructuring hot fields into locals or shortening internal struct property names can trim minified growth), and request a leaner implementation unless the increase is strictly justified by a required CommonMark/GFM spec feature.
+- **Advisory size check (rarely blocks on its own)**: treat bundle size warnings (`> ~1 KB` minified or `> ~500 B` gzipped in `lib/marked.esm.js` / `lib/marked.umd.js`, or a jump in npm tarball/unpacked size) as a **smell check** for bloated regexes, large inline lookup tables, duplicated helpers, or unnecessary abstractions (note that esbuild cannot mangle property names on internal state objects, so destructuring hot fields into locals or shortening internal struct property names can trim minified growth). Suggest leaner alternatives when obvious, but do **not** `Request Changes` solely for bundle size unless it exposes unnecessary bloat or duplication.
 
 ---
 
@@ -322,8 +356,8 @@ Present a concise Markdown report in chat with these sections in order, with **S
    - Bundled npm code size vs `master` (`lib/marked.esm.js`, `lib/marked.umd.js`, `npm pack`)
    - New/updated tests fail on `master`
    - PR title follows Conventional Commits / `semantic-release` (`fix!:`, `feat!:` for breaking changes)
-2. **Code & Bug Findings**: file paths, line numbers, severity, and concrete fix suggestions (or "None"). Explicitly highlight any **Breaking Changes** (changed rule capture groups, potential extension breakage, non-breaking alternatives, and major-version impact).
+2. **Code & Bug Findings**: clearly separate **Blockers** from **Non-Blocking Suggestions / Nits**, with file paths, line numbers, severity, and concrete fix suggestions (or "None"). Explicitly highlight any **Breaking Changes** (changed rule capture groups, potential extension breakage, non-breaking alternatives, and major-version impact).
 3. **Test & Spec Output Findings**: details on any duplicate tests, reference parser diffs, or `master` failure checks.
 4. **Benchmark Comparison**: table comparing `master` vs PR (`marked ms`, `commonmark ms`, `% slower than commonmark`; include GFM / `pedantic` / `breaks` rows when applicable).
 5. **Bundle Size Comparison**: table comparing `master` vs PR (`lib/marked.esm.js` minified & gzipped, `lib/marked.umd.js` minified & gzipped, and `npm pack` tarball & unpacked sizes with deltas).
-6. **Summary & Verdict**: `Approve` / `Request Changes` / `Needs Discussion`, with 1-3 sentence rationale (call out any overlapping approved open PRs with PR `#`, URL, and approach comparison when found).
+6. **Summary & Verdict**: `Approve` / `Request Changes` / `Needs Discussion`, applying the **Maintainer Merge Bar & Verdict Policy**, with a 1-3 sentence rationale (note any non-blocking nits or committer PR-title reminder on `Approve`, and call out any overlapping approved open PRs with PR `#`, URL, and approach comparison — plus unapproved overlapping PRs as context — when found).
