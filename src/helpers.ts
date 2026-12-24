@@ -273,11 +273,11 @@ export interface TagCloserHintFrame {
 
 /**
  * Backtick run lengths known to have no code span closer ahead in one source
- * string. Held only while that inline pass runs.
+ * string, created on the first miss. Held only while that inline pass runs.
  */
 export interface CodeCloserHintFrame {
   currentSrc: string;
-  unclosed: Set<number>;
+  unclosed?: Set<number>;
 }
 
 /**
@@ -319,6 +319,12 @@ type InlineCloserHintFrame = (EmStrongDelCloserHintFrame | { maskedSrc?: undefin
  * source strings are not retained once parsing returns (#4099).
  */
 const inlineCloserHintStacks = new WeakMap<object, InlineCloserHintFrame[]>();
+
+/**
+ * Number of frames with a `code` hint on all stacks. Usually 0, which lets
+ * every code span skip the stack lookup.
+ */
+let activeCodeCloserFrames = 0;
 
 /**
  * Last indexes of `*` / `_` runs that can close emphasis or strong, and of
@@ -413,7 +419,10 @@ function buildCloserRunIndex(src: string): CloserRunIndex {
 export function beginInlineCloserScan(tokenizer: object, maskedSrc?: string, tag?: TagCloserHintFrame, code?: CodeCloserHintFrame): void {
   const frame: InlineCloserHintFrame = maskedSrc === undefined ? {} : scanLastPossibleEmStrongDelClosers(maskedSrc);
   if (tag) frame.tag = tag;
-  if (code) frame.code = code;
+  if (code) {
+    frame.code = code;
+    activeCodeCloserFrames++;
+  }
   const stack = inlineCloserHintStacks.get(tokenizer);
   if (stack) {
     stack.push(frame);
@@ -431,7 +440,7 @@ export function endInlineCloserScan(tokenizer: object): void {
   if (!stack) {
     return;
   }
-  stack.pop();
+  if (stack.pop()?.code) activeCodeCloserFrames--;
   if (stack.length === 0) {
     inlineCloserHintStacks.delete(tokenizer);
   }
@@ -535,6 +544,7 @@ export function hasPossibleTagCloser(frame: TagCloserHintFrame, pos: number): bo
 }
 
 export function activeCodeCloserHintFrame(tokenizer: object, src: string): CodeCloserHintFrame | undefined {
+  if (activeCodeCloserFrames === 0) return;
   const code = inlineCloserHintStacks.get(tokenizer)?.at(-1)?.code;
   return code && code.currentSrc === src ? code : undefined;
 }

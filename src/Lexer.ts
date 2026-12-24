@@ -1,4 +1,4 @@
-import { _Tokenizer, defaultInlineAutolink, defaultInlineTag, tokenizeText } from './Tokenizer.ts';
+import { _Tokenizer, defaultInlineAnyPunctuationOutsideCode, defaultInlineAutolink, defaultInlineTag, tokenizeText } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import { other, block, inline, getEmailRules } from './rules.ts';
 import {
@@ -21,7 +21,8 @@ import type { MarkedOptions } from './MarkedOptions.ts';
  * length only until one is missing. Escaped backticks can cut many runs short,
  * and scanning to the end of the source for each of them is quadratic.
  */
-function maskEscapes(src: string, backtickRunOrEscape: RegExp): string {
+function maskEscapes(src: string): string {
+  const { backtickRunOrEscape } = other;
   const unclosed = new Set<number>();
   let masked = '';
   let last = 0;
@@ -539,11 +540,11 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const tagCloserFrame = firstLt !== -1 && src.indexOf('<', firstLt + 1) !== -1 ? { src, currentSrc: src } : undefined;
     // An escape can cut a backtick run short, and only a run cut short can
     // miss its closer again after a run of the same length already did.
-    const codeCloserFrame = src.includes('\\`') ? { currentSrc: src, unclosed: new Set<number>() } : undefined;
+    const codeCloserFrame: CodeCloserHintFrame | undefined = src.includes('\\`') ? { currentSrc: src } : undefined;
     const hasDefaultDelimiterTokenizers = this.tokenizer.emStrong === _Tokenizer.prototype.emStrong
       && this.tokenizer.del === _Tokenizer.prototype.del;
     const maskedSrc = hasDelimiter || this.options.hooks?.emStrongMask || !hasDefaultDelimiterTokenizers
-      ? this.#maskSrc(src, tagCloserFrame)
+      ? this.#maskSrc(src, codeCloserFrame !== undefined, tagCloserFrame)
       : src;
 
     if (!hasDelimiter && !tagCloserFrame && !codeCloserFrame) {
@@ -916,7 +917,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * Mask links, code, html and escapes so emStrong and del do not see their
    * delimiters inside them.
    */
-  #maskSrc(src: string, tagCloserFrame?: TagCloserHintFrame): string {
+  #maskSrc(src: string, hasEscapedBacktick: boolean, tagCloserFrame?: TagCloserHintFrame): string {
     // String with links masked to avoid interference with em and strong
     let maskedSrc = src;
 
@@ -951,9 +952,11 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // unicode punctuation, so an escaped astral character is 3 code units.
     // A backslash inside a code span is literal, not an escape. Mask the
     // backticks inside the span instead, so blockSkip still skips all of it.
-    const { anyPunctuationOutsideCode, backtickRunOrEscape } = this.tokenizer.rules.inline;
-    if (anyPunctuationOutsideCode === inline.normal.anyPunctuationOutsideCode && maskedSrc.includes('\\`')) {
-      maskedSrc = maskEscapes(maskedSrc, backtickRunOrEscape);
+    // Masking a reflink cannot add an escaped backtick, so the check on `src`
+    // still holds here.
+    const { anyPunctuationOutsideCode } = this.tokenizer.rules.inline;
+    if (hasEscapedBacktick && anyPunctuationOutsideCode === defaultInlineAnyPunctuationOutsideCode) {
+      maskedSrc = maskEscapes(maskedSrc);
     } else {
       maskedSrc = maskedSrc.replace(anyPunctuationOutsideCode, (match0, code, punct) => {
         if (punct) {

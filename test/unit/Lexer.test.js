@@ -2728,5 +2728,48 @@ paragraph
         lexer.tokenizer.rules.inline.tag = originalTag;
       }
     });
+
+    it('does not bypass in-place mutations of rules.inline.anyPunctuationOutsideCode', () => {
+      const lexer = new Lexer({ gfm: false, pedantic: false });
+      const inlineRules = lexer.tokenizer.rules.inline;
+      const originalRule = inlineRules.anyPunctuationOutsideCode;
+      const src = '*a !* \\` b*';
+      assert.strictEqual(lexer.inlineTokens(src)[0].raw, '*a !*');
+      try {
+        // also mask `!*`, so that it cannot close the emphasis
+        inlineRules.anyPunctuationOutsideCode = /()(!(\*))/g;
+        const tokens = lexer.inlineTokens(src);
+        assert.strictEqual(tokens.length, 1);
+        assert.strictEqual(tokens[0].type, 'em');
+        assert.strictEqual(tokens[0].raw, src);
+      } finally {
+        inlineRules.anyPunctuationOutsideCode = originalRule;
+      }
+    });
+
+    it('does not bypass in-place mutations of rules.inline.code', () => {
+      const lexer = new Lexer({ gfm: false, pedantic: false });
+      const inlineRules = lexer.tokenizer.rules.inline;
+      const originalRule = inlineRules.code;
+      try {
+        // misses the first single backtick, but matches the second one
+        inlineRules.code = /^(`)(b)/;
+        const tokens = lexer.inlineTokens('\\` `a `b');
+        const codespans = tokens.filter(token => token.type === 'codespan');
+        assert.deepStrictEqual(codespans.map(token => token.raw), ['`b']);
+      } finally {
+        inlineRules.code = originalRule;
+      }
+    });
+
+    it('masks escaped backticks with custom rules.inline that only have the known rules', () => {
+      const lexer = new Lexer({ gfm: false, pedantic: false });
+      const { backtickRunOrEscape, ...inlineRules } = lexer.tokenizer.rules.inline;
+      assert.strictEqual(backtickRunOrEscape, undefined);
+      lexer.tokenizer.rules = { ...lexer.tokenizer.rules, inline: inlineRules };
+      const [em] = lexer.inlineTokens('*a \\` b*');
+      assert.strictEqual(em.type, 'em');
+      assert.strictEqual(em.raw, '*a \\` b*');
+    });
   });
 });

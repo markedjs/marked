@@ -108,6 +108,8 @@ const _other = {
   endAngleBracket: />$/,
   pedanticHrefTitle: /^([^'"]*[^\s])\s+(['"])(.*)\2/,
   unicodeAlphaNumeric: /[\p{L}\p{N}\p{M}\p{Cf}]/u,
+  // backtick runs and the escapes that `inline.anyPunctuationOutsideCode` masks
+  backtickRunOrEscape: /`+|\\([\p{P}\p{S}])/gu,
   numericCharacterReference: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));/,
   numericCharacterReferenceOrAmpersand: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g,
   escapeTest: /[&<>"']/,
@@ -504,10 +506,6 @@ const anyPunctuationOutsideCode = edit(/(`+)(?:[^`]|[^`][\s\S]*?[^`])\1(?!`)|`+|
   .replace(/punct/g, _punctuation)
   .getRegex();
 
-const backtickRunOrEscape = edit(/`+|\\(punct)/, 'gu')
-  .replace(/punct/g, _punctuation)
-  .getRegex();
-
 const autolink = edit(/^<(scheme:[^ \x00-\x1f<>]*|email)>/)
   .replace('scheme', /[a-zA-Z][a-zA-Z0-9+.-]{1,31}/)
   .replace('email', /[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+(@)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+(?![-_])/)
@@ -614,7 +612,6 @@ const inlineNormal = {
   anyPunctuation,
   anyPunctuationOutsideCode,
   autolink,
-  backtickRunOrEscape,
   blockSkip,
   br,
   code: inlineCode,
