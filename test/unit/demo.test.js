@@ -97,6 +97,26 @@ async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onCr
 
 describe('demo', () => {
   describe('worker', () => {
+    it('uses the newly loaded bundle when switching from a global to a CommonJS release', async() => {
+      const context = {
+        fetch: async(file) => {
+          if (file === 'missing.js') return new Response('', { status: 404 });
+          if (file === 'empty.js') return new Response('');
+          return new Response(file === 'first.js'
+            ? 'globalThis.marked = { version: "first" };'
+            : 'module.exports = { version: "second" };');
+        },
+      };
+      runInNewContext(demoWorker, context);
+
+      const first = await context.fetchMarked('first.js')();
+      const second = await context.fetchMarked('second.js')();
+      assert.equal(first.version, 'first');
+      assert.equal(second.version, 'second');
+      await assert.rejects(context.fetchMarked('missing.js')(), /missing.js/);
+      await assert.rejects(context.fetchMarked('empty.js')(), /empty.js/);
+    });
+
     it('shows a startup error when the selected demo version fails to load', async() => {
       const { elements, workers: [worker] } = await loadDemo({ loadDefaults: true });
       assert.equal(worker.request.task, 'defaults');
