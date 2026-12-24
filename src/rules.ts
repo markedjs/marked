@@ -656,7 +656,7 @@ const inlinePedantic: Record<InlineKeys, RegExp> = {
 
 // GFM: no underscores may be present in the last two segments of an autolink's domain. Like
 // cmark-gfm, only look through so many segments, to keep `_www.a_www.a…` from being quadratic.
-const _invalidUrlDomain = /(?:[\w-]+\.){0,10}?[a-zA-Z0-9-]*_[\w-]*(?:\.[\w-]+|[a-zA-Z0-9-]_*)(?!\.?[\w-])/;
+const _invalidUrlDomain = /(?:[\w-]+\.){0,10}?[a-zA-Z0-9-]*_(?:[\w-]*\.[\w-]+|[\w-]+|(?=[^\s<]))(?!\.?[\w-])/;
 
 // Direct Tokenizer calls still need the email stops. Inside the lexer a
 // single forward scan finds them for the whole run, including in breaks mode.
