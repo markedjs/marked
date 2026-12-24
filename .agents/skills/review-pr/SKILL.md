@@ -275,10 +275,9 @@ Run `npm run build:reset` in `<main-repo>` if generated `lib/` or `public/` file
 
 ## 9. Output Structured Review Report
 
-Present a concise Markdown report in chat with these sections (do **not** post to GitHub unless the user explicitly asks):
+Present a concise Markdown report in chat with these sections in order, with **Summary & Verdict** at the bottom (do **not** post to GitHub unless the user explicitly asks):
 
-1. **Summary & Verdict**: `Approve` / `Request Changes` / `Needs Discussion`, with 1-3 sentence rationale (call out any overlapping approved open PRs with PR `#`, URL, and approach comparison when found).
-2. **Checklist**: table covering all checks (`Pass` / `Fail` / `Warn` / `N/A` + concise evidence):
+1. **Checklist**: table covering all checks (`Pass` / `Fail` / `Warn` / `N/A` + concise evidence):
    - No approved open (unmerged) PR already covers the same fix
    - Code review (bugs, security, Marked standards)
    - Readability & consistency (no duplicated rules/logic or dead code, allocation-lean regex/loop idioms, guard clauses & try/finally state restoration, consistent `#private` visibility/style, module-level helpers for Tokenizer/Renderer/Hooks)
@@ -301,7 +300,8 @@ Present a concise Markdown report in chat with these sections (do **not** post t
    - Bundled npm code size vs `master` (`lib/marked.esm.js`, `lib/marked.umd.js`, `npm pack`)
    - New/updated tests fail on `master`
    - PR title follows Conventional Commits / `semantic-release` (`fix!:`, `feat!:` for breaking changes)
-3. **Code & Bug Findings**: file paths, line numbers, severity, and concrete fix suggestions (or "None"). Explicitly highlight any **Breaking Changes** (changed rule capture groups, potential extension breakage, non-breaking alternatives, and major-version impact).
-4. **Test & Spec Output Findings**: details on any duplicate tests, reference parser diffs, or `master` failure checks.
-5. **Benchmark Comparison**: table comparing `master` vs PR (`marked ms`, `commonmark ms`, `% slower than commonmark`; include GFM / `pedantic` / `breaks` rows when applicable).
-6. **Bundle Size Comparison**: table comparing `master` vs PR (`lib/marked.esm.js` minified & gzipped, `lib/marked.umd.js` minified & gzipped, and `npm pack` tarball & unpacked sizes with deltas).
+2. **Code & Bug Findings**: file paths, line numbers, severity, and concrete fix suggestions (or "None"). Explicitly highlight any **Breaking Changes** (changed rule capture groups, potential extension breakage, non-breaking alternatives, and major-version impact).
+3. **Test & Spec Output Findings**: details on any duplicate tests, reference parser diffs, or `master` failure checks.
+4. **Benchmark Comparison**: table comparing `master` vs PR (`marked ms`, `commonmark ms`, `% slower than commonmark`; include GFM / `pedantic` / `breaks` rows when applicable).
+5. **Bundle Size Comparison**: table comparing `master` vs PR (`lib/marked.esm.js` minified & gzipped, `lib/marked.umd.js` minified & gzipped, and `npm pack` tarball & unpacked sizes with deltas).
+6. **Summary & Verdict**: `Approve` / `Request Changes` / `Needs Discussion`, with 1-3 sentence rationale (call out any overlapping approved open PRs with PR `#`, URL, and approach comparison when found).
