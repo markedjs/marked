@@ -1835,6 +1835,17 @@ br
       assert.strictEqual(marked.parse(nested), '<ul>\n<li>a<ul>\n<li><pre><code>custom list\n</code></pre>\n</li>\n</ul>\n</li>\n</ul>\n');
     });
 
+    it('does not restore tabs from other lines after a custom text token without its line breaks', () => {
+      marked.use({
+        tokenizer: {
+          text(src) {
+            return src.startsWith('x\n  foo\n') && { type: 'text', raw: 'x   foo ', text: 'x foo', tokens: [] };
+          },
+        },
+      });
+      assert.strictEqual(marked.parse('- x\n  \tfoo\n     ```\n  foo\n     ```\n'), '<ul>\n<li><pre><code>foo\n</code></pre>\n</li>\n</ul>\n');
+    });
+
     it('does not overwrite a custom fences tokenizer code token', () => {
       marked.use({
         tokenizer: {

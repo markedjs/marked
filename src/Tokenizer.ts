@@ -169,6 +169,14 @@ function trackFence(fence: string, line: string, { other }: Rules) {
   return other.blockquoteFenceOpen.exec(line)?.[1] ?? '';
 }
 
+function countNewlines(text: string) {
+  let count = 0;
+  for (let pos = text.indexOf('\n'); pos >= 0; pos = text.indexOf('\n', pos + 1)) {
+    count++;
+  }
+  return count;
+}
+
 // List item contents are lexed with leading tabs expanded to spaces, which
 // shrinks a tab that is fenced code content to the spaces past the item
 // indent. The item's raw source keeps continuation lines verbatim, line for
@@ -180,25 +188,32 @@ function trackFence(fence: string, line: string, { other }: Rules) {
 // is left as it was lexed. The items of a custom list tokenizer are not walked
 // (walkLists), as their tokens are its own.
 function restoreFenceTabs(tokens: Token[], tabLines: string[], startLine: number, walkLists: boolean, other: Rules['other']) {
-  for (const token of tokens) {
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    const openLine = startLine;
+    if (i < tokens.length - 1) {
+      startLine += countNewlines(token.raw);
+    }
     if (walkLists && token.type === 'list') {
-      let itemLine = startLine;
-      for (const item of (token as Tokens.List).items) {
-        restoreFenceTabs(item.tokens, tabLines, itemLine, walkLists, other);
-        itemLine += item.raw.split('\n').length - 1;
+      const items = (token as Tokens.List).items;
+      let itemLine = openLine;
+      for (let j = 0; j < items.length; j++) {
+        restoreFenceTabs(items[j].tokens, tabLines, itemLine, walkLists, other);
+        if (j < items.length - 1) {
+          itemLine += countNewlines(items[j].raw);
+        }
       }
     }
-    const lines = token.raw.split('\n');
-    const openLine = startLine;
-    startLine += lines.length - 1;
     if (token.type !== 'code' || token.codeBlockStyle === 'indented') {
       continue;
     }
+    const lines = token.raw.split('\n');
     const rawLines = lines.at(-1) ? lines : lines.slice(0, -1);
     const opener = rawLines[0].trimStart();
     const open = other.blockquoteFenceOpen.exec(rawLines[0])?.[1];
     const close = other.blockquoteFenceClose.exec(rawLines.at(-1)!)?.[1];
-    if (!open) {
+    // A custom tokenizer can return a raw with other line breaks than the source
+    if (!open || !tabLines[openLine]?.endsWith(opener)) {
       continue;
     }
     const content = tabLines.slice(openLine + 1,
@@ -209,7 +224,17 @@ function restoreFenceTabs(tokens: Token[], tabLines: string[], startLine: number
     // The fence can follow list markers, so its column is the indentation to remove
     const column = expandTabs(tabLines[openLine].slice(0, -opener.length)).length;
     const itemColumn = column - (rawLines[0].length - opener.length);
-    if (!content.every((line, i) => expandIndent(line, 0, other).slice(itemColumn).startsWith(rawLines[i + 1]))) {
+    if (itemColumn < 0 || !content.every((line, j) => {
+      const lexed = rawLines[j + 1];
+      const expanded = expandIndent(line, 0, other);
+      // A line indented less than the item is lexed with its indentation
+      const source = expanded.length - expanded.trimStart().length < itemColumn && expanded === lexed
+        ? expanded
+        : expanded.slice(itemColumn);
+      // The end of an unclosed fence was trimmed with its list item
+      return source === lexed
+        || (j === rawLines.length - 2 && lexed && trimTrailingSpaceTabNewline(source) === lexed);
+    })) {
       continue;
     }
     const restored = content.map(line => dedentColumns(line, column)).join('\n');
@@ -609,6 +634,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const canRestoreTabs = !this.options.pedantic
         && this.fences === _Tokenizer.prototype.fences
         && !this.options.extensions?.block?.length;
+      const walkLists = this.list === _Tokenizer.prototype.list;
       // Check if current bullet point can start a new List Item
       while (src && (cap = itemRegex.exec(src)) && !block.hr.test(src)) {
         let itemContents = '';
@@ -886,8 +912,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           state.lineColumn = lineColumn;
           state.top = top;
         }
-        if (canRestoreTabs && other.tabIndentedLine.test(item.raw) && item.tokens.some(t => t.type === 'code' || t.type === 'list')) {
-          restoreFenceTabs(item.tokens, item.raw.split('\n'), 0, this.list === _Tokenizer.prototype.list, other);
+        if (canRestoreTabs && item.raw.includes('\t')
+          && item.tokens.some(t => t.type === 'code' || (walkLists && t.type === 'list'))
+          && other.tabIndentedLine.test(item.raw)) {
+          restoreFenceTabs(item.tokens, item.raw.split('\n'), 0, walkLists, other);
         }
 
         if (!list.loose) {
