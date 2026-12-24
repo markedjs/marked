@@ -114,7 +114,7 @@ When writing tests for parsing behavior or Markdown-to-HTML output, **prefer add
 
 3. **Spec Options**: You can configure Marked options in front-matter as needed (e.g. `gfm: false`, `pedantic: true`, `breaks: true`).
 4. **No Duplicate CommonMark / GFM Fixtures & Proper Placement**: Avoid separate `gfm: false` and `gfm: true`/default fixtures when syntax behaves identically across both flavors. Keep `test/specs/new/` strictly to paired `<name>.md` and `<name>.html` files (no `.js`, `.cjs`, `.mjs`, `.json`, or unpaired `.md`/`.html` files), and place ReDoS, quadratic-time, and deep-nesting regression tests in `test/specs/redos/` (`.cjs` generators are only for `test/specs/redos/`).
-5. **Spec Source-of-Truth & `shouldFail`**: For GFM, GitHub's live rendering (`/markdown` API) wins when it diverges from the frozen `0.29` GFM spec. For `pedantic: true`, follow Original `Markdown.pl` unless doing so would break long-standing `marked` pedantic behavior. Fixing `shouldFail` tests in `test/specs/commonmark/` or `test/specs/gfm/` is welcome as long as it introduces no slowdown or disproportionate complexity.
+5. **Spec Source-of-Truth & `shouldFail`**: For GFM (`gfm: true`), GitHub's live rendering (`/markdown` API) wins when it diverges from the frozen `0.29` GFM spec: usually follow **GFM Readme** (`gfm-readme`, `mode: "markdown"`), though some features match **GFM Comment** (`gfm-comment`, `mode: "gfm"`), such as task lists (and `breaks: true`). For `pedantic: true`, follow Original `Markdown.pl` unless doing so would break long-standing `marked` pedantic behavior. Fixing `shouldFail` tests in `test/specs/commonmark/` or `test/specs/gfm/` is welcome as long as it introduces no slowdown or disproportionate complexity.
 6. **Running a Single Spec Test (`only: true`)**:
    To run only a specific spec test during development, add `only: true` to the YAML front-matter of the `.md` file:
 
@@ -188,5 +188,5 @@ To run a single test during development:
    - Query parameters (must be URL-encoded):
      - `text`: Markdown source string to parse.
      - `options`: JSON object string of Marked options (e.g. `{"gfm":true}`).
-     - `version`: Any Marked version, typically set to the latest release (e.g., `18.1.2`), or `master`. To compare with reference parsers, set to `commonmark`, `gfm-comment`, or `gfm-readme`.
+     - `version`: Any Marked version, typically set to the latest release (e.g., `18.1.2`), or `master`. To compare with reference parsers, set to `commonmark`, `gfm-readme` (usually used for `gfm: true`), or `gfm-comment` (used for `breaks: true` and features like task lists).
      - `outputType`: Display format on the demo page; use `html` to show the output HTML source text or `preview` to show the rendered HTML.

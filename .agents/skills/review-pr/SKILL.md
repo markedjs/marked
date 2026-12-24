@@ -177,7 +177,7 @@ Review the reference checks reported by [check-spec-outputs.mjs](./scripts/check
 - **CommonMark tests** (`gfm: false`, non-pedantic): expected `.html` MUST match `commonmark` output.
 - **GFM tests** (`gfm: true` or default, non-pedantic): expected `.html` MUST match GitHub's GFM output (`gh api /markdown`).
   - Distinguish real spec mismatches from GitHub web-UI post-processing wrappers (`rel="nofollow"`, `<markdown-accessiblity-table>`, `role="table"`, `class="contains-task-list"`, `class="task-list-item"`, `aria-label`, or HTML tag sanitization such as stripping `<script>`).
-  - Note: Marked's default mode (`gfm: true`, `breaks: false`) follows **GFM Readme** (`gfm-readme`, GitHub `/markdown` API `mode: "markdown"`). **GFM Comment** (`gfm-comment`, GitHub `/markdown` API `mode: "gfm"`) applies when `breaks: true` is set. Override with `--gfm-mode` (accepts `markdown` / `gfm-readme` or `gfm` / `gfm-comment`) if needed.
+  - Note: Marked's default mode (`gfm: true`, `breaks: false`) usually follows **GFM Readme** (`gfm-readme`, GitHub `/markdown` API `mode: "markdown"`), though some features match **GFM Comment** (`gfm-comment`, GitHub `/markdown` API `mode: "gfm"`), such as task lists (as well as `breaks: true`). Override with `--gfm-mode` (accepts `markdown` / `gfm-readme` or `gfm` / `gfm-comment`) when checking those cases.
 - **Pedantic tests** (`pedantic: true` or `test/specs/original/`): expected `.html` MUST match Original `Markdown.pl` output (via Daring Fireball Dingus; note that Daring Fireball's WAF may return HTTP 403 on inputs containing certain HTML tags/attributes).
 - **Unit tests**: if `test/unit/*.test.js` asserts rendered HTML strings for markdown inputs, spot-check those inputs against the corresponding reference parser.
 - **Network failures**: if GitHub API or Daring Fireball is unreachable, report the check explicitly as **unverified / blocked**, never as passing.
@@ -283,7 +283,7 @@ Present a concise Markdown report in chat with these sections in order, with **S
    - No unnecessary new unit test files (`test/unit/` — unit tests should be added to existing files unless a new file is strictly necessary)
    - No duplicate CommonMark / GFM tests
    - CommonMark output compliance
-   - GFM output compliance (GFM Readme by default; GFM Comment when `breaks: true`)
+   - GFM output compliance (usually GFM Readme for `gfm: true`; GFM Comment for `breaks: true` and features like task lists)
    - Pedantic (`Markdown.pl`) output compliance
    - `npm run bench` parity vs `master` (default, plus `--gfm` / `--pedantic` / `--breaks` when applicable)
    - Bundled npm code size vs `master` (`lib/marked.esm.js`, `lib/marked.umd.js`, `npm pack`)
