@@ -324,7 +324,9 @@ function handleVersionChange() {
 function handleClearClick() {
   $markdownElem.value = '';
   $markedVerElem.value = latestVersion;
-  handleVersionChange();
+  clearTimeout(debounceInputDirty);
+  inputDirty = false;
+  $versionStatusElem.textContent = releaseListStatus;
   setDefaultOptions();
 }
 

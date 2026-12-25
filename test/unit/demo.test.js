@@ -256,6 +256,33 @@ describe('demo', () => {
       assert.equal(requests[2].options.gfm, true);
     });
 
+    it('waits for Clear defaults when polling runs before the Worker replies', async() => {
+      const requests = [];
+      const { elements, workers, timeouts, poll } = await loadDemo({
+        search: '?text=Hello&version=gfm-readme&options={"gfm":false}',
+        onPost: worker => requests.push(worker.request),
+      });
+      const [worker] = workers;
+      worker.reply({ parsed: 'Initial preview' });
+      elements['#markdown'].value = 'Edited';
+      elements['#markdown'].input();
+      const debounce = timeouts.findLast(t => t.delay === 500);
+
+      elements['#clear'].click();
+      poll();
+      assert.equal(debounce.cleared, true);
+      assert.deepEqual(requests.map(request => request.task), ['parse', 'defaults']);
+
+      worker.reply({ defaults: { gfm: true } });
+      await nextTurn();
+
+      assert.equal(workers.length, 1);
+      assert.ok(!worker.terminated);
+      assert.deepEqual(requests.map(request => request.task), ['parse', 'defaults', 'parse']);
+      assert.equal(requests[2].markdown, '');
+      assert.equal(requests[2].options.gfm, true);
+    });
+
     it('keeps options edited while Clear is loading defaults', async() => {
       const { elements, workers: [worker], poll } = await loadDemo();
       worker.reply({ parsed: 'Initial preview' });
