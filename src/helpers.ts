@@ -58,14 +58,20 @@ export function cleanUrl(href: string) {
   return href;
 }
 
-export function splitCells(tableRow: string, count?: number) {
+function splitEscapedCells(tableRow: string) {
   // Only pipes preceded by an even number of backslashes separate cells.
   const row = tableRow.replace(other.findPipe, (match, offset, str) => {
     let start = offset;
     while (str[start - 1] === '\\') start--;
     return (offset - start) % 2 ? '|' : ' |';
   });
-  const cells = row.split(other.splitPipe);
+  return row.split(other.splitPipe);
+}
+
+export function splitCells(tableRow: string, count?: number) {
+  // Without a backslash directly before a pipe, every pipe separates cells.
+  const checkEscapes = tableRow.includes('\\|');
+  const cells = checkEscapes ? splitEscapedCells(tableRow) : tableRow.split('|');
 
   // First/last cell in a row cannot be empty if it has no leading/trailing pipe
   if (!other.tableContent.test(cells[0])) {
@@ -92,7 +98,8 @@ export function splitCells(tableRow: string, count?: number) {
     while (!other.tableContent.test(cell[end - 1])) {
       end--;
     }
-    cells[i] = cell.slice(start, end).replace(other.slashPipe, '|');
+    const text = cell.slice(start, end);
+    cells[i] = checkEscapes ? text.replace(other.slashPipe, '|') : text;
   }
   return cells;
 }
@@ -130,17 +137,27 @@ export function trimTrailingSpaceTabNewline(str: string) {
 }
 
 export function trimTrailingBlankLines(str: string) {
-  const lines = str.split('\n');
-  let end = lines.length - 1;
-  while (end >= 0 && other.blankLine.test(lines[end])) {
+  // Scan back over trailing spaces, tabs and newlines rather than splitting
+  // the whole block into lines. Only spaces and tabs make a line blank.
+  let end = str.length;
+  while (end > 0) {
+    const c = str.charCodeAt(end - 1);
+    if (c !== 32 && c !== 9 && c !== 10) {
+      break;
+    }
     end--;
   }
-  if (lines.length - end <= 2) {
-    // we want to keep single trailing blank lines
+
+  const firstNewline = str.indexOf('\n', end);
+  if (firstNewline === -1) {
     return str;
   }
-
-  return lines.slice(0, end + 1).join('\n');
+  if (end === 0) {
+    // every line is blank
+    return '';
+  }
+  // we want to keep single trailing blank lines
+  return str.indexOf('\n', firstNewline + 1) === -1 ? str : str.slice(0, firstNewline);
 }
 
 /**

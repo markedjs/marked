@@ -256,6 +256,33 @@ describe('demo', () => {
       assert.equal(requests[2].options.gfm, true);
     });
 
+    it('waits for Clear defaults when polling runs before the Worker replies', async() => {
+      const requests = [];
+      const { elements, workers, timeouts, poll } = await loadDemo({
+        search: '?text=Hello&version=gfm-readme&options={"gfm":false}',
+        onPost: worker => requests.push(worker.request),
+      });
+      const [worker] = workers;
+      worker.reply({ parsed: 'Initial preview' });
+      elements['#markdown'].value = 'Edited';
+      elements['#markdown'].input();
+      const debounce = timeouts.findLast(t => t.delay === 500);
+
+      elements['#clear'].click();
+      poll();
+      assert.equal(debounce.cleared, true);
+      assert.deepEqual(requests.map(request => request.task), ['parse', 'defaults']);
+
+      worker.reply({ defaults: { gfm: true } });
+      await nextTurn();
+
+      assert.equal(workers.length, 1);
+      assert.ok(!worker.terminated);
+      assert.deepEqual(requests.map(request => request.task), ['parse', 'defaults', 'parse']);
+      assert.equal(requests[2].markdown, '');
+      assert.equal(requests[2].options.gfm, true);
+    });
+
     it('keeps options edited while Clear is loading defaults', async() => {
       const { elements, workers: [worker], poll } = await loadDemo();
       worker.reply({ parsed: 'Initial preview' });
@@ -344,6 +371,26 @@ describe('demo', () => {
       workers[1].reply({ parsed: 'Recovered' });
       assert.equal(elements['#html'].value, 'Recovered');
       assert.ok(!elements['#html'].classList.contains('error'));
+    });
+
+    it('renders parser and Worker errors as plain text in the preview iframe', async() => {
+      const body = { innerHTML: '', textContent: '' };
+      const { elements, workers, poll } = await loadDemo();
+      elements['#preview iframe'].contentDocument = { body };
+
+      workers[0].reply({ error: true, parsed: 'Error: <a href="https://example.com">blocked</a>', lexed: '' });
+      assert.equal(body.textContent, 'Error: <a href="https://example.com">blocked</a>');
+      assert.equal(body.innerHTML, '');
+
+      workers[0].onerror(new Error('Unexpected <token>'));
+      assert.equal(body.textContent, 'Unexpected <token>');
+      assert.equal(body.innerHTML, '');
+
+      elements['#markedVersion'].value = 'master';
+      elements['#markedVersion'].change();
+      poll();
+      workers[1].reply({ parsed: '<p>Recovered</p>', lexed: '' });
+      assert.equal(body.innerHTML, '<p>Recovered</p>');
     });
   });
 
