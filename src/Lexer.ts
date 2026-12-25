@@ -159,6 +159,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       // holding it; carried over, it would stop every later block's text from
       // being escaped
       this.state.inRawBlock = false;
+      // likewise, an inline <a> left open would stop every later block's urls
+      // from being autolinked
+      this.state.inLink = false;
       this.inlineTokens(next.src, next.tokens);
     }
     this.inlineQueue = [];
