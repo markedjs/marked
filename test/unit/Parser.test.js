@@ -602,4 +602,45 @@ describe('Parser', () => {
       /Token with "toString" type was not found\./,
     );
   });
+
+  it('honors Renderer.prototype and TextRenderer.prototype overrides past flattened inline depth', () => {
+    const origEm = Renderer.prototype.em;
+    const origTextEm = TextRenderer.prototype.em;
+    Renderer.prototype.em = function({ tokens }) {
+      return `<i>${this.parser.parseInline(tokens)}</i>`;
+    };
+    TextRenderer.prototype.em = function({ tokens }) {
+      return `[${this.parser.parseInline(tokens, this)}]`;
+    };
+    try {
+      let nested = [{ type: 'text', text: 'b' }];
+      for (let i = 0; i < 25; i++) {
+        nested = [{ type: 'em', text: 'b', tokens: nested }];
+      }
+      const parser = new Parser();
+      assert.strictEqual(parser.parseInline(nested), '<i>'.repeat(25) + 'b' + '</i>'.repeat(25));
+      assert.strictEqual(
+        parser.parseInline(nested, parser.textRenderer),
+        '['.repeat(25) + 'b' + ']'.repeat(25),
+      );
+    } finally {
+      Renderer.prototype.em = origEm;
+      TextRenderer.prototype.em = origTextEm;
+    }
+  });
+
+  it('keeps opening tags balanced on unknown tokens under silent: true past flattened inline depth', () => {
+    let nested = [{ type: 'unknown', raw: '' }];
+    for (let i = 0; i < 20; i++) {
+      nested = [{ type: 'em', text: '', tokens: nested }];
+    }
+    const origErr = console.error;
+    console.error = () => {};
+    try {
+      const html = new Parser({ silent: true }).parseInline(nested);
+      assert.strictEqual(html, '<em>'.repeat(20) + '</em>'.repeat(20));
+    } finally {
+      console.error = origErr;
+    }
+  });
 });

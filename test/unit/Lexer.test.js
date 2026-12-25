@@ -2663,6 +2663,135 @@ paragraph
 
       assert.deepEqual(tokensA, tokensB);
     });
+    it('should preserve custom tokenizer wrappers, Lexer.prototype.inlineTokens overrides, and extension linkParenPossible on deep emphasis', () => {
+      const seen = [];
+      const customMarked = new Marked();
+      customMarked.use({
+        tokenizer: {
+          emStrong(src, maskedSrc, prevChar) {
+            const tok = Tokenizer.prototype.emStrong.call(this, src, maskedSrc, prevChar);
+            if (tok) {
+              seen.push({ rawLen: tok.raw.length, tokensLen: tok.tokens.length });
+            }
+            return tok;
+          },
+          del(src, maskedSrc, prevChar) {
+            const tok = Tokenizer.prototype.del.call(this, src, maskedSrc, prevChar);
+            if (tok) {
+              seen.push({ rawLen: tok.raw.length, tokensLen: tok.tokens.length });
+            }
+            return tok;
+          },
+        },
+      });
+      customMarked.parse(`${'*a '.repeat(25)}b${' c*'.repeat(25)}`);
+      assert.strictEqual(seen.length, 25);
+      assert.ok(seen.every((entry) => entry.tokensLen > 0));
+      assert.ok(seen[0].rawLen < seen.at(-1).rawLen);
+
+      let skippedFirst = false;
+      const rejectMarked = new Marked();
+      rejectMarked.use({
+        tokenizer: {
+          emStrong(src, maskedSrc, prevChar) {
+            const tok = Tokenizer.prototype.emStrong.call(this, src, maskedSrc, prevChar);
+            if (tok && !skippedFirst) {
+              skippedFirst = true;
+              return false;
+            }
+            return tok;
+          },
+        },
+      });
+      const rejectedOut = rejectMarked.parse(`${'*a '.repeat(20)}b${' c*'.repeat(20)} *later*`);
+      assert.ok(rejectedOut.trim().endsWith('<em>later</em></p>'));
+
+      let calls = 0;
+      const origInlineTokens = Lexer.prototype.inlineTokens;
+      Lexer.prototype.inlineTokens = function(src, tokens) {
+        calls++;
+        return origInlineTokens.call(this, src, tokens);
+      };
+      try {
+        new Marked().parse(`${'*a '.repeat(25)}b${' c*'.repeat(25)}`);
+      } finally {
+        Lexer.prototype.inlineTokens = origInlineTokens;
+      }
+      assert.strictEqual(calls, 26);
+
+      let probeState;
+      const extMarked = new Marked();
+      extMarked.use({
+        extensions: [{
+          name: 'probe',
+          level: 'inline',
+          start(src) {
+            return src.indexOf('!PROBE');
+          },
+          tokenizer(src) {
+            if (src.startsWith('!PROBE')) {
+              probeState = this.lexer.state.linkParenPossible;
+              return { type: 'probe', raw: '!PROBE', text: 'OK' };
+            }
+          },
+          renderer(tok) {
+            return tok.text;
+          },
+        }],
+      });
+      const extOut = extMarked.parse(`${'*a '.repeat(40)}b${' c*'.repeat(40)}!PROBE [x](y)`);
+      assert.strictEqual(probeState, true);
+      assert.ok(extOut.includes('OK <a href="y">x</a>'));
+    });
+    it('should match short/master output at FLAT_INLINE_LENGTH across reflinks, orphan skips, negative deltas, hooks, and pedantic mode', () => {
+      const reflinkCase = '[x y*]: /url\n\n*a *b [x y*][c* d]';
+      const pad = 'z'.repeat(520) + ' ';
+      assert.strictEqual(
+        new Marked().parse(`[x y*]: /url\n\n${pad}*a *b [x y*][c* d]`).replace(pad, ''),
+        new Marked().parse(reflinkCase),
+      );
+
+      for (const [body, options] of [
+        ['*a *b *c *d *e *y __z *w __ p*', {}],
+        ['a*b **b **b **b x*y__a *b__c*', {}],
+        ['!****! a**b c** ~x *p y~ *q *r *s *t u**** !****! **u v** **w z** e****', {}],
+        ['**_*a* *a *a**d', { pedantic: true }],
+      ]) {
+        const p511 = 'z'.repeat(511 - body.length - 1) + ' ';
+        const p512 = 'z'.repeat(512 - body.length - 1) + ' ';
+        assert.strictEqual(
+          new Marked(options).parse(p512 + body).replace(p512, ''),
+          new Marked(options).parse(p511 + body).replace(p511, ''),
+        );
+      }
+
+      const hookMarked = new Marked();
+      hookMarked.use({
+        hooks: {
+          emStrongMask(src) {
+            return src.startsWith('e ') ? src.replace('g*', 'g+') : src;
+          },
+        },
+      });
+      const hookBody = '*a *b *c *d *e *f g* *x y* h* i* j* k* l*';
+      assert.strictEqual(
+        hookMarked.parse(`${pad}${hookBody}`).replace(pad, ''),
+        hookMarked.parse(hookBody),
+      );
+
+      const customRender = new Marked();
+      customRender.use({
+        renderer: {
+          em({ tokens }) {
+            return `<i>${this.parser.parseInline(tokens)}</i>`;
+          },
+        },
+      });
+      assert.strictEqual(
+        customRender.parse(`${'*a '.repeat(25)}b${' c*'.repeat(25)}`),
+        `<p>${'<i>a '.repeat(25)}b${' c</i>'.repeat(25)}</p>\n`,
+      );
+    });
   });
 
   describe('inline tag closer hints', () => {
