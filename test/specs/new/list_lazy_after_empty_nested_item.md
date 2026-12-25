@@ -465,3 +465,118 @@ not in the list
   text
   *
 not in the list
+
+* [a1]: /u)x
+  ===
+  *
+not in the list
+
+- [a2]: /u(x
+  ===
+  -
+not in the list
+
+* [a3]: /u)x "t"
+  ===
+  *
+not in the list
+
+- [a4]: /u
+  [b4]: /u)x
+  ===
+  -
+not in the list
+
+* [a5]: /u((x))
+  ===
+  *
+lazy line in the list
+
+- [a6]: /u\)x
+  ===
+  *
+lazy line in the list
+
+* [a7]: </u)x> "t"
+  ===
+  *
+lazy line in the list
+
+- [a8]: /u
+  [b8]: /u(x)
+  ===
+  *
+lazy line in the list
+
+* a | b
+  ---|---
+  *
+not in the list
+
+- a | b
+  ---|---
+  1 | 2
+  *
+not in the list
+
+* text
+  a | b
+  ---|---
+  *
+not in the list
+
+- > a | b
+  > ---|---
+  > *
+not in the list
+
+* a | b
+  *
+lazy line in the list
+
+- a | b
+  ---|---|---
+  *
+lazy line in the list
+
+* a | b
+  ---|---
+
+  text
+  *
+lazy line in the list
+
+- a
+| --- |
+  *
+lazy line in the list
+
+* > quote
+  >  
+not in the list
+
+- - text
+    -
+  --
+not in the list
+
+* [a9]: b c
+  [b9]:
+  :---:
+  *
+lazy line in the list
+
+- text
+  *	text
+     2.
+--- | ---
+
+* text
+  -	:---:
+	1.	
+not in the list
+
+- - -	- *
+        --
+    --
+  lazy line in the list

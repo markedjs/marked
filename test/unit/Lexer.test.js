@@ -881,14 +881,87 @@ a | b
   });
 
   describe('list', () => {
-    it('ends with a custom def rule that can match an empty string', () => {
+    it('keeps a lazy line if a custom def rule fails without its own tokenizer', () => {
       const tokenizer = new Tokenizer();
       tokenizer.def = () => undefined;
       const lexer = new Lexer({ tokenizer });
       const rules = tokenizer.rules;
       tokenizer.rules = { ...rules, block: { ...rules.block, def: /^(?:%def\n)?/ } };
-      const tokens = lexer.lex('- text\n  --\nnot in the list');
-      assert.deepStrictEqual(tokens.map(token => token.type), ['list', 'paragraph']);
+      const tokens = lexer.lex('- text\n  --\nlazy line in the list');
+      assert.deepStrictEqual(tokens.map(token => token.type), ['list']);
+    });
+
+    it('does not run custom tokenizers or keep links while looking for the end of an item', () => {
+      const lex = (src) => {
+        const seen = [];
+        const tokenizer = new Tokenizer();
+        tokenizer.def = function(src) {
+          const token = Tokenizer.prototype.def.call(this, src);
+          if (token) seen.push(token.raw);
+          return token;
+        };
+        const lexer = new Lexer({ tokenizer });
+        const tokens = lexer.lex(src);
+        return { seen, links: Object.keys(tokens.links), types: tokens.map(token => token.type) };
+      };
+      assert.deepStrictEqual(lex('- [a]: /u\n\n  text\n  - *\nnot in the list'), {
+        seen: ['[a]: /u'],
+        links: ['a'],
+        types: ['list', 'paragraph'],
+      });
+    });
+
+    it('finds the end of an item after a deeply nested list with empty items', () => {
+      let src = '';
+      for (let i = 0; i < 10; i++) src += '  '.repeat(i) + '- a\n';
+      for (let i = 10; i > 0; i--) src += '  '.repeat(i) + '-\n' + '  '.repeat(i - 1) + 'x\n';
+      const tokens = new Lexer().lex(src + '\n- a\n  - b\n  -\nafter');
+      assert.deepStrictEqual(tokens.map(token => token.type), ['list', 'paragraph', 'space', 'list', 'paragraph']);
+    });
+
+    it('finds the end of an item each time a lexer is reused', () => {
+      const lexer = new Lexer();
+      for (let i = 0; i < 3000; i++) {
+        lexer.tokens.length = 0;
+        const tokens = lexer.lex('- a\n  - b\n  -\nx');
+        assert.deepStrictEqual(tokens.map(token => token.type), ['list', 'paragraph']);
+      }
+    });
+
+    it('looks ahead at most as much text as the source has, plus a constant', () => {
+      const { blockTokens } = Lexer.prototype;
+      // A container extension lexes its text again at every level
+      const box = function(src) {
+        const cap = /^\[box\n([\s\S]*)\nbox\]/.exec(src);
+        if (cap) return { type: 'box', raw: cap[0], tokens: this.lexer.blockTokens(cap[1], []) };
+      };
+      const slow = '* a\n' + '  b\n'.repeat(1000) + '\n  c\n  *\nb\n'.repeat(250);
+      let nested = '';
+      for (let i = 0; i < 40; i++) nested += '  '.repeat(i) + '- a\n';
+      for (let i = 40; i > 0; i--) nested += '  '.repeat(i) + '-\n' + '  '.repeat(i - 1) + 'x\n';
+      const sources = [
+        '* a\n' + '  *\nb\n'.repeat(5000),
+        nested,
+        '-\n    ' + '* \t'.repeat(200) + 'a\n' + '    b\n'.repeat(2000) + '  -\nx',
+        '-\n    ' + '* \t'.repeat(200) + 'a\n' + '    b\n'.repeat(2000) + '    | --- |\n  -\nx',
+        '- '.repeat(300) + 'z\n\np\n\n' + slow,
+        '> '.repeat(300) + 'z\n\np\n\n' + slow,
+        '[box\n'.repeat(50) + slow + '\nbox]'.repeat(50),
+      ];
+      for (const src of sources) {
+        let ahead = 0;
+        Lexer.prototype.blockTokens = function(text, ...args) {
+          if (this.state.lookaheadDepth) ahead += text.length;
+          return blockTokens.call(this, text, ...args);
+        };
+        try {
+          new Lexer({ gfm: true, extensions: { block: [box] } }).lex(src);
+        } finally {
+          Lexer.prototype.blockTokens = blockTokens;
+        }
+        // Lookaheads nest two deep, and in each the call that uses up the limit can go over it by its own length
+        assert.ok(ahead <= src.length + 20000 + 2 * src.length, `looked ahead ${ahead} characters for ${src.length}`);
+      }
     });
 
     it('uses a custom fences rule to find the paragraph a lazy line continues', () => {

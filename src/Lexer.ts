@@ -144,6 +144,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     rejectedTable?: string;
     /** Remaining src length at the start of a GFM table that rejected lheading. */
     lheadingTableStop?: number;
+    /**
+     * How much list item text may still be lexed ahead to see where an item ends.
+     * Set once per document, since nested text is lexed again at every level.
+     * A lookahead stops when it is used up.
+     */
+    lookahead: number;
+    /** How many lookaheads this lexer is nested in */
+    lookaheadDepth: number;
     /** the last block token lexed in the current block run, so a tokenizer can check the token before it */
     lastToken?: Token;
   };
@@ -181,6 +189,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       linkParenPossible: true,
       top: true,
       inBlockquote: false,
+      lookahead: 20000,
+      lookaheadDepth: 0,
     };
 
     const rules = {
@@ -256,6 +266,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       src = src.replace(other.carriageReturn, '\n');
     }
 
+    this.state.lookahead = src.length + 20000;
     this.blockTokens(src, this.tokens);
 
     for (let i = 0; i < this.inlineQueue.length; i++) {
@@ -282,6 +293,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   blockTokens(src: string, tokens: Token[] = [], lastParagraphClipped = false) {
     const tokenizer = this.tokenizer;
     tokenizer.lexer = this;
+    if (this.state.lookaheadDepth) {
+      this.state.lookahead -= src.length;
+      if (this.state.lookahead < 0) {
+        throw new Error('Out of lookahead'); // Caught by the list that looks ahead
+      }
+    }
     // list items and block quotes lex their contents with a nested call, so
     // restore the outer last token when it returns
     const outerLastToken = this.state.lastToken;
