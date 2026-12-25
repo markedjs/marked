@@ -137,17 +137,27 @@ export function trimTrailingSpaceTabNewline(str: string) {
 }
 
 export function trimTrailingBlankLines(str: string) {
-  const lines = str.split('\n');
-  let end = lines.length - 1;
-  while (end >= 0 && other.blankLine.test(lines[end])) {
+  // Scan back over trailing spaces, tabs and newlines rather than splitting
+  // the whole block into lines. Only spaces and tabs make a line blank.
+  let end = str.length;
+  while (end > 0) {
+    const c = str.charCodeAt(end - 1);
+    if (c !== 32 && c !== 9 && c !== 10) {
+      break;
+    }
     end--;
   }
-  if (lines.length - end <= 2) {
-    // we want to keep single trailing blank lines
+
+  const firstNewline = str.indexOf('\n', end);
+  if (firstNewline === -1) {
     return str;
   }
-
-  return lines.slice(0, end + 1).join('\n');
+  if (end === 0) {
+    // every line is blank
+    return '';
+  }
+  // we want to keep single trailing blank lines
+  return str.indexOf('\n', firstNewline + 1) === -1 ? str : str.slice(0, firstNewline);
 }
 
 /**
