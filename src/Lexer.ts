@@ -7,6 +7,7 @@ import {
   cachedLastPossibleDelCloserIndex,
   cachedLastPossibleEmStrongCloserIndex,
   endInlineCloserScan,
+  findBacktickRun,
   hasPossibleTagCloser,
   normalizeLabel,
 } from './helpers.ts';
@@ -912,15 +913,31 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // unicode punctuation, so an escaped astral character is 3 code units.
     // A backslash inside a code span is literal, not an escape. Mask the
     // backticks inside the span instead, so blockSkip still skips all of it.
-    maskedSrc = maskedSrc.replace(this.tokenizer.rules.inline.anyPunctuationOutsideCode, (match0, code, punct) => {
+    let retrySrc = src;
+    maskedSrc = maskedSrc.replace(this.tokenizer.rules.inline.anyPunctuationOutsideCode, (match0, code, punct, offset) => {
       if (punct) {
         return '+'.repeat(match0.length);
       }
       if (code) {
         return code + match0.slice(code.length, -code.length).replaceAll('`', '+') + code;
       }
+      // This run opens no code span. In a link text, mask it if it is literal
+      // text for sure, which is when no other run has its length.
+      const { length } = match0;
+      if (!this.options.pedantic
+        && src.lastIndexOf('[', offset) > src.lastIndexOf(']', offset)
+        && other.linkTextRest.test(src.slice(offset))
+        && findBacktickRun(src, length, findBacktickRun(src, length) + length) === -1) {
+        retrySrc = retrySrc.slice(0, offset) + '+'.repeat(length) + retrySrc.slice(offset + length);
+      }
       return match0;
     });
+
+    // reflinkSearch and blockSkip do not match a link text with a literal
+    // backtick, so start again now that those are masked.
+    if (retrySrc !== src) {
+      return this.#maskSrc(retrySrc, tagCloserFrame);
+    }
 
     // Mask out other blocks
     maskedSrc = this.#maskBlocks(maskedSrc, src, tagCloserFrame);

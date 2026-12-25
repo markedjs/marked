@@ -2,6 +2,7 @@ import { _defaults } from './defaults.ts';
 import {
   rtrim,
   splitCells,
+  findBacktickRun,
   findClosingBracket,
   findAutolinkEnd,
   expandTabs,
@@ -17,7 +18,7 @@ import {
   activeTagCloserHintFrame,
   hasPossibleTagCloser,
 } from './helpers.ts';
-import { getParagraphRule, inline, type Rules } from './rules.ts';
+import { getParagraphRule, inline, linkTail, reflinkTail, type Rules } from './rules.ts';
 import type { _Lexer } from './Lexer.ts';
 import type { Links, Tokens, Token } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
@@ -26,6 +27,7 @@ import type { MarkedOptions } from './MarkedOptions.ts';
 // in CommonMark mode (which aliases `inline.normal`) bypass the closer guards.
 export const defaultInlineTag = inline.normal.tag;
 export const defaultInlineAutolink = inline.normal.autolink;
+const defaultLinkTails = new Map([[inline.normal.link, linkTail], [inline.normal.reflink, reflinkTail]]);
 
 /**
  * Remove the bracket escapes that the label match consumed, but leave code
@@ -218,6 +220,54 @@ function skipNestedMarkers(line: string, hr: RegExp, rules: Rules) {
     block = block.slice(marker[0].length);
   }
   return block;
+}
+
+/**
+ * Find the `]` that ends the link text starting at `start`, or -1 if there is
+ * none. A backtick run opens a code span only when a run of the same length
+ * follows. Gives up at a `<`, because a tag can hold brackets and backticks too.
+ */
+function findLinkTextEnd(src: string, start: number): number {
+  let depth = 0;
+  for (let i = start; i < src.length; i++) {
+    const char = src[i];
+    if (char === '\\') {
+      i++;
+    } else if (char === '`') {
+      const runStart = i;
+      while (src[i + 1] === '`') i++;
+      const length = i + 1 - runStart;
+      const closer = findBacktickRun(src, length, i + 1);
+      if (closer !== -1) i = closer + length - 1;
+    } else if (char === '[') {
+      // The label rules stop at two levels too, and without a limit a series of
+      // unclosed brackets would scan the rest of the source each time.
+      if (++depth > 2) return -1;
+    } else if (char === ']') {
+      if (--depth < 0) return i;
+    } else if (char === '<') {
+      return -1;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Match a link rule. A regex cannot tell whether a backtick run is literal text
+ * or opens a code span, so when a default rule does not match a link text with
+ * backticks, find the end of the text first and match only what follows it.
+ */
+function execLinkRule(rule: RegExp, src: string): string[] | null {
+  const cap = rule.exec(src);
+  if (cap) return cap;
+  const tailRule = defaultLinkTails.get(rule);
+  const start = src[0] === '!' ? 2 : 1;
+  if (!tailRule || src[start - 1] !== '[') return null;
+  const end = findLinkTextEnd(src, start);
+  const text = src.slice(start, end);
+  if (end === -1 || !text.includes('`')) return null;
+  const tail = tailRule.exec(src.slice(end));
+  return tail && [src.slice(0, end) + tail[0], text, ...tail.slice(1)];
 }
 
 function isLabelEndInsideToken(src: string, label: string, labelStart: number, rules: Rules, tokenizer: object) {
@@ -1193,7 +1243,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     }
     const first = src.charCodeAt(0);
     if (first !== 91 && first !== 33) return; // [ or !
-    const cap = this.rules.inline.link.exec(src);
+    const cap = execLinkRule(this.rules.inline.link, src);
     if (cap) {
       const labelStart = cap[0].charAt(0) === '!' ? 2 : 1;
       if (!this.options.pedantic && isLabelEndInsideToken(src, cap[1], labelStart, this.rules, this)) {
@@ -1272,7 +1322,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const first = src.charCodeAt(0);
     if (first !== 91 && first !== 33) return; // [ or !
     let cap;
-    if ((cap = this.rules.inline.reflink.exec(src))
+    if ((cap = execLinkRule(this.rules.inline.reflink, src))
       || (cap = this.rules.inline.nolink.exec(src))) {
       const labelStart = cap[0].charAt(0) === '!' ? 2 : 1;
       if (!this.options.pedantic && isLabelEndInsideToken(src, cap[1], labelStart, this.rules, this)) {

@@ -2341,6 +2341,16 @@ paragraph
         });
       });
 
+      for (const [rule, src] of [['link', '[a ` b](/u)'], ['reflink', '[a ` b][r]']]) {
+        it(`does not match a link text with a backtick for a custom ${rule} rule`, () => {
+          const lexer = new Lexer();
+          lexer.tokens.links.r = { href: '/r', title: null };
+          assert.strictEqual(lexer.inlineTokens(src)[0].type, 'link');
+          lexer.tokenizer.rules.inline = { ...lexer.tokenizer.rules.inline, [rule]: /^(?!)/ };
+          assert.strictEqual(lexer.inlineTokens(src)[0].type, 'text');
+        });
+      }
+
       describe('codespan', () => {
         it('code', () => {
           expectInlineTokens({
