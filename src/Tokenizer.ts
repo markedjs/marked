@@ -1369,6 +1369,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       // unicode Regex counts emoji as 1 char; spread into array for proper count (used multiple times below)
       const lLength = [...match[0]].length - 1;
       let rDelim, rLength, delimTotal = lLength, midDelimTotal = 0, midOpenTotal = 0, midOpenLength = 0, otherDelimIndex = 0;
+      const innerOpens: number[] = [];
+      const canPair = (a: number, b: number) => !!((a + b) % 3 || !(a % 3 || b % 3));
       const otherDelim = delimChar === '*' ? '_' : '*';
 
       // Rules 9-10 count the whole run, and also apply when the opener could
@@ -1409,8 +1411,29 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
         if (match[3] || match[4]) { // found another Left Delim
           delimTotal += rLength;
+          innerOpens.push(rLength);
           continue;
-        } else if (match[5] || match[6] || (openerCanClose && closesRun)) { // either Left or Right Delim
+        }
+
+        // A left-only run inside this span can only be closed by a later
+        // delimiter. A both left- and right-flanking delimiter can't close it
+        // when rules 9-10 forbid the pair, so that run stays literal and must
+        // not hold back this delimiter from closing the span, as in `**a *b@**.`.
+        const bothFlanking = !!(match[5] || match[6]);
+        if (innerOpens.length && !this.options.pedantic) {
+          if (bothFlanking) {
+            while (innerOpens.length && !canPair(innerOpens[innerOpens.length - 1], rLength)) {
+              delimTotal -= innerOpens.pop()!;
+            }
+          } else if (match[1] || match[2]) {
+            let remaining = rLength;
+            while (innerOpens.length && remaining > 0) {
+              remaining -= innerOpens.pop()!;
+            }
+          }
+        }
+
+        if (match[5] || match[6] || (openerCanClose && closesRun)) { // either Left or Right Delim
           if (runLength % 3 && !((runLength + rLength) % 3)) { // CommonMark Emphasis Rules 9-10
             if (midRun && (match[5] || match[6])) {
               // A delimiter that can also open and cannot close this run
