@@ -595,10 +595,13 @@ async function messageWorker(message) {
           break;
         }
       }
-      clearTimeout(checkChangeTimeout);
-      delayTime = 10;
       pending.resolve(e.data);
-      checkForChanges();
+      // Startup waits for both defaults and sample Markdown before starting the poll.
+      if (checkChangeTimeout !== null) {
+        clearTimeout(checkChangeTimeout);
+        delayTime = 10;
+        checkForChanges();
+      }
     };
     worker.onerror = worker.onmessageerror = (err) => {
       if (markedWorker !== worker) {
