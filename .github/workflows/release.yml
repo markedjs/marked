@@ -1,0 +1,38 @@
+name: "Release"
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  Release:
+    if: github.event.repository.fork == false && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+        with:
+          ref: master
+          fetch-depth: 0
+      - name: Fast-forward release to master ⏩
+        id: ff
+        run: |
+          git fetch origin release
+          BEFORE_SHA=$(git rev-parse origin/release)
+          MASTER_SHA=$(git rev-parse HEAD)
+          if [ "$BEFORE_SHA" = "$MASTER_SHA" ]; then
+            echo "release is already up to date with master"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git checkout -B release origin/release
+          git merge --ff-only "$MASTER_SHA"
+          git push origin release
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+      - name: Trigger Tests and Release workflow 🚀
+        if: steps.ff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run tests.yml --ref release
