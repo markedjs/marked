@@ -644,17 +644,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (firstChar === '*' || firstChar === '_') {
         const pos = maskedSrc.length - src.length;
         const lastCloser = cachedLastPossibleEmStrongCloserIndex(this.tokenizer, maskedSrc, firstChar);
-        if (lastCloser <= pos) {
-          // No closer lies ahead, so the whole run is literal text.
-          let runEnd = 1;
-          while (runEnd < src.length && src.charCodeAt(runEnd) === firstChar.charCodeAt(0)) runEnd++;
-          this.#pushLiteralText(tokens, src.substring(0, runEnd));
-          src = src.substring(runEnd);
-          prevChar = firstChar;
-          keepPrevChar = true;
-          continue;
-        } else if (pos >= surplusCheckedUntil) {
-          // A delimiter run with a closer somewhere ahead. A run of `runEnd`
+        if (lastCloser <= pos || pos >= surplusCheckedUntil) {
+          // When a delimiter run has a closer somewhere ahead, its `runEnd`
           // openers can be paired by at most the closing delimiters that follow
           // it; closers bind to the rightmost openers first, so when the run is
           // longer than that, its leftmost surplus delimiters cannot match and
@@ -671,10 +662,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           // keeps more delimiters, so output is unchanged.
           let emailCoversPos = false;
           if (firstChar === '_' && emails && !this.state.inLink) {
-            // A bare email autolink can begin with `_`, and tokenizer.url
-            // consumes the whole address linearly, so collapsing surplus `_`
-            // here would truncate it. Advance the shared email iterator to the
-            // first match reaching pos and leave such a run to url().
+            // A bare email can start with `_` even when no emphasis closer follows.
+            // Don't truncate it in either fast path; url() consumes it linearly.
             while (email && email.index + email[0].length <= pos) {
               email = emails.next().value;
             }
@@ -683,6 +672,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           if (!emailCoversPos) {
             let runEnd = 1;
             while (runEnd < src.length && src.charCodeAt(runEnd) === firstChar.charCodeAt(0)) runEnd++;
+            if (lastCloser <= pos) {
+              // No closer lies ahead, so the whole run is literal text.
+              this.#pushLiteralText(tokens, src.substring(0, runEnd));
+              src = src.substring(runEnd);
+              prevChar = firstChar;
+              keepPrevChar = true;
+              continue;
+            }
             surplusCheckedUntil = pos + runEnd;
             // A run of 1 can never surplus, and a run of 2 (`**strong**`)
             // already retries emStrong at most twice, so it is O(1); only runs
