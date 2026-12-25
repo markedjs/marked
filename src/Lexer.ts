@@ -1,9 +1,52 @@
-import { _Tokenizer, tokenizeText } from './Tokenizer.ts';
+import { _Tokenizer, defaultInlineAnyPunctuationOutsideCode, defaultInlineAutolink, defaultInlineTag, tokenizeText } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import { other, block, inline, getEmailRules } from './rules.ts';
-import { beginEmStrongDelCloserScan, cachedCloseableEmStrongCharsAfter, cachedLastPossibleDelCloserIndex, cachedLastPossibleEmStrongCloserIndex, endEmStrongDelCloserScan, normalizeLabel } from './helpers.ts';
+import {
+  beginInlineCloserScan,
+  cachedCloseableEmStrongCharsAfter,
+  cachedLastPossibleDelCloserIndex,
+  cachedLastPossibleEmStrongCloserIndex,
+  endInlineCloserScan,
+  findCodeCloser,
+  hasPossibleTagCloser,
+  normalizeLabel,
+} from './helpers.ts';
+import type { CodeCloserHintFrame, TagCloserHintFrame } from './helpers.ts';
 import type { Token, TokensList, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
+
+/**
+ * Mask escapes outside code spans and backticks inside them, like replacing
+ * `anyPunctuationOutsideCode`, but look for the closer of each backtick run
+ * length only until one is missing. Escaped backticks can cut many runs short,
+ * and scanning to the end of the source for each of them is quadratic.
+ */
+function maskEscapes(src: string): string {
+  const { backtickRunOrEscape } = other;
+  const unclosed = new Set<number>();
+  let masked = '';
+  let last = 0;
+  let match: RegExpExecArray | null;
+  backtickRunOrEscape.lastIndex = 0;
+  while ((match = backtickRunOrEscape.exec(src))) {
+    const start = match.index;
+    const length = match[0].length;
+    if (match[1]) {
+      masked += src.slice(last, start) + '+'.repeat(length);
+      last = start + length;
+    } else if (!unclosed.has(length)) {
+      const closer = findCodeCloser(src, start + length, length);
+      if (closer === -1) {
+        unclosed.add(length);
+      } else {
+        masked += src.slice(last, start + length) + src.slice(start + length, closer).replaceAll('`', '+');
+        last = closer;
+        backtickRunOrEscape.lastIndex = closer + length;
+      }
+    }
+  }
+  return masked + src.slice(last);
+}
 
 /**
  * Block Lexer
@@ -29,6 +72,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     lineColumn?: (remaining: number) => number;
     /** Header and delimiter rejected before paragraph tokenization. */
     rejectedTable?: string;
+    /** Remaining src length at the start of a GFM table that rejected lheading. */
+    lheadingTableStop?: number;
     /** the last block token lexed in the current block run, so a tokenizer can check the token before it */
     lastToken?: Token;
   };
@@ -36,6 +81,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   inlineQueue: { src: string, tokens: Token[] }[];
 
   tokenizer: _Tokenizer<ParserOutput, RendererOutput>;
+  #useLheadingSkip: boolean | undefined;
 
   /**
    * The token most recently appended to via #appendRaw, and whether its raw
@@ -147,6 +193,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       // holding it; carried over, it would stop every later block's text from
       // being escaped
       this.state.inRawBlock = false;
+      // likewise, an inline <a> left open would stop every later block's urls
+      // from being autolinked
+      this.state.inLink = false;
       this.inlineTokens(next.src, next.tokens);
     }
     this.inlineQueue = [];
@@ -164,10 +213,15 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // list items and block quotes lex their contents with a nested call, so
     // restore the outer last token when it returns
     const outerLastToken = this.state.lastToken;
+    // a block extension may call this from inside a list item, so leave `top`
+    // as the caller set it
+    const outerTop = this.state.top;
     if (this.options.pedantic) {
       src = src.replace(other.tabCharGlobal, '    ').replace(other.spaceLine, '');
     }
 
+    let lheadingBlocked = false;
+    let lheadingTableStop = 0;
     let srcLength = Infinity;
     let lastParagraph: Token | undefined;
     const mergeAdjacentParagraphs = this.options.gfm && !this.options.pedantic
@@ -187,6 +241,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         if (token = extTokenizer.call({ lexer: this }, src, tokens)) {
           src = src.substring(token.raw.length);
           tokens.push(token);
+          lheadingBlocked = false;
           return true;
         }
         return false;
@@ -200,13 +255,16 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         const lastToken = tokens.at(-1);
         if (token.raw.length === 1 && lastToken !== undefined) {
           // if there's a single \n as a spacer, it's terminating the last line,
-          // so move it there so that we don't get unnecessary paragraph tags
-          lastToken.raw += '\n';
+          // so move it there so that we don't get unnecessary paragraph tags.
+          // At the end of the src given to blockTokens, which includes nested
+          // block content, the single character can be a space or tab instead.
+          lastToken.raw += token.raw;
           if (lastToken === this.#lastRawToken) {
-            this.#lastRawEndsWithNewline = true;
+            this.#lastRawEndsWithNewline = token.raw === '\n';
           }
         } else {
           tokens.push(token);
+          lheadingBlocked = false;
         }
         continue;
       }
@@ -220,8 +278,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           this.#appendRaw(lastToken, token.raw);
           lastToken.text += '\n' + token.text;
           this.inlineQueue.at(-1)!.src = lastToken.text;
+          if (lheadingBlocked && token.raw.includes('\n') && other.lheadingContInterrupt.test(token.raw)) {
+            lheadingBlocked = false;
+          }
         } else {
           tokens.push(token);
+          lheadingBlocked = false;
         }
         continue;
       }
@@ -230,6 +292,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (token = this.tokenizer.fences(src)) {
         src = src.substring(token.raw.length);
         tokens.push(token);
+        lheadingBlocked = false;
         continue;
       }
 
@@ -237,6 +300,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (token = this.tokenizer.heading(src)) {
         src = src.substring(token.raw.length);
         tokens.push(token);
+        lheadingBlocked = false;
         continue;
       }
 
@@ -244,6 +308,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (token = this.tokenizer.hr(src)) {
         src = src.substring(token.raw.length);
         tokens.push(token);
+        lheadingBlocked = false;
         continue;
       }
 
@@ -251,6 +316,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (token = this.tokenizer.blockquote(src)) {
         src = src.substring(token.raw.length);
         tokens.push(token);
+        lheadingBlocked = false;
         continue;
       }
 
@@ -258,6 +324,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (token = this.tokenizer.list(src)) {
         src = src.substring(token.raw.length);
         tokens.push(token);
+        lheadingBlocked = false;
         continue;
       }
 
@@ -265,6 +332,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (token = this.tokenizer.html(src)) {
         src = src.substring(token.raw.length);
         tokens.push(token);
+        lheadingBlocked = false;
         continue;
       }
 
@@ -276,6 +344,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           this.#appendRaw(lastToken, token.raw);
           lastToken.text += '\n' + token.raw;
           this.inlineQueue.at(-1)!.src = lastToken.text;
+          if (lheadingBlocked && token.raw.includes('\n') && other.lheadingContInterrupt.test(token.raw)) {
+            lheadingBlocked = false;
+          }
         } else {
           // The first definition of a label wins, but a later one still consumes its text
           if (!this.tokens.links[token.tag]) {
@@ -285,6 +356,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             };
           }
           tokens.push(token);
+          lheadingBlocked = false;
         }
         continue;
       }
@@ -293,14 +365,28 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (token = this.tokenizer.table(src)) {
         src = src.substring(token.raw.length);
         tokens.push(token);
+        lheadingBlocked = false;
         continue;
       }
 
       // lheading
-      if (token = this.tokenizer.lheading(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
+      if (lheadingBlocked && src.length < lheadingTableStop) {
+        lheadingBlocked = false;
+        lheadingTableStop = 0;
+      }
+      if (!lheadingBlocked) {
+        if (token = this.tokenizer.lheading(src)) {
+          src = src.substring(token.raw.length);
+          tokens.push(token);
+          lheadingTableStop = 0;
+          continue;
+        }
+        if (this.state.lheadingTableStop) {
+          lheadingTableStop = this.state.lheadingTableStop;
+          this.state.lheadingTableStop = undefined;
+        } else {
+          lheadingTableStop = 0;
+        }
       }
 
       // top-level paragraph
@@ -337,12 +423,35 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         }
         lastParagraphClipped = cutSrc.length !== src.length;
         src = src.substring(token.raw.length);
+        lheadingBlocked = false;
         continue;
       }
 
       // text
       if (token = this.tokenizer.text(src)) {
         src = src.substring(token.raw.length);
+        if (src.indexOf('\n', 1) !== -1) {
+          this.#useLheadingSkip ??= !this.options.pedantic
+            && this.tokenizer.lheading === _Tokenizer.prototype.lheading
+            && this.tokenizer.space === _Tokenizer.prototype.space
+            && this.tokenizer.code === _Tokenizer.prototype.code
+            && this.tokenizer.hr === _Tokenizer.prototype.hr
+            && this.tokenizer.list === _Tokenizer.prototype.list
+            && this.tokenizer.html === _Tokenizer.prototype.html
+            && this.tokenizer.def === _Tokenizer.prototype.def
+            && this.tokenizer.table === _Tokenizer.prototype.table
+            && this.tokenizer.text === _Tokenizer.prototype.text;
+          if (this.#useLheadingSkip) {
+            if (lheadingBlocked) {
+              if (other.lheadingLineInterrupt.test(token.raw)) {
+                lheadingBlocked = false;
+              }
+            } else if (!other.lheadingStartBlocker.test(token.raw)
+              && !other.lheadingLineInterrupt.test(token.raw)) {
+              lheadingBlocked = true;
+            }
+          }
+        }
         const lastToken = tokens.at(-1);
         if (lastToken?.type === 'text') {
           this.#appendRaw(lastToken, token.raw);
@@ -361,7 +470,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
     }
 
-    this.state.top = true;
+    this.state.top = outerTop;
     // A Setext heading can consume a rejected table without calling paragraph().
     this.state.rejectedTable = undefined;
     this.state.lastToken = outerLastToken;
@@ -432,21 +541,26 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // ~ to start. Skip building it for a run without one, unless a custom
     // tokenizer or an emStrongMask hook may read it.
     const hasDelimiter = src.includes('*') || src.includes('_') || src.includes('~');
+    // Only repeated openers can reuse a closer scan.
+    const firstLt = src.indexOf('<');
+    const tagCloserFrame = firstLt !== -1 && src.indexOf('<', firstLt + 1) !== -1 ? { src, currentSrc: src } : undefined;
+    // An escape can cut a backtick run short, and only a run cut short can
+    // miss its closer again after a run of the same length already did.
+    const codeCloserFrame: CodeCloserHintFrame | undefined = src.includes('\\`') ? { currentSrc: src } : undefined;
     const hasDefaultDelimiterTokenizers = this.tokenizer.emStrong === _Tokenizer.prototype.emStrong
       && this.tokenizer.del === _Tokenizer.prototype.del;
     const maskedSrc = hasDelimiter || this.options.hooks?.emStrongMask || !hasDefaultDelimiterTokenizers
-      ? this.#maskSrc(src)
+      ? this.#maskSrc(src, codeCloserFrame !== undefined, tagCloserFrame)
       : src;
 
-    // Without a delimiter no opener can match, so nothing reads the closer scan.
-    if (!hasDelimiter) {
+    if (!hasDelimiter && !tagCloserFrame && !codeCloserFrame) {
       return this.#tokenizeInlines(src, maskedSrc, tokens, false);
     }
 
     // Collapsing an unmatched delimiter run skips the later tokenizers at its
     // first character and every inline tokenizer at the rest, so only take the
     // fast paths when no extension or override could match inside the run.
-    const canSkipUnmatchedDelimiters = hasDefaultDelimiterTokenizers
+    const canSkipUnmatchedDelimiters = hasDelimiter && hasDefaultDelimiterTokenizers
       && !this.options.extensions?.inline?.length
       && this.tokenizer.escape === _Tokenizer.prototype.escape
       && this.tokenizer.tag === _Tokenizer.prototype.tag
@@ -458,14 +572,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       && this.tokenizer.url === _Tokenizer.prototype.url
       && this.tokenizer.inlineText === _Tokenizer.prototype.inlineText;
 
-    // One scan of this maskedSrc for the last emphasis, strong, and
-    // strikethrough closers, shared by every opener in the pass. Popped
-    // when the pass ends so the source is not retained (#4099).
-    beginEmStrongDelCloserScan(this.tokenizer, maskedSrc);
+    // Share closer scans across openers in this pass and pop the frame on exit
+    // so source strings are not retained (#4099).
+    const tokenizer = this.tokenizer;
+    beginInlineCloserScan(tokenizer, hasDelimiter ? maskedSrc : undefined, tagCloserFrame, codeCloserFrame);
     try {
-      return this.#tokenizeInlines(src, maskedSrc, tokens, canSkipUnmatchedDelimiters);
+      return this.#tokenizeInlines(src, maskedSrc, tokens, canSkipUnmatchedDelimiters, tagCloserFrame, codeCloserFrame);
     } finally {
-      endEmStrongDelCloserScan(this.tokenizer);
+      endInlineCloserScan(tokenizer);
     }
   }
 
@@ -482,7 +596,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     }
   }
 
-  #tokenizeInlines(src: string, maskedSrc: string, tokens: Token[], skipUnmatchedDelimiters: boolean): Token[] {
+  #tokenizeInlines(src: string, maskedSrc: string, tokens: Token[], skipUnmatchedDelimiters: boolean, tagCloserFrame?: TagCloserHintFrame, codeCloserFrame?: CodeCloserHintFrame): Token[] {
     // Rechecking a long email local part at every inline token is quadratic
     // (#4272). Only built-in GFM rules can use the shared email boundaries.
     const emailRules = this.tokenizer.url === _Tokenizer.prototype.url
@@ -500,6 +614,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // through (an earlier span can close on the run's first delimiter).
     let surplusCheckedUntil = -1;
     while (src) {
+      if (tagCloserFrame) {
+        tagCloserFrame.currentSrc = src;
+      }
+      if (codeCloserFrame) {
+        codeCloserFrame.currentSrc = src;
+      }
       if (src.length < srcLength) {
         srcLength = src.length;
       } else {
@@ -762,36 +882,37 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * emphasis can open and close in it. A tag may also run past the first `>`,
    * as in `<a title=">">`, so mask the whole tag.
    */
-  #maskBlocks(src: string, originalSrc: string): string {
+  #maskBlocks(src: string, originalSrc: string, tagCloserFrame?: TagCloserHintFrame): string {
     const { blockSkip, tag, autolink } = this.tokenizer.rules.inline;
+    const defaultTag = tag === defaultInlineTag;
+    const defaultAutolink = autolink === defaultInlineAutolink;
+    // Masking can hide the closing `>` of an autolink ending in `\>`.
+    const hasMasks = tagCloserFrame && src !== originalSrc;
     let masked = '';
     let last = 0;
     let match: RegExpExecArray | null;
-    // Raw html and autolinks end with `>`, so none starts after the last one.
-    const lastGt = originalSrc.lastIndexOf('>');
-    let closers: number[] | undefined;
     blockSkip.lastIndex = 0;
     while ((match = blockSkip.exec(src))) {
       const start = match.index + (match[2] ? match[2].length : 0);
       let end = match.index + match[0].length;
+      const code = match.groups?.b;
+      if (code && originalSrc[end - code.length - 1] === '`') {
+        // An escape mask can shorten a backtick run, but a closing run must
+        // match the opener in the original input.
+        blockSkip.lastIndex = start + code.length;
+        continue;
+      }
       if (src.charAt(start) === '<') {
-        // blockSkip matches a lone `<` when another `<` comes before the next
-        // `>`, so html that holds a `<` is found too. A comment, processing
-        // instruction or CDATA section there needs its own closer further on;
-        // skip the check without one, so unclosed `<!--` runs stay linear.
-        if (match[0] === '<') {
-          closers ??= [originalSrc.lastIndexOf('-->'), originalSrc.lastIndexOf('?>'), originalSrc.lastIndexOf(']]>')];
-        }
-        if (start > lastGt || (closers && match[0] === '<' && (
-          (originalSrc.startsWith('<!--', start) && closers[0] < start)
-          || (originalSrc.startsWith('<?', start) && closers[1] < start)
-          || (originalSrc.startsWith('<![CDATA[', start) && closers[2] < start)))) {
+        const canBeTag = !defaultTag || !tagCloserFrame || hasPossibleTagCloser(tagCloserFrame, start);
+        const canBeAutolink = !defaultAutolink || !tagCloserFrame || match[0] !== '<'
+          || (hasMasks && (tagCloserFrame.lastGt ??= originalSrc.lastIndexOf('>')) > start);
+        if (!canBeTag && !canBeAutolink) {
           blockSkip.lastIndex = start + 1;
           continue;
         }
         // Escape placeholders must not extend an autolink past its real end.
         const rest = originalSrc.slice(start);
-        const html = tag.exec(rest) || autolink.exec(rest);
+        const html = (canBeTag && tag.exec(rest)) || (canBeAutolink && autolink.exec(rest));
         if (!html) {
           blockSkip.lastIndex = start + 1;
           continue;
@@ -809,7 +930,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * Mask links, code, html and escapes so emStrong and del do not see their
    * delimiters inside them.
    */
-  #maskSrc(src: string): string {
+  #maskSrc(src: string, hasEscapedBacktick: boolean, tagCloserFrame?: TagCloserHintFrame): string {
     // String with links masked to avoid interference with em and strong
     let maskedSrc = src;
 
@@ -844,18 +965,25 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // unicode punctuation, so an escaped astral character is 3 code units.
     // A backslash inside a code span is literal, not an escape. Mask the
     // backticks inside the span instead, so blockSkip still skips all of it.
-    maskedSrc = maskedSrc.replace(this.tokenizer.rules.inline.anyPunctuationOutsideCode, (match0, code, punct) => {
-      if (punct) {
-        return '+'.repeat(match0.length);
-      }
-      if (code) {
-        return code + match0.slice(code.length, -code.length).replaceAll('`', '+') + code;
-      }
-      return match0;
-    });
+    // Masking a reflink cannot add an escaped backtick, so the check on `src`
+    // still holds here.
+    const { anyPunctuationOutsideCode } = this.tokenizer.rules.inline;
+    if (hasEscapedBacktick && anyPunctuationOutsideCode === defaultInlineAnyPunctuationOutsideCode) {
+      maskedSrc = maskEscapes(maskedSrc);
+    } else {
+      maskedSrc = maskedSrc.replace(anyPunctuationOutsideCode, (match0, code, punct) => {
+        if (punct) {
+          return '+'.repeat(match0.length);
+        }
+        if (code) {
+          return code + match0.slice(code.length, -code.length).replaceAll('`', '+') + code;
+        }
+        return match0;
+      });
+    }
 
     // Mask out other blocks
-    maskedSrc = this.#maskBlocks(maskedSrc, src);
+    maskedSrc = this.#maskBlocks(maskedSrc, src, tagCloserFrame);
 
     // Mask out blocks from extensions
     maskedSrc = this.options.hooks?.emStrongMask?.call({ lexer: this }, maskedSrc) ?? maskedSrc;
