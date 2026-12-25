@@ -317,7 +317,7 @@ Hooks are methods that hook into some part of marked. The following hooks are av
 | `preprocess(markdown: string): string` | Process markdown before sending it to marked. |
 | `postprocess(html: string): string` | Process html after marked has finished parsing. |
 | `processAllTokens(tokens: Token[]): Token[]` | Process all tokens before walk tokens. |
-| `emStrongMask(src: string): string` | Mask part of the content that should not be interpreted as Markdown em/strong delimiters. |
+| `emStrongMask(src: string): string` | Mask part of the content that should not be interpreted as Markdown em/strong delimiters. This hook must return a string synchronously even when `async: true`. |
 | `provideLexer(block?: boolean): (src: string, options?: MarkedOptions) => Token[]` | Provide the function that tokenizes Markdown. |
 | `provideParser(block?: boolean): (tokens: Token[], options?: MarkedOptions) => ParserOutput` | Provide the function that parses tokens. |
 
@@ -804,11 +804,13 @@ $ node
           {
             type: "text",
             raw: "I am using marked.",
-            text: "I am using marked."
+            text: "I am using marked.",
+            escaped: false
           }
         ]
       }
-    ]
+    ],
+    text: "I am using marked."
   },
   links: {}
 ]
@@ -838,39 +840,44 @@ console.log(html);
 ``` bash
 [
   {
+    type: "space",
+    raw: "\n"
+  },
+  {
     type: "heading",
-    raw: "  # heading\n\n",
+    raw: "  # heading",
     depth: 1,
     text: "heading",
     tokens: [
       {
         type: "text",
         raw: "heading",
-        text: "heading"
+        text: "heading",
+        escaped: false
       }
     ]
   },
   {
+    type: "space",
+    raw: "\n\n"
+  },
+  {
     type: "paragraph",
     raw: "  [link][1]",
-    text: "  [link][1]",
+    text: "[link][1]",
     tokens: [
-      {
-        type: "text",
-        raw: "  ",
-        text: "  "
-      },
       {
         type: "link",
         raw: "[link][1]",
-        text: "link",
         href: "#heading",
         title: "heading",
+        text: "link",
         tokens: [
           {
             type: "text",
             raw: "link",
-            text: "link"
+            text: "link",
+            escaped: false
           }
         ]
       }
@@ -880,6 +887,13 @@ console.log(html);
     type: "space",
     raw: "\n\n"
   },
+  {
+    type: "def",
+    tag: "1",
+    raw: "  [1]: #heading \"heading\"\n",
+    href: "#heading",
+    title: "heading"
+  },
   links: {
     "1": {
       href: "#heading",
@@ -888,5 +902,5 @@ console.log(html);
   }
 ]
 <h1>heading</h1>
-<p>  <a href="#heading" title="heading">link</a></p>
+<p><a href="#heading" title="heading">link</a></p>
 ```
