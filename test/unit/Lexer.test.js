@@ -2624,6 +2624,29 @@ paragraph
             ],
           });
         });
+
+        it('url email domains retain raw escapes and unescape text and href', () => {
+          for (const [raw, text, href] of [
+            ['john@exa\\-mple.com', 'john@exa-mple.com', 'mailto:john@exa-mple.com'],
+            ['mailto:john@exa\\_mple.com', 'mailto:john@exa_mple.com', 'mailto:john@exa_mple.com'],
+            ['xmpp:john@example\\.com', 'xmpp:john@example.com', 'xmpp:john@example.com'],
+          ]) {
+            expectInlineTokens({
+              md: raw,
+              options: { gfm: true },
+              tokens: [
+                {
+                  type: 'link',
+                  raw,
+                  text,
+                  href,
+                  autolink: true,
+                  tokens: [{ type: 'text', raw: text, text }],
+                },
+              ],
+            });
+          }
+        });
       });
 
       it('text', () => {
