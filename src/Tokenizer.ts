@@ -44,6 +44,8 @@ const maxBacktickLinkItems = 10;
  */
 function unescapeLinkLabel(label: string, rules: Rules): string {
   let result = '';
+  // Lengths of backtick runs that have no closer in the rest of the label.
+  let unclosed: Set<number> | undefined;
   for (let i = 0; i < label.length; i++) {
     // An escaped character (eg. \`) cannot start a code span.
     if (label[i] === '\\' && label[i + 1] !== undefined && label[i + 1] !== '[' && label[i + 1] !== ']') {
@@ -52,14 +54,15 @@ function unescapeLinkLabel(label: string, rules: Rules): string {
       continue;
     }
     if (label[i] === '`') {
-      const code = rules.inline.code.exec(label.slice(i));
-      if (code) {
-        result += code[0];
-        i += code[0].length - 1;
-        continue;
+      const runLength = backtickRunLength(label, i);
+      const code = unclosed?.has(runLength) ? null : rules.inline.code.exec(label.slice(i));
+      if (!code && rules.inline.code === defaultInlineCode) {
+        (unclosed ??= new Set()).add(runLength);
       }
-      // Step over the whole run, so that a long one is not searched again.
-      while (label[i + 1] === '`') result += label[i++];
+      const raw = code?.[0] || label.slice(i, i + runLength);
+      result += raw;
+      i += raw.length - 1;
+      continue;
     }
     if (label[i] === '\\' && (label[i + 1] === '[' || label[i + 1] === ']')) {
       result += label[i + 1];
