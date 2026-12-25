@@ -1,4 +1,4 @@
-import { Lexer, Marked } from '../../lib/marked.esm.js';
+import { Lexer, Marked, Tokenizer } from '../../lib/marked.esm.js';
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 
@@ -1847,6 +1847,102 @@ paragraph
         ],
       });
     });
+
+    it('keeps a trailing space at the end of input in raw', () => {
+      expectTokens({
+        md: '- item ',
+        tokens: [
+          {
+            type: 'list',
+            raw: '- item ',
+            ordered: false,
+            start: '',
+            loose: false,
+            items: [
+              {
+                type: 'list_item',
+                raw: '- item',
+                task: false,
+                loose: false,
+                text: 'item',
+                tokens: [
+                  {
+                    type: 'text',
+                    raw: 'item',
+                    text: 'item',
+                    tokens: [{ type: 'text', raw: 'item', text: 'item', escaped: false }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+    });
+
+    it('keeps a trailing tab at the end of input in raw', () => {
+      expectTokens({
+        md: '- item\t',
+        tokens: [
+          {
+            type: 'list',
+            raw: '- item\t',
+            ordered: false,
+            start: '',
+            loose: false,
+            items: [
+              {
+                type: 'list_item',
+                raw: '- item',
+                task: false,
+                loose: false,
+                text: 'item',
+                tokens: [
+                  {
+                    type: 'text',
+                    raw: 'item',
+                    text: 'item',
+                    tokens: [{ type: 'text', raw: 'item', text: 'item', escaped: false }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+    });
+
+    it('keeps a trailing space after an ordered item at the end of input in raw', () => {
+      expectTokens({
+        md: '1. item ',
+        tokens: [
+          {
+            type: 'list',
+            raw: '1. item ',
+            ordered: true,
+            start: 1,
+            loose: false,
+            items: [
+              {
+                type: 'list_item',
+                raw: '1. item',
+                task: false,
+                loose: false,
+                text: 'item',
+                tokens: [
+                  {
+                    type: 'text',
+                    raw: 'item',
+                    text: 'item',
+                    tokens: [{ type: 'text', raw: 'item', text: 'item', escaped: false }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+    });
   });
 
   describe('html', () => {
@@ -1900,6 +1996,21 @@ paragraph
             raw: 'next',
             text: 'next',
             tokens: [{ type: 'text', raw: 'next', text: 'next', escaped: false }],
+          },
+        ],
+      });
+    });
+
+    it('html with a trailing space at the end of input', () => {
+      expectTokens({
+        md: '<!-- comment -->\n ',
+        tokens: [
+          {
+            type: 'html',
+            raw: '<!-- comment -->\n ',
+            pre: false,
+            block: true,
+            text: '<!-- comment -->\n',
           },
         ],
       });
@@ -2513,6 +2624,48 @@ paragraph
             ],
           });
         });
+
+        it('url email domains retain raw escapes and unescape text and href', () => {
+          for (const [raw, text, href] of [
+            ['john@exa\\-mple.com', 'john@exa-mple.com', 'mailto:john@exa-mple.com'],
+            ['mailto:john@exa\\_mple.com', 'mailto:john@exa_mple.com', 'mailto:john@exa_mple.com'],
+            ['xmpp:john@example\\.com', 'xmpp:john@example.com', 'xmpp:john@example.com'],
+          ]) {
+            expectInlineTokens({
+              md: raw,
+              options: { gfm: true },
+              tokens: [
+                {
+                  type: 'link',
+                  raw,
+                  text,
+                  href,
+                  autolink: true,
+                  tokens: [{ type: 'text', raw: text, text }],
+                },
+              ],
+            });
+          }
+        });
+
+        it('preserves the escaped source of a mailto autolink in raw', () => {
+          const raw = 'mailto:john\\_doe@example.com';
+          const text = 'mailto:john_doe@example.com';
+          expectInlineTokens({
+            md: raw,
+            options: { gfm: true },
+            tokens: [
+              {
+                type: 'link',
+                raw,
+                text,
+                href: text,
+                autolink: true,
+                tokens: [{ type: 'text', raw: text, text }],
+              },
+            ],
+          });
+        });
       });
 
       it('text', () => {
@@ -2528,6 +2681,23 @@ paragraph
           ],
         });
       });
+    });
+  });
+
+  describe('link label escapes', () => {
+    it('should not treat an escaped backtick as a code span in a link label', () => {
+      const tokens = Lexer.lex('![a\\`b\\]c\\`d](/url)');
+      assert.strictEqual(tokens[0].tokens[0].text, 'a\\`b]c\\`d');
+    });
+
+    it('should keep escaped brackets inside a real code span in a link label', () => {
+      const tokens = Lexer.lex('[a`b\\]c`d](e)');
+      assert.strictEqual(tokens[0].tokens[0].text, 'a`b\\]c`d');
+    });
+
+    it('should not swallow escaped brackets after an unclosed multi-backtick run in a link label', () => {
+      const tokens = Lexer.lex('[``a\\]b`c](x)');
+      assert.strictEqual(tokens[0].tokens[0].text, '``a]b`c');
     });
   });
 
@@ -2551,6 +2721,132 @@ paragraph
       const tokensB = lexer.lex('Test');
 
       assert.deepEqual(tokensA, tokensB);
+    });
+  });
+
+  describe('inline tag closer hints', () => {
+    it('isolates closer hints across sequential, nested, and direct tokenizer calls', () => {
+      const tokenizer = new Tokenizer();
+      const m = new Marked({
+        tokenizer,
+        extensions: [{
+          name: 'customWrap',
+          level: 'inline',
+          start(src) {
+            return src.indexOf('{');
+          },
+          tokenizer(src) {
+            const match = /^\{([^}]*)\}/.exec(src);
+            if (!match) return;
+            // Calling tag() with a synthesized string while an outer pass has no `>`
+            const direct = this.lexer.tokenizer.tag('<!a >');
+            return {
+              type: 'customWrap',
+              raw: match[0],
+              text: direct ? direct.raw : '',
+              tokens: this.lexer.inlineTokens(match[1] === 'decl' ? '<!b >' : match[1]),
+            };
+          },
+          renderer(token) {
+            return `${token.text}${this.parser.parseInline(token.tokens)}`;
+          },
+        }],
+      });
+
+      assert.strictEqual(m.parseInline('<!a <!b {decl}'), '&lt;!a &lt;!b <!a ><!b >');
+      assert.strictEqual(m.parseInline('<!a '), '&lt;!a ');
+      assert.strictEqual(m.parseInline('<!a >'), '<!a >');
+
+      const lexer = new Lexer();
+      const token = lexer.tokenizer.link('[<!a <!b ](x)');
+      assert.strictEqual(token?.type, 'link');
+      assert.strictEqual(lexer.tokenizer.link('[<!a ](x)>'), undefined);
+    });
+
+    for (const rule of ['tag', 'autolink']) {
+      it(`masks custom ${rule} matches without a closing angle bracket`, () => {
+        const lexer = new Lexer({ gfm: false });
+        lexer.tokenizer.rules.inline = { ...lexer.tokenizer.rules.inline, [rule]: /^<(custom\*)/ };
+        const src = '*a <custom* <b*';
+        const [em] = lexer.inlineTokens(src);
+        assert.strictEqual(em.type, 'em');
+        assert.strictEqual(em.raw, src);
+      });
+    }
+
+    it('does not bypass custom rules.inline.tag overrides including in-place mutations', () => {
+      const lexer = new Lexer({ gfm: false, pedantic: false });
+      const originalTag = lexer.tokenizer.rules.inline.tag;
+      try {
+        lexer.tokenizer.rules.inline.tag = /^<CUSTOM[^\s]*/;
+        const tokens = lexer.inlineTokens('<CUSTOM text');
+        assert.strictEqual(tokens[0].type, 'html');
+        assert.strictEqual(tokens[0].raw, '<CUSTOM');
+        assert.strictEqual(lexer.tokenizer.link('[<CUSTOM](x)'), undefined);
+      } finally {
+        lexer.tokenizer.rules.inline.tag = originalTag;
+      }
+    });
+
+    it('does not bypass in-place mutations of rules.inline.anyPunctuationOutsideCode', () => {
+      const lexer = new Lexer({ gfm: false, pedantic: false });
+      const inlineRules = lexer.tokenizer.rules.inline;
+      const originalRule = inlineRules.anyPunctuationOutsideCode;
+      const src = '*a !* \\` b*';
+      assert.strictEqual(lexer.inlineTokens(src)[0].raw, '*a !*');
+      try {
+        // also mask `!*`, so that it cannot close the emphasis
+        inlineRules.anyPunctuationOutsideCode = /()(!(\*))/g;
+        const tokens = lexer.inlineTokens(src);
+        assert.strictEqual(tokens.length, 1);
+        assert.strictEqual(tokens[0].type, 'em');
+        assert.strictEqual(tokens[0].raw, src);
+      } finally {
+        inlineRules.anyPunctuationOutsideCode = originalRule;
+      }
+    });
+
+    it('does not bypass in-place mutations of rules.inline.code', () => {
+      const lexer = new Lexer({ gfm: false, pedantic: false });
+      const inlineRules = lexer.tokenizer.rules.inline;
+      const originalRule = inlineRules.code;
+      try {
+        // misses the first single backtick, but matches the second one
+        inlineRules.code = /^(`)(b)/;
+        const tokens = lexer.inlineTokens('\\` `a `b');
+        const codespans = tokens.filter(token => token.type === 'codespan');
+        assert.deepStrictEqual(codespans.map(token => token.raw), ['`b']);
+      } finally {
+        inlineRules.code = originalRule;
+      }
+    });
+
+    it('does not bypass in-place mutations of rules.inline.code in link labels', () => {
+      const lexer = new Lexer({ gfm: false, pedantic: false });
+      const inlineRules = lexer.tokenizer.rules.inline;
+      const originalRule = inlineRules.code;
+      try {
+        assert.strictEqual(lexer.inlineTokens('[``a\\]b`c](x)')[0].text, '``a]b`c');
+        inlineRules.code = /^`a\\]/;
+        assert.strictEqual(lexer.inlineTokens('[``a\\]b`c](x)')[0].text, '``a\\]b`c');
+
+        inlineRules.code = originalRule;
+        assert.strictEqual(lexer.tokenizer.link('[``<a title="foo`bar](x)">'), undefined);
+        inlineRules.code = /^`<a/;
+        assert.strictEqual(lexer.tokenizer.link('[``<a title="foo`bar](x)">')?.type, 'link');
+      } finally {
+        inlineRules.code = originalRule;
+      }
+    });
+
+    it('masks escaped backticks with custom rules.inline that only have the known rules', () => {
+      const lexer = new Lexer({ gfm: false, pedantic: false });
+      const { backtickRunOrEscape, ...inlineRules } = lexer.tokenizer.rules.inline;
+      assert.strictEqual(backtickRunOrEscape, undefined);
+      lexer.tokenizer.rules = { ...lexer.tokenizer.rules, inline: inlineRules };
+      const [em] = lexer.inlineTokens('*a \\` b*');
+      assert.strictEqual(em.type, 'em');
+      assert.strictEqual(em.raw, '*a \\` b*');
     });
   });
 });

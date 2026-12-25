@@ -461,6 +461,29 @@ describe('marked unit', () => {
       assert.strictEqual(html, '<p>Not Underlined</p>\n<u>Underlined</u>\n<p>Not Underlined</p>\n');
     });
 
+    it('should keep a tight list item tight after a block extension lexes its own content', () => {
+      const note = {
+        name: 'note',
+        level: 'block',
+        tokenizer(src) {
+          const match = /^:::\n([^\n]*)\n:::(?:\n|$)/.exec(src);
+          if (match) {
+            return {
+              type: 'note',
+              raw: match[0],
+              tokens: this.lexer.blockTokens(match[1], []),
+            };
+          }
+        },
+        renderer(token) {
+          return `<div>${this.parser.parse(token.tokens)}</div>\n`;
+        },
+      };
+      marked.use({ extensions: [note] });
+      const html = marked.parse('- a\n  :::\n  b\n  :::\n  c\n- d');
+      assert.strictEqual(html, '<ul>\n<li>a<div>b</div>\nc</li>\n<li>d</li>\n</ul>\n');
+    });
+
     it('should interrupt paragraphs if using "start" property', () => {
       const underline = {
         extensions: [{
@@ -1812,6 +1835,40 @@ br
       assert.ok(promise instanceof Promise);
       const html = await promise;
       assert.strictEqual(html.trim(), '<p><em>text</em></p>');
+    });
+  });
+
+  describe('list fenced code tabs with custom tokenizers', () => {
+    const md = '- a\n  ```\n  \tx\n  ```\n';
+
+    it('does not overwrite a custom fences tokenizer code token', () => {
+      marked.use({
+        tokenizer: {
+          fences(src) {
+            const match = /^```\n[\s\S]*?\n```\n?/.exec(src);
+            if (match) {
+              return { type: 'code', raw: match[0], lang: '', text: 'custom fences' };
+            }
+          },
+        },
+      });
+      assert.strictEqual(marked.parse(md), '<ul>\n<li>a<pre><code>custom fences\n</code></pre>\n</li>\n</ul>\n');
+    });
+
+    it('does not overwrite a block extension code token', () => {
+      marked.use({
+        extensions: [{
+          name: 'customCode',
+          level: 'block',
+          tokenizer(src) {
+            const match = /^```\n[\s\S]*?\n```\n?/.exec(src);
+            if (match) {
+              return { type: 'code', raw: match[0], lang: '', text: 'custom extension' };
+            }
+          },
+        }],
+      });
+      assert.strictEqual(marked.parse(md), '<ul>\n<li>a<pre><code>custom extension\n</code></pre>\n</li>\n</ul>\n');
     });
   });
 });
