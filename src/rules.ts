@@ -170,7 +170,7 @@ const _htmlInterrupt = edit(' {0,3}(?:</?(?:tag)(?:[ \\t]+|\\n|/?>)|<(?:(?:scrip
 const lheadingCore = /^(?!bull |blockCode|fences|blockquote|heading|html)((?:.|\n(?![ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
 const createLheading = (core: RegExp, headingInterruptRegex: RegExp, listInterrupt: RegExp = _other.listInterruptsParagraph) => {
   return edit(core)
-    .replace('listInterrupt', listInterrupt)
+    .replace(/listInterrupt/g, listInterrupt)
     .replace(/bull/g, bullet)
     .replace(/blockCode/g, /(?: {4}| {0,3}\t)/)
     .replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/)
@@ -181,6 +181,8 @@ const createLheading = (core: RegExp, headingInterruptRegex: RegExp, listInterru
     .getRegex();
 };
 const lheading = createLheading(lheadingCore, headingInterrupt);
+// The line after a definition continues its paragraph: indented code cannot start there, a list only if it can interrupt a paragraph
+const lheadingAfterDefCore = /^(?!listInterrupt|fences|blockquote|heading|html)((?:.|\n(?![ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
 const lheadingStartBlockerCore = /^(?:bull |blockCode)/;
 const lheadingInterruptCore = /^(?:[ \t]*(?:\n|$)|listInterrupt|fences|blockquote|heading|hr|html)/;
 const lheadingContInterruptCore = /\n(?:[ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html)/;
@@ -275,7 +277,7 @@ const blockNormal = {
   hr,
   html,
   lheading,
-  lheadingAfterDef: edit(lheading).replace('(?: {4}| {0,3}\\t)|', '').getRegex(),
+  lheadingAfterDef: createLheading(lheadingAfterDefCore, headingInterrupt),
   list,
   newline,
   paragraph,

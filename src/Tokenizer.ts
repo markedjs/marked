@@ -577,8 +577,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const { pedantic, gfm } = this.options;
       const tables = gfm && !pedantic;
       // Inside a list item, paragraph lines are lexed as text tokens, so a list after one would
-      // interrupt the paragraph. Only a non-empty list starting with a bullet or 1 can do that
-      if (!pedantic && state.lastToken?.type === 'text'
+      // interrupt the paragraph. Only a non-empty list starting with a bullet or 1 can do that.
+      // A definition with no intervening blank line is part of a paragraph too.
+      const lastTokenType = state.lastToken?.type;
+      if (!pedantic && (lastTokenType === 'text' || lastTokenType === 'def')
         && !other.listInterruptsParagraph.test(src)) {
         return;
       }
@@ -970,8 +972,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       // an html block of type 7 cannot interrupt a paragraph, so a lazy
       // continuation line that starts one continues the paragraph instead.
       // Inside list items paragraph text is lexed line by line as text tokens.
+      // A definition with no intervening blank line is part of a paragraph too.
       const lastTokenType = this.lexer.state.lastToken?.type;
-      if (!this.options.pedantic && (lastTokenType === 'paragraph' || lastTokenType === 'text') && !this.rules.other.htmlBeginRegex(4).test(src)) {
+      if (!this.options.pedantic && (lastTokenType === 'paragraph' || lastTokenType === 'text' || lastTokenType === 'def') && !this.rules.other.htmlBeginRegex(4).test(src)) {
         return;
       }
 
