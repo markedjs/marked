@@ -156,9 +156,16 @@ function jsonString(input, level) {
 function fetchMarked(file) {
   return () =>
     fetch(file)
-      .then((res) => res.text())
+      .then((res) => {
+        if (!res.ok) {
+          throw new Error(`Cannot find ${file}`);
+        }
+        return res.text();
+      })
       .then((text) => {
         const g = globalThis || global;
+        // Legacy bundles can export through either global. Don't reuse the previous release.
+        g.marked = undefined;
         g.module = { };
         try {
           // eslint-disable-next-line no-new-func
@@ -167,6 +174,9 @@ function fetchMarked(file) {
           throw new Error(`Cannot find ${file}`);
         }
         const marked = g.marked || g.module.exports;
+        if (!marked) {
+          throw new Error(`Cannot find ${file}`);
+        }
         return marked;
       });
 }
