@@ -2675,6 +2675,11 @@ paragraph
       const tokens = Lexer.lex('[a`b\\]c`d](e)');
       assert.strictEqual(tokens[0].tokens[0].text, 'a`b\\]c`d');
     });
+
+    it('should not swallow escaped brackets after an unclosed multi-backtick run in a link label', () => {
+      const tokens = Lexer.lex('[``a\\]b`c](x)');
+      assert.strictEqual(tokens[0].tokens[0].text, '``a]b`c');
+    });
   });
 
   describe('multiple instances', () => {
@@ -2792,6 +2797,24 @@ paragraph
         const tokens = lexer.inlineTokens('\\` `a `b');
         const codespans = tokens.filter(token => token.type === 'codespan');
         assert.deepStrictEqual(codespans.map(token => token.raw), ['`b']);
+      } finally {
+        inlineRules.code = originalRule;
+      }
+    });
+
+    it('does not bypass in-place mutations of rules.inline.code in link labels', () => {
+      const lexer = new Lexer({ gfm: false, pedantic: false });
+      const inlineRules = lexer.tokenizer.rules.inline;
+      const originalRule = inlineRules.code;
+      try {
+        assert.strictEqual(lexer.inlineTokens('[``a\\]b`c](x)')[0].text, '``a]b`c');
+        inlineRules.code = /^`a\\]/;
+        assert.strictEqual(lexer.inlineTokens('[``a\\]b`c](x)')[0].text, '``a\\]b`c');
+
+        inlineRules.code = originalRule;
+        assert.strictEqual(lexer.tokenizer.link('[``<a title="foo`bar](x)">'), undefined);
+        inlineRules.code = /^`<a/;
+        assert.strictEqual(lexer.tokenizer.link('[``<a title="foo`bar](x)">')?.type, 'link');
       } finally {
         inlineRules.code = originalRule;
       }
