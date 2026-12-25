@@ -420,6 +420,26 @@ describe('bin/marked', () => {
       });
     }
 
+    for (const filename of ['~config.json', '~/config.json']) {
+      it(`loads --config ${filename} with a leading tilde`, async() => {
+        const dir = await mkdtemp(resolve(tmpdir(), 'marked-tilde-'));
+        try {
+          const home = await mkdtemp(resolve(dir, 'home-'));
+          const file = filename === '~config.json' ? resolve(dir, filename) : resolve(home, 'config.json');
+          await writeFile(file, JSON.stringify({ breaks: true }));
+          const { stdout, stderr } = await execFileAsync(process.execPath, [
+            resolve(import.meta.dirname, '../../bin/marked.js'),
+            '--config', filename, '--string', 'one\ntwo',
+          ], { cwd: dir, env: { ...process.env, HOME: home, USERPROFILE: home } });
+
+          assert.strictEqual(stdout, '<p>one<br>two</p>\n\n');
+          assert.strictEqual(stderr, '');
+        } finally {
+          await rm(dir, { recursive: true, force: true });
+        }
+      });
+    }
+
     it('config not found', testInput({
       args: ['--config', fixturePath('does-not-exist.js'), '-s', 'line1\nline2'],
       stderr: `Cannot load config file '${fixturePath('does-not-exist.js')}'`,
