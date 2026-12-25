@@ -176,6 +176,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // list items and block quotes lex their contents with a nested call, so
     // restore the outer last token when it returns
     const outerLastToken = this.state.lastToken;
+    // a block extension may call this from inside a list item, so leave `top`
+    // as the caller set it
+    const outerTop = this.state.top;
     if (this.options.pedantic) {
       src = src.replace(other.tabCharGlobal, '    ').replace(other.spaceLine, '');
     }
@@ -430,7 +433,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
     }
 
-    this.state.top = true;
+    this.state.top = outerTop;
     // A Setext heading can consume a rejected table without calling paragraph().
     this.state.rejectedTable = undefined;
     this.state.lastToken = outerLastToken;
