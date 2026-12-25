@@ -272,6 +272,15 @@ export interface TagCloserHintFrame {
 }
 
 /**
+ * Backtick run lengths known to have no code span closer ahead in one source
+ * string, created on the first miss. Held only while that inline pass runs.
+ */
+export interface CodeCloserHintFrame {
+  currentSrc: string;
+  unclosed?: Set<number>;
+}
+
+/**
  * A `*` / `_` closer-run index for one `maskedSrc`. Only the surplus-delimiter
  * fast path reads it, so it is built on demand (see `buildCloserRunIndex`):
  * most inline passes carry delimiters that never reach that path and so never
@@ -301,7 +310,7 @@ interface EmStrongDelCloserHintFrame {
   closerRunIndex?: CloserRunIndex;
 }
 
-type InlineCloserHintFrame = (EmStrongDelCloserHintFrame | { maskedSrc?: undefined }) & { tag?: TagCloserHintFrame };
+type InlineCloserHintFrame = (EmStrongDelCloserHintFrame | { maskedSrc?: undefined }) & { tag?: TagCloserHintFrame; code?: CodeCloserHintFrame };
 
 /**
  * Hint stacks for inline passes currently running. Keyed by the tokenizer
@@ -310,6 +319,12 @@ type InlineCloserHintFrame = (EmStrongDelCloserHintFrame | { maskedSrc?: undefin
  * source strings are not retained once parsing returns (#4099).
  */
 const inlineCloserHintStacks = new WeakMap<object, InlineCloserHintFrame[]>();
+
+/**
+ * Number of frames with a `code` hint on all stacks. Usually 0, which lets
+ * every code span skip the stack lookup.
+ */
+let activeCodeCloserFrames = 0;
 
 /**
  * Last indexes of `*` / `_` runs that can close emphasis or strong, and of
@@ -401,9 +416,13 @@ function buildCloserRunIndex(src: string): CloserRunIndex {
  * Push closer hints for one inline pass onto `tokenizer`'s stack.
  * `endInlineCloserScan` drops this frame when the inline pass ends.
  */
-export function beginInlineCloserScan(tokenizer: object, maskedSrc?: string, tag?: TagCloserHintFrame): void {
+export function beginInlineCloserScan(tokenizer: object, maskedSrc?: string, tag?: TagCloserHintFrame, code?: CodeCloserHintFrame): void {
   const frame: InlineCloserHintFrame = maskedSrc === undefined ? {} : scanLastPossibleEmStrongDelClosers(maskedSrc);
   if (tag) frame.tag = tag;
+  if (code) {
+    frame.code = code;
+    activeCodeCloserFrames++;
+  }
   const stack = inlineCloserHintStacks.get(tokenizer);
   if (stack) {
     stack.push(frame);
@@ -421,7 +440,7 @@ export function endInlineCloserScan(tokenizer: object): void {
   if (!stack) {
     return;
   }
-  stack.pop();
+  if (stack.pop()?.code) activeCodeCloserFrames--;
   if (stack.length === 0) {
     inlineCloserHintStacks.delete(tokenizer);
   }
@@ -522,6 +541,36 @@ export function hasPossibleTagCloser(frame: TagCloserHintFrame, pos: number): bo
     return lastGt >= pos + 3;
   }
   return true;
+}
+
+export function activeCodeCloserHintFrame(tokenizer: object, src: string): CodeCloserHintFrame | undefined {
+  if (activeCodeCloserFrames === 0) return;
+  const code = inlineCloserHintStacks.get(tokenizer)?.at(-1)?.code;
+  return code && code.currentSrc === src ? code : undefined;
+}
+
+/**
+ * Length of the backtick run that starts at `pos`.
+ */
+export function backtickRunLength(src: string, pos: number): number {
+  let end = pos;
+  while (src.charCodeAt(end) === 96) end++; // `
+  return end - pos;
+}
+
+/**
+ * Index of the first run of exactly `length` backticks at or after `pos`, or
+ * `-1`. Only a run of the same length closes a code span.
+ */
+export function findCodeCloser(src: string, pos: number, length: number): number {
+  while ((pos = src.indexOf('`', pos)) !== -1) {
+    const runLength = backtickRunLength(src, pos);
+    if (runLength === length) {
+      return pos;
+    }
+    pos += runLength;
+  }
+  return -1;
 }
 
 export function expandTabs(line: string, indent = 0) {
