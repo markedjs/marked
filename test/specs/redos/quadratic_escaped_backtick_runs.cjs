@@ -17,4 +17,12 @@ module.exports = [
     markdown: `[${runs}](x)`,
     html: `<p><a href="x">${html}</a></p>\n`,
   },
+  {
+    markdown: `[${runs}\\[](x)`,
+    html: `<p><a href="x">${html}[</a></p>\n`,
+  },
+  {
+    markdown: `[${runs}<a](x)>`,
+    html: `<p><a href="x">${html}&lt;a</a>&gt;</p>\n`,
+  },
 ];
