@@ -17,13 +17,14 @@ import {
   activeTagCloserHintFrame,
   hasPossibleTagCloser,
 } from './helpers.ts';
-import { getParagraphRule, inline, type Rules } from './rules.ts';
+import { block, getParagraphRule, inline, type Rules } from './rules.ts';
 import type { _Lexer } from './Lexer.ts';
 import type { Links, Tokens, Token } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
-// Snapshot the built-in regex instances so in-place mutations of `rules.inline`
-// in CommonMark mode (which aliases `inline.normal`) bypass the closer guards.
+// Snapshot the built-in regex instances so in-place mutations of `rules.block`
+// or `rules.inline` in CommonMark mode (which aliases `*.normal`) bypass guards.
+const defaultBlockFences = block.normal.fences;
 export const defaultInlineTag = inline.normal.tag;
 export const defaultInlineAutolink = inline.normal.autolink;
 
@@ -195,13 +196,14 @@ function restoreFenceTabs(tokens: Token[], text: string, itemRaw: string, itemIn
     }
     const rawLines = lines.at(-1) ? lines : lines.slice(0, -1);
     const open = other.blockquoteFenceOpen.exec(rawLines[0])?.[1];
-    const close = other.blockquoteFenceClose.exec(rawLines.at(-1)!)?.[1];
+    const close = rawLines.length > 1 ? other.blockquoteFenceClose.exec(rawLines.at(-1)!)?.[1] : undefined;
     if (!open) {
       continue;
     }
+    const isClosed = close?.[0] === open[0] && close.length >= open.length;
     const fenceIndent = other.indentCodeCompensation.exec(token.raw)?.[1].length ?? 0;
     const content = tabLines.slice(startLine + 1,
-      startLine + rawLines.length - (close?.[0] === open[0] && close.length >= open.length ? 1 : 0));
+      startLine + (isClosed ? rawLines.length - 1 : lines.length));
     if (!content.some(line => line.includes('\t'))) {
       continue;
     }
@@ -374,11 +376,18 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const cap = this.rules.block.fences.exec(src);
     if (cap) {
       const raw = cap[0];
-      let text = indentCodeCompensation(raw, cap[3] || '', this.rules, this.lexer.state.top && !this.lexer.state.inBlockquote);
+      const isTopLevel = this.lexer.state.top && !this.lexer.state.inBlockquote;
+      let text = indentCodeCompensation(raw, cap[3] || '', this.rules, isTopLevel);
       // The fence pattern consumes the final content newline outside the capture.
       // Keep it when the captured content ends in a blank line.
       if (cap[3] !== undefined && (text === '' || text.endsWith('\n'))) {
         text += '\n';
+      }
+      // Nested block sources (blockquotes and list items) omit the trailing
+      // newline on their final line, so an unclosed fence ending in `\n`
+      // ends with an extra blank line.
+      if (!isTopLevel && this.rules.block.fences === defaultBlockFences && raw.length === src.length && raw.endsWith('\n')) {
+        text += text && !text.endsWith('\n') ? '\n\n' : '\n';
       }
 
       let lang = cap[2];

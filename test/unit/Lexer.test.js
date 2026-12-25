@@ -168,6 +168,24 @@ describe('Lexer', () => {
         ],
       });
     });
+
+    it('unclosed fenced code in blockquote without trailing newline at EOF', () => {
+      const [quoteWithContent] = Lexer.lex('> ```\n> foo\n>');
+      assert.strictEqual(quoteWithContent.tokens[0].text, 'foo\n\n');
+
+      const [quoteEmpty] = Lexer.lex('> ```\n>');
+      assert.strictEqual(quoteEmpty.tokens[0].text, '\n');
+    });
+
+    it('does not append a blank line for a custom fences rule consuming trailing newline', () => {
+      const lexer = new Lexer();
+      lexer.tokenizer.rules.block = {
+        ...lexer.tokenizer.rules.block,
+        fences: /^(`{3,})([^\n]*)\n([\s\S]*?)\n\1(?:\n|$)/,
+      };
+      const [quote] = lexer.lex('> ```\n> foo\n> ```\n>');
+      assert.strictEqual(quote.tokens[0].text, 'foo');
+    });
   });
 
   describe('headings', () => {
