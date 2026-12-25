@@ -19,7 +19,7 @@ const $htmlElem = document.querySelector('#html');
 const $lexerElem = document.querySelector('#lexer');
 const $panes = document.querySelectorAll('.pane');
 const $inputPanes = document.querySelectorAll('.inputPane');
-let lastInput = '';
+let lastInput = null;
 let inputDirty = true;
 let activeDefaultsId = 0;
 let $activeOutputElem = null;
@@ -29,8 +29,13 @@ const search = searchToObject();
 const markedVersions = {
   master: '../',
   commonmark: 'commonmark',
-  gfm: 'gfm',
+  'gfm-comment': 'gfm-comment',
+  'gfm-readme': 'gfm-readme',
 };
+const versionAliases = {
+  gfm: 'gfm-readme',
+};
+const gfmVersions = new Set(['gfm-comment', 'gfm-readme']);
 let delayTime = 1;
 let checkChangeTimeout = null;
 let markedWorker;
@@ -242,7 +247,10 @@ async function setInitialVersion() {
     releaseListStatus = 'Release list unavailable.';
   }
 
-  const hasVersion = Object.hasOwn(markedVersions, search.version);
+  const requestedVersion = Object.hasOwn(versionAliases, search.version)
+    ? versionAliases[search.version]
+    : search.version;
+  const hasVersion = Object.hasOwn(markedVersions, requestedVersion);
   if (search.version && !hasVersion) {
     const fallback = latestVersion === 'master' ? 'the bundled build' : `version ${latestVersion}`;
     $versionStatusElem.textContent =
@@ -254,7 +262,7 @@ async function setInitialVersion() {
   if (location.host !== 'marked.js.org') {
     $markedVerElem.querySelector('option[value="master"]').textContent = 'This Build';
   }
-  $markedVerElem.value = hasVersion ? search.version : latestVersion;
+  $markedVerElem.value = hasVersion ? requestedVersion : latestVersion;
   updateVersion();
 }
 
@@ -273,7 +281,7 @@ function setInitialOutputType() {
 }
 
 function handleIframeLoad() {
-  lastInput = '';
+  lastInput = null;
   inputDirty = true;
 
   // Apply current theme to the iframe
@@ -295,10 +303,10 @@ function handleIframeLoad() {
 
 let debounceInputDirty;
 function handleInput() {
-  if ($markedVerElem.value === 'gfm') {
+  clearTimeout(debounceInputDirty);
+  if (gfmVersions.has($markedVerElem.value)) {
     // GFM api limits requests to 60 per hour so we
     // are debouncing here to limit unnecessary requests
-    clearTimeout(debounceInputDirty);
     debounceInputDirty = setTimeout(() => {
       inputDirty = true;
     }, 500);
@@ -436,9 +444,9 @@ function updateLink() {
   $permalinkElem.href = '?'
     + outputType
     + 'text='
-    + encodeURIComponent($markdownElem.value)
+    + encodeURIComponent($markdownElem.value.toWellFormed())
     + '&options='
-    + encodeURIComponent($optionsElem.value)
+    + encodeURIComponent($optionsElem.value.toWellFormed())
     + '&version='
     + encodeURIComponent($markedVerElem.value);
   try {
@@ -470,9 +478,8 @@ function checkForChanges() {
 
     const version = markedVersions[$markedVerElem.value];
     const markdown = $markdownElem.value;
-    const hash = version + markdown + optionsString;
-    if (lastInput !== hash) {
-      lastInput = hash;
+    if (!lastInput || lastInput.version !== version || lastInput.markdown !== markdown || lastInput.optionsString !== optionsString) {
+      lastInput = { version, markdown, optionsString };
       delayTime = 100;
       messageWorker({
         task: 'parse',
@@ -507,9 +514,14 @@ function setResponseTime(ms) {
   );
 }
 
-function setParsed(parsed, lexed) {
+function setParsed(parsed, lexed, isError = false) {
   try {
-    $previewIframe.contentDocument.body.innerHTML = parsed;
+    const body = $previewIframe.contentDocument.body;
+    if (isError) {
+      body.textContent = parsed;
+    } else {
+      body.innerHTML = parsed;
+    }
   } catch {}
   $htmlElem.value = parsed;
   $lexerElem.value = lexed;
@@ -534,7 +546,7 @@ function showWorkerError(error) {
   $previewElem.classList.add('error');
   $htmlElem.classList.add('error');
   $lexerElem.classList.add('error');
-  setParsed(error, error);
+  setParsed(error, error, true);
   setScrollPercent(0);
 }
 
@@ -543,7 +555,13 @@ async function messageWorker(message) {
     stopWorker(new Error('Worker request superseded'));
   }
   if (!markedWorker) {
-    const worker = new Worker('worker.js');
+    let worker;
+    try {
+      worker = new Worker('worker.js');
+    } catch(err) {
+      showWorkerError('Failed to start the Worker. Try opening the demo in its own tab.');
+      throw err;
+    }
     markedWorker = worker;
     worker.onmessage = (e) => {
       if (markedWorker !== worker) {
@@ -576,16 +594,19 @@ async function messageWorker(message) {
             $lexerElem.classList.remove('error');
           }
           const scrollPercent = getScrollPercent();
-          setParsed(e.data.parsed, e.data.lexed);
+          setParsed(e.data.parsed, e.data.lexed, e.data.error);
           setScrollPercent(scrollPercent);
           setResponseTime(e.data.time);
           break;
         }
       }
-      clearTimeout(checkChangeTimeout);
-      delayTime = 10;
       pending.resolve(e.data);
-      checkForChanges();
+      // Startup waits for both defaults and sample Markdown before starting the poll.
+      if (checkChangeTimeout !== null) {
+        clearTimeout(checkChangeTimeout);
+        delayTime = 10;
+        checkForChanges();
+      }
     };
     worker.onerror = worker.onmessageerror = (err) => {
       if (markedWorker !== worker) {
