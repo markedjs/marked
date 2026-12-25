@@ -203,36 +203,50 @@ function isAsciiAlphanumeric(code: number) {
 }
 
 /**
+ * Counts the closing brackets of one kind that no opening bracket before `end`
+ * accounts for.
+ */
+function countUnmatchedClosing(link: string, end: number, opening: string, closing: string) {
+  let unmatched = 0;
+  for (let i = 0; i < end; i++) {
+    if (link[i] === opening) {
+      unmatched--;
+    } else if (link[i] === closing) {
+      unmatched++;
+    }
+  }
+  return unmatched;
+}
+
+/**
  * Finds where a GFM extended autolink ends. Trailing punctuation and a
  * trailing entity reference are not part of the link. Neither is a trailing
- * `)`, unless the link as a whole has an opening parenthesis left to match it.
+ * `)` or `]`, unless the link as a whole has an opening one left to match it.
  */
 export function findAutolinkEnd(link: string) {
   let end = link.length;
 
-  // Closing parentheses that no opening parenthesis in the link accounts for.
-  // Only counted once a trailing `)` is found: what is removed before that
-  // (punctuation and entity references) has no parentheses, so counting up
-  // to `end` then is the same as counting the whole link.
-  let unmatchedClosing: number | undefined;
+  // Only counted once a trailing `)` or `]` is found: what is removed before
+  // that has none of the same kind, so counting up to `end` then is the same as
+  // counting the whole link.
+  let unmatchedParens: number | undefined;
+  let unmatchedBrackets: number | undefined;
 
   while (end > 0) {
     const char = link[end - 1];
     if (char === ')') {
-      if (unmatchedClosing === undefined) {
-        unmatchedClosing = 0;
-        for (let i = 0; i < end; i++) {
-          if (link[i] === '(') {
-            unmatchedClosing--;
-          } else if (link[i] === ')') {
-            unmatchedClosing++;
-          }
-        }
-      }
-      if (unmatchedClosing <= 0) {
+      unmatchedParens ??= countUnmatchedClosing(link, end, '(', ')');
+      if (unmatchedParens <= 0) {
         break;
       }
-      unmatchedClosing--;
+      unmatchedParens--;
+      end--;
+    } else if (char === ']') {
+      unmatchedBrackets ??= countUnmatchedClosing(link, end, '[', ']');
+      if (unmatchedBrackets <= 0) {
+        break;
+      }
+      unmatchedBrackets--;
       end--;
     } else if (char === ';') {
       // an entity reference ends the link before its `&`, any other `;` is punctuation
