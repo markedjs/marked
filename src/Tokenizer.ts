@@ -2,7 +2,6 @@ import { _defaults } from './defaults.ts';
 import {
   rtrim,
   splitCells,
-  findBacktickRun,
   findClosingBracket,
   findAutolinkEnd,
   expandTabs,
@@ -27,7 +26,14 @@ import type { MarkedOptions } from './MarkedOptions.ts';
 // in CommonMark mode (which aliases `inline.normal`) bypass the closer guards.
 export const defaultInlineTag = inline.normal.tag;
 export const defaultInlineAutolink = inline.normal.autolink;
-const defaultLinkTails = new Map([[inline.normal.link, linkTail], [inline.normal.reflink, reflinkTail]]);
+// Likewise for `execBacktickLink`, which only stands in for the built-in rules.
+const defaultInlineCode = inline.normal.code;
+const defaultInlineLink = inline.normal.link;
+const defaultInlineReflink = inline.normal.reflink;
+
+// The most brackets and open backtick runs that `execBacktickLink` accepts in a
+// link text, so that a series of openers cannot scan the same text many times.
+const maxBacktickLinkItems = 10;
 
 /**
  * Remove the bracket escapes that the label match consumed, but leave code
@@ -44,6 +50,8 @@ function unescapeLinkLabel(label: string, rules: Rules): string {
         i += code[0].length - 1;
         continue;
       }
+      // Step over the whole run, so that a long one is not searched again.
+      while (label[i + 1] === '`') result += label[i++];
     }
     if (label[i] === '\\' && (label[i + 1] === '[' || label[i + 1] === ']')) {
       result += label[i + 1];
@@ -223,51 +231,60 @@ function skipNestedMarkers(line: string, hr: RegExp, rules: Rules) {
 }
 
 /**
- * Find the `]` that ends the link text starting at `start`, or -1 if there is
- * none. A backtick run opens a code span only when a run of the same length
- * follows. Gives up at a `<`, because a tag can hold brackets and backticks too.
+ * Match a link that the built-in `link` or `reflink` rule misses because of the
+ * backticks in its text. The rules do not compare the lengths of backtick runs, so
+ * find the end of the text here, and match only what follows it with `tailRule`.
+ * Returns null when in doubt.
  */
-function findLinkTextEnd(src: string, start: number): number {
+function execBacktickLink(src: string, tailRule: RegExp, tailStart: '(' | '['): string[] | null {
+  const start = src.charCodeAt(0) === 33 ? 2 : 1; // !
+  if (src.charCodeAt(start - 1) !== 91) return null; // [
+
+  // Backtick runs that no run of the same length has closed yet.
+  const openRuns: { start: number; length: number; depth: number }[] = [];
+  let brackets = 0;
   let depth = 0;
   for (let i = start; i < src.length; i++) {
-    const char = src[i];
-    if (char === '\\') {
-      i++;
-    } else if (char === '`') {
-      const runStart = i;
-      while (src[i + 1] === '`') i++;
-      const length = i + 1 - runStart;
-      const closer = findBacktickRun(src, length, i + 1);
-      if (closer !== -1) i = closer + length - 1;
-    } else if (char === '[') {
-      // The label rules stop at two levels too, and without a limit a series of
-      // unclosed brackets would scan the rest of the source each time.
-      if (++depth > 2) return -1;
-    } else if (char === ']') {
-      if (--depth < 0) return i;
-    } else if (char === '<') {
-      return -1;
+    switch (src[i]) {
+      case '\\':
+        // Not an escape inside a code span, so it is not clear what this one is.
+        if (src[i + 1] === '`') return null;
+        i++;
+        break;
+      case '<':
+        // A tag can hold brackets and backticks too.
+        return null;
+      case '`': {
+        const runStart = i;
+        while (src[i + 1] === '`') i++;
+        const length = i + 1 - runStart;
+        let opener = openRuns.length - 1;
+        while (opener >= 0 && openRuns[opener].length !== length) opener--;
+        if (opener >= 0) {
+          // Brackets and other runs inside the code span do not count.
+          depth = openRuns[opener].depth;
+          openRuns.length = opener;
+        } else if (openRuns.push({ start: runStart, length, depth }) > maxBacktickLinkItems) {
+          return null;
+        }
+        break;
+      }
+      case '[':
+        if (++brackets > maxBacktickLinkItems) return null;
+        depth++;
+        break;
+      case ']': {
+        if (--depth >= 0) break;
+        if (src[i + 1] !== tailStart) return null;
+        const text = src.slice(start, i);
+        const tail = text.includes('`') ? tailRule.exec(src.slice(i)) : null;
+        // A run that is closed after the text opens a code span, which hides this `]`.
+        if (!tail || openRuns.some(run => defaultInlineCode.test(src.slice(run.start)))) return null;
+        return [src.slice(0, i) + tail[0], text, ...tail.slice(1)];
+      }
     }
   }
-  return -1;
-}
-
-/**
- * Match a link rule. A regex cannot tell whether a backtick run is literal text
- * or opens a code span, so when a default rule does not match a link text with
- * backticks, find the end of the text first and match only what follows it.
- */
-function execLinkRule(rule: RegExp, src: string): string[] | null {
-  const cap = rule.exec(src);
-  if (cap) return cap;
-  const tailRule = defaultLinkTails.get(rule);
-  const start = src[0] === '!' ? 2 : 1;
-  if (!tailRule || src[start - 1] !== '[') return null;
-  const end = findLinkTextEnd(src, start);
-  const text = src.slice(start, end);
-  if (end === -1 || !text.includes('`')) return null;
-  const tail = tailRule.exec(src.slice(end));
-  return tail && [src.slice(0, end) + tail[0], text, ...tail.slice(1)];
+  return null;
 }
 
 function isLabelEndInsideToken(src: string, label: string, labelStart: number, rules: Rules, tokenizer: object) {
@@ -1243,7 +1260,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     }
     const first = src.charCodeAt(0);
     if (first !== 91 && first !== 33) return; // [ or !
-    const cap = execLinkRule(this.rules.inline.link, src);
+    let cap: string[] | null = this.rules.inline.link.exec(src);
+    if (!cap && this.rules.inline.link === defaultInlineLink) {
+      cap = execBacktickLink(src, linkTail, '(');
+    }
     if (cap) {
       const labelStart = cap[0].charAt(0) === '!' ? 2 : 1;
       if (!this.options.pedantic && isLabelEndInsideToken(src, cap[1], labelStart, this.rules, this)) {
@@ -1321,9 +1341,15 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   reflink(src: string, links: Links): Tokens.Link | Tokens.Image | Tokens.Text | undefined {
     const first = src.charCodeAt(0);
     if (first !== 91 && first !== 33) return; // [ or !
-    let cap;
-    if ((cap = execLinkRule(this.rules.inline.reflink, src))
-      || (cap = this.rules.inline.nolink.exec(src))) {
+    let cap: string[] | null = this.rules.inline.reflink.exec(src);
+    if (!cap) {
+      cap = this.rules.inline.nolink.exec(src);
+      // Without a `[` after it, the match cannot be the text of a full reference.
+      if ((!cap || src[cap[0].length] === '[') && this.rules.inline.reflink === defaultInlineReflink) {
+        cap = execBacktickLink(src, reflinkTail, '[') || cap;
+      }
+    }
+    if (cap) {
       const labelStart = cap[0].charAt(0) === '!' ? 2 : 1;
       if (!this.options.pedantic && isLabelEndInsideToken(src, cap[1], labelStart, this.rules, this)) {
         return;

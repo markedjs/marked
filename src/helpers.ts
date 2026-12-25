@@ -168,21 +168,6 @@ export function normalizeLabel(label: string, pedantic = false) {
   return lowered.toUpperCase().toLowerCase();
 }
 
-/**
- * Index of the next run of exactly `length` backticks in `str`, or -1 if there is
- * none. `from` must not be inside a run.
- */
-export function findBacktickRun(str: string, length: number, from = 0): number {
-  let start = str.indexOf('`', from);
-  while (start !== -1) {
-    let end = start + 1;
-    while (str.charCodeAt(end) === 96 /* ` */) end++;
-    if (end - start === length) return start;
-    start = str.indexOf('`', end);
-  }
-  return -1;
-}
-
 export function findClosingBracket(str: string, b: string) {
   // an opening bracket on its own is still unbalanced, so both have to be absent
   if (str.indexOf(b[0]) === -1 && str.indexOf(b[1]) === -1) {
