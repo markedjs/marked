@@ -345,6 +345,26 @@ describe('demo', () => {
       assert.equal(elements['#html'].value, 'Recovered');
       assert.ok(!elements['#html'].classList.contains('error'));
     });
+
+    it('renders parser and Worker errors as plain text in the preview iframe', async() => {
+      const body = { innerHTML: '', textContent: '' };
+      const { elements, workers, poll } = await loadDemo();
+      elements['#preview iframe'].contentDocument = { body };
+
+      workers[0].reply({ error: true, parsed: 'Error: <a href="https://example.com">blocked</a>', lexed: '' });
+      assert.equal(body.textContent, 'Error: <a href="https://example.com">blocked</a>');
+      assert.equal(body.innerHTML, '');
+
+      workers[0].onerror(new Error('Unexpected <token>'));
+      assert.equal(body.textContent, 'Unexpected <token>');
+      assert.equal(body.innerHTML, '');
+
+      elements['#markedVersion'].value = 'master';
+      elements['#markedVersion'].change();
+      poll();
+      workers[1].reply({ parsed: '<p>Recovered</p>', lexed: '' });
+      assert.equal(body.innerHTML, '<p>Recovered</p>');
+    });
   });
 
   describe('files', () => {

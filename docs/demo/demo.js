@@ -514,9 +514,14 @@ function setResponseTime(ms) {
   );
 }
 
-function setParsed(parsed, lexed) {
+function setParsed(parsed, lexed, isError = false) {
   try {
-    $previewIframe.contentDocument.body.innerHTML = parsed;
+    const body = $previewIframe.contentDocument.body;
+    if (isError) {
+      body.textContent = parsed;
+    } else {
+      body.innerHTML = parsed;
+    }
   } catch {}
   $htmlElem.value = parsed;
   $lexerElem.value = lexed;
@@ -541,7 +546,7 @@ function showWorkerError(error) {
   $previewElem.classList.add('error');
   $htmlElem.classList.add('error');
   $lexerElem.classList.add('error');
-  setParsed(error, error);
+  setParsed(error, error, true);
   setScrollPercent(0);
 }
 
@@ -589,7 +594,7 @@ async function messageWorker(message) {
             $lexerElem.classList.remove('error');
           }
           const scrollPercent = getScrollPercent();
-          setParsed(e.data.parsed, e.data.lexed);
+          setParsed(e.data.parsed, e.data.lexed, e.data.error);
           setScrollPercent(scrollPercent);
           setResponseTime(e.data.time);
           break;
