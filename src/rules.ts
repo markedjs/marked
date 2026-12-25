@@ -210,6 +210,7 @@ const list = edit(/^(bull)([ \t][^\n]*?)?(?:\n|$)/)
   .getRegex();
 
 const _comment = /<!--(?:-?>|[\s\S]*?(?:-->|$))/;
+const _attribute = /[ \t]+[a-zA-Z:_][\w.:-]*(?:[ \t]*=[ \t]*"[^"\n]*"|[ \t]*=[ \t]*'[^'\n]*'|[ \t]*=[ \t]*[^\s"'=<>`]+)?/;
 const html = edit(
   '^ {0,3}(?:' // optional indentation
 + '<(script|pre|style|textarea)(?:[\\s>]|$)[\\s\\S]*?(?:</(?:script|pre|style|textarea)>[^\\n]*\\n*|$)' // (1) the end tag need not match the start tag
@@ -223,7 +224,7 @@ const html = edit(
 + ')', 'i')
   .replace('comment', _comment)
   .replace('tag', _tag)
-  .replace('attribute', /[ \t]+[a-zA-Z:_][\w.:-]*(?:[ \t]*=[ \t]*"[^"\n]*"|[ \t]*=[ \t]*'[^'\n]*'|[ \t]*=[ \t]*[^\s"'=<>`]+)?/)
+  .replace('attribute', _attribute)
   .getRegex();
 
 const createParagraph = (listInterrupt: RegExp, headingInterruptRegex: RegExp = headingInterrupt, gfm = false) => edit(_paragraph)
@@ -293,7 +294,12 @@ type BlockKeys = keyof typeof blockNormal;
  * GFM Block Grammar
  */
 
-const gfmTable = edit(/^header(?:\n((?:(?! *\n|hr|heading|blockquote|code|fences|list|html).*(?:\n|$))*)\n*|$)/)
+// HTML block of type (7): a complete open or closing tag alone on its line
+const _htmlTagLine = edit(/ {0,3}<(?:(?!(?:script|pre|style|textarea)(?![a-z0-9-]))[a-z][a-z0-9-]*(?:attribute)*?[ \t]*\/?|\/[a-z][a-z0-9-]*[ \t]*)>[ \t]*(?:\n|$)/, 'i')
+  .replace('attribute', _attribute)
+  .getRegex();
+
+const gfmTable = edit(/^header(?:\n((?:(?! *\n|hr|heading|blockquote|code|fences|list|html|tagLine).*(?:\n|$))*)\n*|$)/, 'i')
   .replace('header', gfmTableHeader)
   .replace('hr', hr)
   .replace('heading', headingInterrupt)
@@ -302,6 +308,7 @@ const gfmTable = edit(/^header(?:\n((?:(?! *\n|hr|heading|blockquote|code|fences
   .replace('fences', ' {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)')
   .replace('list', listStartsBlock)
   .replace('html', _htmlInterrupt) // tables can be interrupted by html blocks of types (1) to (6)
+  .replace('tagLine', _htmlTagLine) // and, unlike paragraphs, by type (7)
   .getRegex();
 
 const blockGfm: Record<BlockKeys, RegExp> = {
