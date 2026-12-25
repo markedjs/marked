@@ -17,6 +17,7 @@ import {
   activeCodeCloserHintFrame,
   activeTagCloserHintFrame,
   backtickRunLength,
+  findCodeCloser,
   hasPossibleTagCloser,
 } from './helpers.ts';
 import { getParagraphRule, inline, linkTail, reflinkTail, type Rules } from './rules.ts';
@@ -38,40 +39,53 @@ const defaultInlineReflink = inline.normal.reflink;
 const maxBacktickLinkItems = 10;
 
 /**
+ * Advance past a code span starting at `pos` (where `src[pos] === '`'`), or past
+ * the entire backtick run when no matching closer exists. Returns the index of
+ * the last character consumed so the caller's loop resumes right after it.
+ */
+function skipCodeSpan(src: string, pos: number, codeRule: RegExp, unclosed: Set<number>): number {
+  if (codeRule === defaultInlineCode) {
+    const runLength = backtickRunLength(src, pos);
+    if (!unclosed.has(runLength)) {
+      const closer = findCodeCloser(src, pos + runLength, runLength);
+      if (closer !== -1) {
+        return closer + runLength - 1;
+      }
+      unclosed.add(runLength);
+    }
+    return pos + runLength - 1;
+  }
+  const code = codeRule.exec(src.slice(pos));
+  return code ? pos + code[0].length - 1 : pos;
+}
+
+/**
  * Remove the bracket escapes that the label match consumed, but leave code
  * spans untouched: their content is literal, so a `\[` or `\]` inside a
  * code span is not an escape.
  */
 function unescapeLinkLabel(label: string, rules: Rules): string {
+  if (!label.includes('\\') || (!label.includes('\\[') && !label.includes('\\]'))) {
+    return label;
+  }
   let result = '';
-  // Lengths of backtick runs that have no closer in the rest of the label.
-  let unclosed: Set<number> | undefined;
+  let last = 0;
+  let unclosedCode: Set<number> | undefined;
   for (let i = 0; i < label.length; i++) {
     // An escaped character (eg. \`) cannot start a code span.
-    if (label[i] === '\\' && label[i + 1] !== undefined && label[i + 1] !== '[' && label[i + 1] !== ']') {
-      result += label[i] + label[i + 1];
+    if (label[i] === '\\' && label[i + 1] !== undefined) {
+      if (label[i + 1] === '[' || label[i + 1] === ']') {
+        result += label.slice(last, i) + label[i + 1];
+        last = i + 2;
+      }
       i++;
       continue;
     }
     if (label[i] === '`') {
-      const runLength = backtickRunLength(label, i);
-      const code = unclosed?.has(runLength) ? null : rules.inline.code.exec(label.slice(i));
-      if (!code && rules.inline.code === defaultInlineCode) {
-        (unclosed ??= new Set()).add(runLength);
-      }
-      const raw = code?.[0] || label.slice(i, i + runLength);
-      result += raw;
-      i += raw.length - 1;
-      continue;
+      i = skipCodeSpan(label, i, rules.inline.code, unclosedCode ??= new Set());
     }
-    if (label[i] === '\\' && (label[i + 1] === '[' || label[i + 1] === ']')) {
-      result += label[i + 1];
-      i++;
-      continue;
-    }
-    result += label[i];
   }
-  return result;
+  return last === 0 ? label : result + label.slice(last);
 }
 
 function outputLink<ParserOutput = string, RendererOutput = string>(cap: string[], link: Pick<Tokens.Link, 'href' | 'title'>, raw: string, lexer: _Lexer<ParserOutput, RendererOutput>, rules: Rules): Tokens.Link | Tokens.Image | undefined {
@@ -315,6 +329,7 @@ function isLabelEndInsideToken(src: string, label: string, labelStart: number, r
     return false;
   }
 
+  let unclosedCode: Set<number> | undefined;
   for (let i = 0; i < label.length; i++) {
     if (label[i] === '\\') {
       i++;
@@ -322,11 +337,8 @@ function isLabelEndInsideToken(src: string, label: string, labelStart: number, r
     }
 
     if (label[i] === '`') {
-      const code = rules.inline.code.exec(label.slice(i));
-      if (code) {
-        i += code[0].length - 1;
-        continue;
-      }
+      i = skipCodeSpan(label, i, rules.inline.code, unclosedCode ??= new Set());
+      continue;
     }
 
     if (label[i] !== '<') {
