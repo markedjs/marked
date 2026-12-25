@@ -1,4 +1,4 @@
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -12,9 +12,11 @@ const USAGE = [
   '  --pr-dir <dir>     PR repository or worktree directory (required)',
   '  --rules            Compare Lexer.rules keys, types, and capture group counts',
   '  --bundle           Compare lib/ bundle sizes and npm pack output',
+  '  --types            Compare generated lib/marked.d.ts public type declarations',
   '  -h, --help         Show this help message',
   '',
-  'If neither --rules nor --bundle is specified, both checks run.',
+  'If none of --rules, --bundle, or --types is specified, all checks run',
+  '(--types is skipped automatically when lib/marked.d.ts is not built).',
 ].join('\n');
 
 function parseArgs(argv) {
@@ -23,6 +25,7 @@ function parseArgs(argv) {
     prDir: null,
     rules: false,
     bundle: false,
+    types: false,
     help: false,
   };
 
@@ -42,6 +45,8 @@ function parseArgs(argv) {
       opts.rules = true;
     } else if (arg === '--bundle') {
       opts.bundle = true;
+    } else if (arg === '--types') {
+      opts.types = 'explicit';
     } else {
       throw new Error(`Unknown option: ${arg}`);
     }
@@ -51,9 +56,10 @@ function parseArgs(argv) {
     throw new Error('Both --base-dir and --pr-dir are required.');
   }
 
-  if (!opts.rules && !opts.bundle) {
+  if (!opts.rules && !opts.bundle && !opts.types) {
     opts.rules = true;
     opts.bundle = true;
+    opts.types = 'auto';
   }
 
   return opts;
@@ -276,6 +282,58 @@ function compareBundles(baseDir, prDir) {
   }
 }
 
+function compareTypes(baseDir, prDir, mode) {
+  const baseDtsPath = resolve(baseDir, 'lib/marked.d.ts');
+  const prDtsPath = resolve(prDir, 'lib/marked.d.ts');
+  const baseExists = existsSync(baseDtsPath);
+  const prExists = existsSync(prDtsPath);
+
+  if (!baseExists || !prExists) {
+    if (mode === 'explicit') {
+      const missing = !baseExists ? `${baseDtsPath} (base)` : `${prDtsPath} (pr)`;
+      const dir = !baseExists ? baseDir : prDir;
+      throw new Error(`Missing ${missing}. Run "npm run build:types" or "npm run build" in ${dir} first.`);
+    }
+    console.log('\n## Public Types Comparison (lib/marked.d.ts)\n');
+    console.log('- Skipped (lib/marked.d.ts not built in one or both directories; run "npm run build:types" and pass --types to compare).');
+    return;
+  }
+
+  const baseContent = readFileSync(baseDtsPath, 'utf8').replace(/\r\n/g, '\n');
+  const prContent = readFileSync(prDtsPath, 'utf8').replace(/\r\n/g, '\n');
+
+  console.log('\n## Public Types Comparison (lib/marked.d.ts)\n');
+  if (baseContent === prContent) {
+    console.log('- No changes');
+    return;
+  }
+
+  let diffText = '';
+  try {
+    diffText = execFileSync(
+      'git',
+      ['diff', '--no-index', '--no-color', '--', baseDtsPath, prDtsPath],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+  } catch(err) {
+    if (err?.status === 1 && typeof err.stdout === 'string') {
+      diffText = err.stdout;
+    } else {
+      const baseLines = baseContent.split('\n').length;
+      const prLines = prContent.split('\n').length;
+      const lineDelta = prLines - baseLines;
+      console.log(`- Changed (${baseContent.length} B -> ${prContent.length} B, ${lineDelta >= 0 ? '+' : ''}${lineDelta} lines; git diff unavailable).`);
+      console.log('- WARN: inspect lib/marked.d.ts manually for leaked internal fields (e.g., Lexer.state) or breaking type changes.');
+      return;
+    }
+  }
+
+  console.log('```diff');
+  console.log(diffText.trimEnd());
+  console.log('```');
+  console.log('\n- WARN: lib/marked.d.ts changed; verify no internal fields leaked (e.g., Lexer.state) and check for breaking public type changes.');
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help) {
@@ -288,6 +346,9 @@ async function main() {
   }
   if (opts.bundle) {
     compareBundles(opts.baseDir, opts.prDir);
+  }
+  if (opts.types) {
+    compareTypes(opts.baseDir, opts.prDir, opts.types);
   }
 }
 
