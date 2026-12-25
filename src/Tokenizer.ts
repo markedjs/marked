@@ -16,6 +16,7 @@ import {
   cachedLastPossibleDelCloserIndex,
   activeTagCloserHintFrame,
   hasPossibleTagCloser,
+  cachedLastPossibleCloserInRange,
 } from './helpers.ts';
 import { getParagraphRule, inline, type Rules } from './rules.ts';
 import type { _Lexer } from './Lexer.ts';
@@ -329,6 +330,514 @@ const quoteEnd = new Set(['code', 'heading', 'hr', 'html', 'table']);
 /**
  * Tokenizer
  */
+export interface CachedDelimSpan {
+  lLength: number;
+  absEnd: number;
+}
+
+export interface CachedDelimFailure {
+  sig: number;
+  frameEnd: number;
+}
+
+export interface InlineDelimCache {
+  matched?: Map<number, CachedDelimSpan>;
+  failed?: Map<number, CachedDelimFailure>;
+  rootMaskedSrc?: string;
+  memoize?: boolean;
+}
+
+const CHAR_TILDE = 126;
+const DELIM_CACHE_THRESHOLD = 4;
+
+function checkDelimCache(
+  cache: InlineDelimCache,
+  pos: number,
+  lLength: number,
+  sig: number,
+  frameEnd: number,
+): number {
+  const m = cache.matched?.get(pos);
+  if (m && m.lLength === lLength && m.absEnd <= frameEnd) {
+    return m.absEnd;
+  }
+  const f = cache.failed?.get(pos);
+  return f && f.sig === sig && f.frameEnd === frameEnd ? -1 : 0;
+}
+
+function makeEmStrongSpan<ParserOutput, RendererOutput>(
+  tokenizer: _Tokenizer<ParserOutput, RendererOutput>,
+  len: number,
+  raw: string,
+  deferred: boolean,
+): Tokens.Em | Tokens.Strong {
+  const odd = len % 2;
+  const text = odd ? raw.slice(1, -1) : raw.slice(2, -2);
+  return {
+    type: odd ? 'em' : 'strong',
+    raw,
+    text,
+    tokens: deferred ? [] : tokenizer.lexer.inlineTokens(text),
+  };
+}
+
+function popEmStrongFailCands(failCands: number[] | undefined, cap: number): void {
+  if (failCands) {
+    while (failCands.length > 0 && failCands[failCands.length - 1] > cap) {
+      failCands.length -= 2;
+    }
+  }
+}
+
+function pushEmStrongFailCand(
+  failCands: number[] | undefined,
+  maskedSrc: string,
+  match: RegExpExecArray,
+  leadChar: string,
+  candPos: number,
+  threshold: number,
+  rLength: number,
+  runMod: number,
+  midOpenTotal: number,
+  openerCanClose: boolean,
+  hasLeadingOrphan: boolean,
+): void {
+  if (!failCands || hasLeadingOrphan || threshold < 0 || midOpenTotal > 0 || (rLength % 3) !== runMod) return;
+  const afterIdx = match.index + leadChar.length + rLength;
+  if (leadChar !== '~' && maskedSrc[afterIdx] !== '~' && !!(match[5] || match[6]) === openerCanClose) {
+    failCands.push(candPos, threshold);
+  }
+}
+
+export function matchEmStrong<ParserOutput, RendererOutput>(
+  tokenizer: _Tokenizer<ParserOutput, RendererOutput>,
+  src: string,
+  maskedSrc: string,
+  prevChar = '',
+  cache?: InlineDelimCache,
+  rootOffset = 0,
+  frameEnd = rootOffset + src.length,
+): Tokens.Em | Tokens.Strong | undefined {
+  const delimChar = src[0];
+  if (delimChar !== '*' && delimChar !== '_') return;
+  const srcStart = maskedSrc.length - src.length;
+  const cacheRoot = cache?.rootMaskedSrc;
+  const lastPossibleEmStrongCloserIndex = cacheRoot
+    ? cachedLastPossibleCloserInRange(tokenizer, cacheRoot, delimChar, frameEnd) - rootOffset
+    : cachedLastPossibleEmStrongCloserIndex(tokenizer, maskedSrc, delimChar);
+  if (lastPossibleEmStrongCloserIndex <= srcStart) return;
+
+  let match = tokenizer.rules.inline.emStrongLDelim.exec(src);
+  if (!match) return;
+  if (!match[1] && !match[2] && !match[3] && !match[4]) return;
+
+  // A mid-run opener (for example the second star of an unmatched `**`) must
+  // only pair with a delimiter that can only close, otherwise it steals the
+  // opener of a later span (`**a*b*c` must be `**a<em>b</em>c`).
+  const midRun = prevChar === delimChar;
+
+  // The start of this delimiter run may already be behind src, either taken
+  // as text after the whole run failed to match or used to close an earlier
+  // span. Flanking and rules 9-10 are about the whole run, so find its start.
+  // Pedantic follows markdown.pl, which has no such rules.
+  let runStart = srcStart;
+  while (!tokenizer.options.pedantic && runStart > 0 && maskedSrc[runStart - 1] === delimChar) {
+    runStart--;
+  }
+  const runPrevChar = [...maskedSrc.slice(Math.max(0, runStart - 2), runStart)].at(-1) ?? '';
+  // The other delimiter character counts as punctuation here (`_**a*`, `*_#_`)
+  const runPrevPunct = runPrevChar === '*' || runPrevChar === '_' || tokenizer.rules.inline.punctuation.test(runPrevChar);
+  if (runStart < srcStart) {
+    prevChar = runPrevChar;
+  }
+  const prevPunct = runStart < srcStart
+    ? runPrevPunct
+    : prevChar === '*' || prevChar === '_' || tokenizer.rules.inline.punctuation.test(prevChar);
+
+  // _ can't be between two alphanumerics. \p{L}\p{N} includes non-english alphabet/numbers as well;
+  // \p{M} (Arabic harakat, Indic vowel signs) and \p{Cf} (RLM, LRM, ZWJ) are neither space nor punctuation
+  if (match[4] && tokenizer.rules.other.unicodeAlphaNumeric.test(prevChar)) return;
+
+  const nextChar = match[1] || match[3] || '';
+
+  if (!nextChar || !prevChar || prevPunct) {
+    // unicode Regex counts emoji as 1 char; spread into array for proper count (used multiple times below)
+    const lLength = [...match[0]].length - 1;
+    let rDelim;
+    let rLength = 0;
+    let delimTotal = lLength;
+    let midDelimTotal = 0;
+    let midOpenTotal = 0;
+    let midOpenLength = 0;
+    let otherDelimIndex = 0;
+    const otherDelim = delimChar === '*' ? '_' : '*';
+
+    const memoize = Boolean(cache?.memoize);
+    let absOpenPos = 0;
+    const runLength = srcStart - runStart + lLength;
+    const openerCanClose = !tokenizer.options.pedantic && !!runPrevChar.trim()
+      && (!!nextChar || (delimChar === '*' && !runPrevPunct));
+    if (delimChar !== '*' && delimChar !== '_') return;
+
+    let runMod = 0;
+    let sig = 0;
+    if (memoize) {
+      absOpenPos = rootOffset + srcStart;
+      runMod = runLength % 3;
+      sig = lLength * 24 + (delimChar === '_' ? 12 : 0) + runMod * 4 + (midRun ? 2 : 0) + (openerCanClose ? 1 : 0);
+      const cached = checkDelimCache(cache!, absOpenPos, lLength, sig, frameEnd);
+      if (cached > 0) {
+        return makeEmStrongSpan(tokenizer, lLength, src.slice(0, cached - absOpenPos), true);
+      }
+      if (cached < 0) {
+        return;
+      }
+    }
+
+    const endReg = delimChar === '*' ? tokenizer.rules.inline.emStrongRDelimAst : tokenizer.rules.inline.emStrongRDelimUnd;
+    const emStrongCloserWindowStart = srcStart + lLength;
+    if (lastPossibleEmStrongCloserIndex < emStrongCloserWindowStart) return;
+    // Clip maskedSrc to same section of string as src (move to lexer?)
+    maskedSrc = maskedSrc.slice(-1 * src.length + lLength);
+    let lastPossibleEmStrongCloserIndexInWindow = lastPossibleEmStrongCloserIndex - emStrongCloserWindowStart;
+    const absWinStart = rootOffset + emStrongCloserWindowStart;
+    endReg.lastIndex = 0;
+
+    let steps = 0;
+    let brokeEarly = false;
+    let hadRule910 = false;
+    let nextOpenId = 0;
+    let invAllBefore = -1;
+    let invMod1Before = -1;
+    let invMod2Before = -1;
+    // openStack entries are [absPos, len, prevDelim, meta ((id << 3) | ((rLength % 3) << 1) | invalidated)];
+    // failCands is a monotonic stack of [absPos, threshold] enabled after DELIM_CACHE_THRESHOLD steps.
+    let openStack: number[] | undefined;
+    let failCands: number[] | undefined;
+
+    while ((match = endReg.exec(maskedSrc)) !== null) {
+      if (match.index > lastPossibleEmStrongCloserIndexInWindow) break;
+      rDelim = match[1] || match[2] || match[3] || match[4] || match[5] || match[6];
+
+      if (!rDelim) continue; // skip single * in __abc*abc__
+
+      rLength = [...rDelim].length;
+      if (memoize && ++steps === DELIM_CACHE_THRESHOLD) {
+        if (!midRun) {
+          openStack = [];
+        }
+        failCands = [];
+      }
+
+      const leadChar = (openStack || failCands) ? [...match[0]][0] : '';
+      const absDelimStart = (openStack || failCands) ? absWinStart + match.index + leadChar.length : 0;
+
+      // A closer used up by spans opened inside this run does not pair with
+      // the run, so rules 9-10 do not apply to it (`a**b *c* d**`).
+      const closesRun = rLength > delimTotal - lLength;
+      // A delimiter that rules 9-10 kept from closing this run opened its
+      // own span, and a later closer pairs with it first: `*a**b**` must be
+      // `*a<strong>b</strong>`, not `<em>a**b*</em>` (rule 11: emphasis
+      // cannot end with a literal `*`). A span of the other delimiter
+      // character can remove that opener, so then keep the old pairing.
+      let closesMid = rLength <= midOpenTotal
+        && !!((midOpenLength + rLength) % 3 || !(midOpenLength % 3 || rLength % 3));
+      if (closesMid) {
+        while (otherDelimIndex < match.index && maskedSrc[otherDelimIndex] !== otherDelim) otherDelimIndex++;
+        closesMid = otherDelimIndex >= match.index;
+      }
+
+      const candMatch = (openStack && (match[3] || match[4]))
+        || (failCands && (midRun ? rLength > lLength : rLength === lLength));
+      let hasLeadingOrphan = false;
+      if (candMatch) {
+        let orphanIdx = match.index + leadChar.length + rLength;
+        while (orphanIdx < maskedSrc.length && maskedSrc[orphanIdx] !== '*' && maskedSrc[orphanIdx] !== '_') {
+          orphanIdx++;
+        }
+        hasLeadingOrphan = maskedSrc[orphanIdx] === otherDelim && maskedSrc[orphanIdx + 1] === otherDelim;
+      }
+
+      if (match[3] || match[4]) { // found another Left Delim
+        if (openStack) {
+          openStack.push(
+            absDelimStart,
+            rLength,
+            delimTotal,
+            (nextOpenId++ << 3) | ((rLength % 3) << 1) | ((midOpenTotal > 0 || hasLeadingOrphan) ? 1 : 0),
+          );
+        }
+        delimTotal += rLength;
+        if (failCands && (!midRun ? rLength === lLength : rLength > lLength)) {
+          pushEmStrongFailCand(failCands, maskedSrc, match, leadChar, absDelimStart + rLength - lLength, delimTotal - lLength, rLength, runMod, midOpenTotal, openerCanClose, hasLeadingOrphan);
+        }
+        continue;
+      } else if (match[5] || match[6] || (openerCanClose && closesRun)) { // either Left or Right Delim
+        if (runLength % 3 && !((runLength + rLength) % 3)) { // CommonMark Emphasis Rules 9-10
+          hadRule910 = true;
+          if (midRun && (match[5] || match[6])) {
+            // A delimiter that can also open and cannot close this run
+            // opens its own span; a later closer pairs with it, not with a
+            // mid-run opener (`**a*a*` must be `**a<em>a</em>`).
+            brokeEarly = true;
+            break;
+          }
+          invAllBefore = nextOpenId;
+          popEmStrongFailCands(failCands, delimTotal - 1);
+          if (closesMid) {
+            midDelimTotal -= rLength;
+            midOpenTotal -= rLength;
+          } else {
+            midDelimTotal += rLength;
+            if (!tokenizer.options.pedantic && (match[5] || match[6])) {
+              midOpenTotal += rLength;
+              midOpenLength = rLength;
+            }
+          }
+          continue;
+        }
+      }
+
+      // shortcut: where this closer would end the scan, this run stays
+      // unmatched even if a later closer could close it. Known gap:
+      // `*a**b** c*` gives `*a<strong>b</strong> c*` where CommonMark gives
+      // `<em>a<strong>b</strong> c</em>`; scanning on would make emphasis
+      // quadratic.
+      if (closesMid && delimTotal <= rLength) {
+        if (rLength !== midOpenTotal || endReg.lastIndex > lastPossibleEmStrongCloserIndexInWindow) {
+          brokeEarly = true;
+          break;
+        }
+        invAllBefore = nextOpenId;
+        popEmStrongFailCands(failCands, delimTotal - rLength - 1);
+        midOpenTotal = 0;
+        midDelimTotal -= rLength;
+        lastPossibleEmStrongCloserIndexInWindow = maskedSrc.indexOf(delimChar, endReg.lastIndex);
+        continue;
+      }
+
+      let preSubtractCap = delimTotal - 1;
+      if (failCands) {
+        if ((openerCanClose && !closesRun && !match[5] && !match[6] && runMod && !((runMod + rLength) % 3))
+          || (midOpenTotal > 0 && !closesRun)) {
+          preSubtractCap = Math.min(preSubtractCap, delimTotal - lLength - rLength);
+        }
+        if (closesMid) {
+          preSubtractCap = Math.min(preSubtractCap, delimTotal - rLength - 1);
+        }
+      }
+
+      if (closesMid) {
+        invAllBefore = nextOpenId;
+      }
+      if (!tokenizer.options.pedantic && (match[5] || match[6])) {
+        const conflictMod = rLength % 3;
+        if (conflictMod === 2) invMod1Before = nextOpenId;
+        else if (conflictMod === 1) invMod2Before = nextOpenId;
+      }
+
+      const oldDelim = delimTotal;
+      delimTotal -= rLength;
+      // Closing part of this run also closes the openers inside it
+      if (closesRun) midOpenTotal = 0;
+
+      if (memoize && openStack && openStack.length > 0) {
+        let curDelim = oldDelim;
+        let rem = rLength;
+        let used = 0;
+        const matchedMap = (cache!.matched ??= new Map<number, CachedDelimSpan>());
+        while (openStack.length > 0 && delimTotal <= openStack[openStack.length - 2]) {
+          const topMeta = openStack.pop()!;
+          const topPrev = openStack.pop()!;
+          const topLen = openStack.pop()!;
+          const topPos = openStack.pop()!;
+          const topId = topMeta >> 3;
+          const topMod = (topMeta >> 1) & 3;
+          const valid = (topMeta & 1) === 0
+            && topId >= invAllBefore
+            && !(topMod === 1 && topId < invMod1Before)
+            && !(topMod === 2 && topId < invMod2Before);
+          if (valid && curDelim === topPrev + topLen && rem >= topLen) {
+            used += topLen;
+            curDelim -= topLen;
+            rem -= topLen;
+            const topTrim = topLen % 2 ? 1 : 2;
+            const spanEnd = absDelimStart + used;
+            matchedMap.set(topPos, { lLength: topLen, absEnd: spanEnd });
+            const remLen = topLen - topTrim;
+            const remMod = remLen % 3;
+            if (!hadRule910 && !(match[5] || match[6]) && remLen > 0 && remLen <= 2
+              && !(remMod === 1 && topId < invMod1Before) && !(remMod === 2 && topId < invMod2Before)) {
+              matchedMap.set(topPos + topTrim, { lLength: remLen, absEnd: spanEnd - topTrim });
+            }
+          } else {
+            curDelim = delimTotal;
+            rem = 0;
+          }
+        }
+        if (openStack.length > 0) {
+          const topIdx = openStack.length - 1;
+          if (delimTotal < openStack[topIdx - 1] + openStack[topIdx - 2]) {
+            openStack[topIdx] |= 1;
+          }
+        }
+      }
+
+      if (delimTotal > 0) {
+        if (failCands) {
+          popEmStrongFailCands(failCands, Math.min(preSubtractCap, delimTotal - 1));
+          if ((match[5] || match[6]) && (!midRun ? rLength === lLength : rLength > lLength)) {
+            pushEmStrongFailCand(failCands, maskedSrc, match, leadChar, absDelimStart + rLength - lLength, delimTotal - lLength, rLength, runMod, midOpenTotal, openerCanClose, hasLeadingOrphan);
+          }
+        }
+        continue; // Haven't found enough closing delimiters
+      }
+
+      // Remove extra characters. *a*** -> *a*
+      rLength = Math.min(rLength, rLength + delimTotal + midDelimTotal);
+      // char length can be >1 for unicode characters;
+      const lastCharLength = leadChar ? leadChar.length : [...match[0]][0].length;
+      const raw = src.slice(0, lLength + match.index + lastCharLength + rLength);
+
+      return makeEmStrongSpan(tokenizer, Math.min(lLength, rLength), raw, Boolean(cache));
+    }
+
+    if (!brokeEarly && failCands && failCands.length > 0 && memoize) {
+      const failMap = (cache!.failed ??= new Map<number, CachedDelimFailure>());
+      for (let k = 0; k < failCands.length; k += 2) {
+        failMap.set(failCands[k], { sig, frameEnd });
+      }
+    }
+  }
+}
+
+export function matchDel<ParserOutput, RendererOutput>(
+  tokenizer: _Tokenizer<ParserOutput, RendererOutput>,
+  src: string,
+  maskedSrc: string,
+  prevChar = '',
+  cache?: InlineDelimCache,
+  rootOffset = 0,
+  frameEnd = rootOffset + src.length,
+): Tokens.Del | undefined {
+  if (src.charCodeAt(0) !== CHAR_TILDE) return; // ~
+  const srcStart = maskedSrc.length - src.length;
+  const cacheRoot = cache?.rootMaskedSrc;
+  const lastPossibleDelCloserIndex = cacheRoot
+    ? cachedLastPossibleCloserInRange(tokenizer, cacheRoot, '~', frameEnd) - rootOffset
+    : cachedLastPossibleDelCloserIndex(tokenizer, maskedSrc);
+  if (lastPossibleDelCloserIndex <= srcStart) return;
+
+  let match = tokenizer.rules.inline.delLDelim.exec(src);
+  if (!match) return;
+
+  const nextChar = match[1] || '';
+
+  if (!nextChar || !prevChar
+    || prevChar === '*' || prevChar === '_'
+    || (srcStart > 0 && maskedSrc[srcStart - 1] === '_')
+    || tokenizer.rules.inline.punctuation.test(prevChar)) {
+    // unicode Regex counts emoji as 1 char; spread into array for proper count
+    const lLength = [...match[0]].length - 1;
+    let rDelim;
+    let rLength = 0;
+    let delimTotal = lLength;
+    let absOpenPos = 0;
+    const memoize = Boolean(cache?.memoize);
+
+    if (memoize) {
+      absOpenPos = rootOffset + (maskedSrc.length - src.length);
+      const cached = checkDelimCache(cache!, absOpenPos, lLength, -lLength, frameEnd);
+      if (cached > 0) {
+        const raw = src.slice(0, cached - absOpenPos);
+        return {
+          type: 'del',
+          raw,
+          text: raw.slice(lLength, -lLength),
+          tokens: [],
+        };
+      }
+      if (cached < 0) {
+        return;
+      }
+    }
+
+    const endReg = tokenizer.rules.inline.delRDelim;
+    const delCloserWindowStart = srcStart + lLength;
+    if (lastPossibleDelCloserIndex < delCloserWindowStart) return;
+    // Clip maskedSrc to same section of string as src
+    maskedSrc = maskedSrc.slice(-1 * src.length + lLength);
+    const lastPossibleDelCloserIndexInWindow = lastPossibleDelCloserIndex - delCloserWindowStart;
+    const absWinStart = rootOffset + delCloserWindowStart;
+    endReg.lastIndex = 0;
+
+    let steps = 0;
+    // Flat [absPos, prevDelim, ...] stack enabled after DELIM_CACHE_THRESHOLD steps.
+    let delStack: number[] | undefined;
+
+    while ((match = endReg.exec(maskedSrc)) !== null) {
+      if (match.index > lastPossibleDelCloserIndexInWindow) break;
+      rDelim = match[1] || match[2] || match[3] || match[4] || match[5] || match[6];
+
+      if (!rDelim) continue;
+
+      rLength = [...rDelim].length;
+
+      if (rLength !== lLength) continue;
+
+      if (memoize && ++steps === DELIM_CACHE_THRESHOLD) {
+        delStack = [];
+      }
+
+      if (match[3] || match[4]) { // found another Left Delim
+        if (delStack) {
+          const leadLen = [...match[0]][0].length;
+          delStack.push(absWinStart + match.index + leadLen, delimTotal);
+        }
+        delimTotal += rLength;
+        continue;
+      }
+
+      delimTotal -= rLength;
+
+      if (memoize && delStack && delStack.length > 0 && delimTotal === delStack[delStack.length - 1]) {
+        delStack.pop();
+        const topPos = delStack.pop()!;
+        const leadLen = [...match[0]][0].length;
+        const matchedMap = (cache!.matched ??= new Map<number, CachedDelimSpan>());
+        matchedMap.set(topPos, {
+          lLength,
+          absEnd: absWinStart + match.index + leadLen + lLength,
+        });
+      }
+
+      if (delimTotal > 0) continue; // Haven't found enough closing delimiters
+
+      // Remove extra characters
+      rLength = Math.min(rLength, rLength + delimTotal);
+      // char length can be >1 for unicode characters
+      const lastCharLength = [...match[0]][0].length;
+      const raw = src.slice(0, lLength + match.index + lastCharLength + rLength);
+
+      // Create del token - only single ~ or double ~~ supported
+      const text = raw.slice(lLength, -lLength);
+      return {
+        type: 'del',
+        raw,
+        text,
+        tokens: cache ? [] : tokenizer.lexer.inlineTokens(text),
+      };
+    }
+
+    if (delStack && delStack.length > 0 && memoize) {
+      const failMap = (cache!.failed ??= new Map<number, CachedDelimFailure>());
+      for (let i = 0; i < delStack.length; i += 2) {
+        failMap.set(delStack[i], { sig: -lLength, frameEnd });
+      }
+    }
+  }
+}
+
 export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   options: MarkedOptions<ParserOutput, RendererOutput>;
   rules!: Rules; // set by the lexer
@@ -1153,7 +1662,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     if (src.charCodeAt(0) !== 60) return; // <
     if (this.rules.inline.tag === defaultInlineTag) {
       const frame = activeTagCloserHintFrame(this, src);
-      if (frame && !hasPossibleTagCloser(frame, frame.src.length - src.length)) {
+      if (frame && !hasPossibleTagCloser(frame, frame.currentOffset ?? (frame.src.length - src.length))) {
         return;
       }
     }
@@ -1293,157 +1802,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   emStrong(src: string, maskedSrc: string, prevChar = ''): Tokens.Em | Tokens.Strong | undefined {
-    const delimChar = src[0];
-    if (delimChar !== '*' && delimChar !== '_') return;
-    // An override can fall back here at each position in a run the lexer would normally skip.
-    const srcStart = maskedSrc.length - src.length;
-    const lastPossibleEmStrongCloserIndex = cachedLastPossibleEmStrongCloserIndex(this, maskedSrc, delimChar);
-    if (lastPossibleEmStrongCloserIndex <= srcStart) return;
-
-    let match = this.rules.inline.emStrongLDelim.exec(src);
-    if (!match) return;
-    if (!match[1] && !match[2] && !match[3] && !match[4]) return;
-
-    // A mid-run opener (for example the second star of an unmatched `**`) must
-    // only pair with a delimiter that can only close, otherwise it steals the
-    // opener of a later span (`**a*b*c` must be `**a<em>b</em>c`).
-    const midRun = prevChar === delimChar;
-
-    // The start of this delimiter run may already be behind src, either taken
-    // as text after the whole run failed to match or used to close an earlier
-    // span. Flanking and rules 9-10 are about the whole run, so find its start.
-    // Pedantic follows markdown.pl, which has no such rules.
-    let runStart = srcStart;
-    while (!this.options.pedantic && runStart > 0 && maskedSrc[runStart - 1] === delimChar) {
-      runStart--;
-    }
-    const runPrevChar = [...maskedSrc.slice(Math.max(0, runStart - 2), runStart)].at(-1) ?? '';
-    // The other delimiter character counts as punctuation here (`_**a*`, `*_#_`)
-    const runPrevPunct = runPrevChar === '*' || runPrevChar === '_' || this.rules.inline.punctuation.test(runPrevChar);
-    if (runStart < srcStart) {
-      prevChar = runPrevChar;
-    }
-    const prevPunct = runStart < srcStart
-      ? runPrevPunct
-      : prevChar === '*' || prevChar === '_' || this.rules.inline.punctuation.test(prevChar);
-
-    // _ can't be between two alphanumerics. \p{L}\p{N} includes non-english alphabet/numbers as well;
-    // \p{M} (Arabic harakat, Indic vowel signs) and \p{Cf} (RLM, LRM, ZWJ) are neither space nor punctuation
-    if (match[4] && this.rules.other.unicodeAlphaNumeric.test(prevChar)) return;
-
-    const nextChar = match[1] || match[3] || '';
-
-    if (!nextChar || !prevChar || prevPunct) {
-      // unicode Regex counts emoji as 1 char; spread into array for proper count (used multiple times below)
-      const lLength = [...match[0]].length - 1;
-      let rDelim, rLength, delimTotal = lLength, midDelimTotal = 0, midOpenTotal = 0, midOpenLength = 0, otherDelimIndex = 0;
-      const otherDelim = delimChar === '*' ? '_' : '*';
-
-      // Rules 9-10 count the whole run, and also apply when the opener could
-      // close as well (`a*b**`, where `*` is both left- and right-flanking).
-      const runLength = srcStart - runStart + lLength;
-      const openerCanClose = !this.options.pedantic && !!runPrevChar.trim()
-        && (!!nextChar || (delimChar === '*' && !runPrevPunct));
-      const endReg = delimChar === '*' ? this.rules.inline.emStrongRDelimAst : this.rules.inline.emStrongRDelimUnd;
-      const emStrongCloserWindowStart = srcStart + lLength;
-      if (lastPossibleEmStrongCloserIndex < emStrongCloserWindowStart) return;
-      // Clip maskedSrc to same section of string as src (move to lexer?)
-      maskedSrc = maskedSrc.slice(-1 * src.length + lLength);
-      let lastPossibleEmStrongCloserIndexInWindow = lastPossibleEmStrongCloserIndex - emStrongCloserWindowStart;
-      endReg.lastIndex = 0;
-
-      while ((match = endReg.exec(maskedSrc)) !== null) {
-        if (match.index > lastPossibleEmStrongCloserIndexInWindow) break;
-        rDelim = match[1] || match[2] || match[3] || match[4] || match[5] || match[6];
-
-        if (!rDelim) continue; // skip single * in __abc*abc__
-
-        rLength = [...rDelim].length;
-
-        // A closer used up by spans opened inside this run does not pair with
-        // the run, so rules 9-10 do not apply to it (`a**b *c* d**`).
-        const closesRun = rLength > delimTotal - lLength;
-        // A delimiter that rules 9-10 kept from closing this run opened its
-        // own span, and a later closer pairs with it first: `*a**b**` must be
-        // `*a<strong>b</strong>`, not `<em>a**b*</em>` (rule 11: emphasis
-        // cannot end with a literal `*`). A span of the other delimiter
-        // character can remove that opener, so then keep the old pairing.
-        let closesMid = rLength <= midOpenTotal
-          && !!((midOpenLength + rLength) % 3 || !(midOpenLength % 3 || rLength % 3));
-        if (closesMid) {
-          while (otherDelimIndex < match.index && maskedSrc[otherDelimIndex] !== otherDelim) otherDelimIndex++;
-          closesMid = otherDelimIndex >= match.index;
-        }
-
-        if (match[3] || match[4]) { // found another Left Delim
-          delimTotal += rLength;
-          continue;
-        } else if (match[5] || match[6] || (openerCanClose && closesRun)) { // either Left or Right Delim
-          if (runLength % 3 && !((runLength + rLength) % 3)) { // CommonMark Emphasis Rules 9-10
-            if (midRun && (match[5] || match[6])) {
-              // A delimiter that can also open and cannot close this run
-              // opens its own span; a later closer pairs with it, not with a
-              // mid-run opener (`**a*a*` must be `**a<em>a</em>`).
-              break;
-            }
-            if (closesMid) {
-              midDelimTotal -= rLength;
-              midOpenTotal -= rLength;
-            } else {
-              midDelimTotal += rLength;
-              if (!this.options.pedantic && (match[5] || match[6])) {
-                midOpenTotal += rLength;
-                midOpenLength = rLength;
-              }
-            }
-            continue;
-          }
-        }
-
-        // In `*a**b** c*` the second `**` closes only the inner span. Try
-        // just the next run for the outer span so unmatched openers don't
-        // repeatedly scan the rest of the paragraph.
-        if (closesMid && delimTotal <= rLength) {
-          if (rLength !== midOpenTotal || endReg.lastIndex > lastPossibleEmStrongCloserIndexInWindow) break;
-          midOpenTotal = 0;
-          midDelimTotal -= rLength;
-          lastPossibleEmStrongCloserIndexInWindow = maskedSrc.indexOf(delimChar, endReg.lastIndex);
-          continue;
-        }
-
-        delimTotal -= rLength;
-        // Closing part of this run also closes the openers inside it
-        if (closesRun) midOpenTotal = 0;
-
-        if (delimTotal > 0) continue; // Haven't found enough closing delimiters
-
-        // Remove extra characters. *a*** -> *a*
-        rLength = Math.min(rLength, rLength + delimTotal + midDelimTotal);
-        // char length can be >1 for unicode characters;
-        const lastCharLength = [...match[0]][0].length;
-        const raw = src.slice(0, lLength + match.index + lastCharLength + rLength);
-
-        // Create `em` if smallest delimiter has odd char count. *a***
-        if (Math.min(lLength, rLength) % 2) {
-          const text = raw.slice(1, -1);
-          return {
-            type: 'em',
-            raw,
-            text,
-            tokens: this.lexer.inlineTokens(text),
-          };
-        }
-
-        // Create 'strong' if smallest delimiter has even char count. **a***
-        const text = raw.slice(2, -2);
-        return {
-          type: 'strong',
-          raw,
-          text,
-          tokens: this.lexer.inlineTokens(text),
-        };
-      }
-    }
+    return matchEmStrong(this, src, maskedSrc, prevChar);
   }
 
   codespan(src: string): Tokens.Codespan | undefined {
@@ -1477,69 +1836,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   del(src: string, maskedSrc: string, prevChar = ''): Tokens.Del | undefined {
-    if (src.charCodeAt(0) !== 126) return; // ~
-    const srcStart = maskedSrc.length - src.length;
-    const lastPossibleDelCloserIndex = cachedLastPossibleDelCloserIndex(this, maskedSrc);
-    if (lastPossibleDelCloserIndex <= srcStart) return;
-
-    let match = this.rules.inline.delLDelim.exec(src);
-    if (!match) return;
-
-    const nextChar = match[1] || '';
-
-    // inline.punctuation excludes `*` and `_`, and the lexer leaves prevChar
-    // unchanged after a literal `_`, so check maskedSrc for a preceding `_`.
-    if (!nextChar || !prevChar
-      || prevChar === '*' || prevChar === '_'
-      || (srcStart > 0 && maskedSrc[srcStart - 1] === '_')
-      || this.rules.inline.punctuation.test(prevChar)) {
-      // unicode Regex counts emoji as 1 char; spread into array for proper count
-      const lLength = [...match[0]].length - 1;
-      let rDelim, rLength, delimTotal = lLength;
-
-      const endReg = this.rules.inline.delRDelim;
-      const delCloserWindowStart = srcStart + lLength;
-      if (lastPossibleDelCloserIndex < delCloserWindowStart) return;
-      // Clip maskedSrc to same section of string as src
-      maskedSrc = maskedSrc.slice(-1 * src.length + lLength);
-      const lastPossibleDelCloserIndexInWindow = lastPossibleDelCloserIndex - delCloserWindowStart;
-      endReg.lastIndex = 0;
-
-      while ((match = endReg.exec(maskedSrc)) !== null) {
-        if (match.index > lastPossibleDelCloserIndexInWindow) break;
-        rDelim = match[1] || match[2] || match[3] || match[4] || match[5] || match[6];
-
-        if (!rDelim) continue;
-
-        rLength = [...rDelim].length;
-
-        if (rLength !== lLength) continue;
-
-        if (match[3] || match[4]) { // found another Left Delim
-          delimTotal += rLength;
-          continue;
-        }
-
-        delimTotal -= rLength;
-
-        if (delimTotal > 0) continue; // Haven't found enough closing delimiters
-
-        // Remove extra characters
-        rLength = Math.min(rLength, rLength + delimTotal);
-        // char length can be >1 for unicode characters
-        const lastCharLength = [...match[0]][0].length;
-        const raw = src.slice(0, lLength + match.index + lastCharLength + rLength);
-
-        // Create del token - only single ~ or double ~~ supported
-        const text = raw.slice(lLength, -lLength);
-        return {
-          type: 'del',
-          raw,
-          text,
-          tokens: this.lexer.inlineTokens(text),
-        };
-      }
-    }
+    return matchDel(this, src, maskedSrc, prevChar);
   }
 
   autolink(src: string): Tokens.Link | undefined {

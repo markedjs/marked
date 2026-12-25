@@ -1,4 +1,4 @@
-import { _Tokenizer, defaultInlineAutolink, defaultInlineTag, tokenizeText } from './Tokenizer.ts';
+import { _Tokenizer, defaultInlineAutolink, defaultInlineTag, tokenizeText, matchEmStrong, matchDel, type InlineDelimCache } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import { other, block, inline, getEmailRules } from './rules.ts';
 import {
@@ -6,6 +6,7 @@ import {
   cachedCloseableEmStrongCharsAfter,
   cachedLastPossibleDelCloserIndex,
   cachedLastPossibleEmStrongCloserIndex,
+  cachedLastPossibleCloserInRange,
   endInlineCloserScan,
   hasPossibleTagCloser,
   normalizeLabel,
@@ -13,6 +14,63 @@ import {
 import type { TagCloserHintFrame } from './helpers.ts';
 import type { Token, TokensList, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
+
+const CHAR_TILDE = 126;
+const FLAT_INLINE_DEPTH = 16;
+const FLAT_INLINE_LENGTH = 512;
+
+interface InlineFrame {
+  src: string;
+  maskedSrc: string;
+  frameStart: number;
+  frameEnd: number;
+  tokens: Token[];
+  surplusCheckedUntil: number;
+}
+
+function isWordOrDotHyphen(c: number): boolean {
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 46 || c === 45;
+}
+
+function findTailEmail(
+  rootSrc: string,
+  frameStart: number,
+  frameEnd: number,
+  emailRules: false | ReturnType<typeof getEmailRules> | undefined,
+): [number, number] {
+  if (!emailRules) return [Infinity, Infinity];
+  let i = frameEnd - 1;
+  while (i >= frameStart && isWordOrDotHyphen(rootSrc.charCodeAt(i))) i--;
+  if (i >= frameStart && rootSrc.charCodeAt(i) === 64) {
+    let k = i - 1;
+    while (k >= frameStart) {
+      const c = rootSrc.charCodeAt(k);
+      if (!isWordOrDotHyphen(c) && c !== 43) break;
+      k--;
+    }
+    const wordStart = Math.max(frameStart, k);
+    emailRules.bare.lastIndex = 0;
+    const tailMatch = emailRules.bare.exec(rootSrc.slice(wordStart, frameEnd));
+    emailRules.bare.lastIndex = 0;
+    if (tailMatch) {
+      return [wordStart + tailMatch.index + tailMatch[1].length, wordStart + tailMatch.index + tailMatch[0].length];
+    }
+  }
+  return [Infinity, Infinity];
+}
+
+function syncLinkParenPossible(rootSrc: string, nextParen: number, pos: number, frameEnd: number, state: { linkParenPossible: boolean }): number {
+  if (nextParen === -2) {
+    nextParen = rootSrc.indexOf(')');
+  }
+  if (nextParen !== -1) {
+    if (pos > nextParen) {
+      nextParen = rootSrc.indexOf(')', pos);
+    }
+    state.linkParenPossible = nextParen !== -1 && nextParen < frameEnd;
+  }
+  return nextParen;
+}
 
 /**
  * Block Lexer
@@ -60,6 +118,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    */
   #lastRawToken?: Token;
   #lastRawEndsWithNewline = false;
+  #inlineDepth = 0;
 
   constructor(options?: MarkedOptions<ParserOutput, RendererOutput>) {
     // TokensList cannot be created in one go
@@ -488,9 +547,11 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // nested runs, so each run must check its own source.
     const prevLinkParenPossible = this.state.linkParenPossible;
     this.state.linkParenPossible = src.includes(')');
+    this.#inlineDepth++;
     try {
       return this.#inlineTokensInner(src, tokens);
     } finally {
+      this.#inlineDepth--;
       // Restore the outer run's flag for the rest of its loop.
       this.state.linkParenPossible = prevLinkParenPossible;
     }
@@ -504,14 +565,15 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // Only repeated openers can reuse a closer scan.
     const firstLt = src.indexOf('<');
     const tagCloserFrame = firstLt !== -1 && src.indexOf('<', firstLt + 1) !== -1 ? { src, currentSrc: src } : undefined;
-    const hasDefaultDelimiterTokenizers = this.tokenizer.emStrong === _Tokenizer.prototype.emStrong
-      && this.tokenizer.del === _Tokenizer.prototype.del;
+    const hasDefaultDelimiterTokenizers = this.tokenizer.emStrong === defaultEmStrong
+      && this.tokenizer.del === defaultDel;
     const maskedSrc = hasDelimiter || this.options.hooks?.emStrongMask || !hasDefaultDelimiterTokenizers
       ? this.#maskSrc(src, tagCloserFrame)
       : src;
 
+    // Without a delimiter no opener can match, so nothing reads the closer scan.
     if (!hasDelimiter && !tagCloserFrame) {
-      return this.#tokenizeInlines(src, maskedSrc, tokens, false);
+      return this.#tokenizeInlines(src, maskedSrc, tokens, false, false);
     }
 
     // Collapsing an unmatched delimiter run skips the later tokenizers at its
@@ -529,12 +591,19 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       && this.tokenizer.url === _Tokenizer.prototype.url
       && this.tokenizer.inlineText === _Tokenizer.prototype.inlineText;
 
+    // Flatten recursive emStrong/del passes only once nesting grows deep or the
+    // input is large enough that quadratic closer scans or stack growth matter,
+    // keeping shallow/short inputs on the zero-overhead fast path.
+    const useIterativeDelims = hasDefaultDelimiterTokenizers
+      && this.inlineTokens === defaultInlineTokens
+      && (this.#inlineDepth >= FLAT_INLINE_DEPTH || src.length >= FLAT_INLINE_LENGTH);
+
     // Share closer scans across openers in this pass and pop the frame on exit
     // so source strings are not retained (#4099).
     const tokenizer = this.tokenizer;
     beginInlineCloserScan(tokenizer, hasDelimiter ? maskedSrc : undefined, tagCloserFrame);
     try {
-      return this.#tokenizeInlines(src, maskedSrc, tokens, canSkipUnmatchedDelimiters, tagCloserFrame);
+      return this.#tokenizeInlines(src, maskedSrc, tokens, canSkipUnmatchedDelimiters, useIterativeDelims, tagCloserFrame);
     } finally {
       endInlineCloserScan(tokenizer);
     }
@@ -553,15 +622,49 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     }
   }
 
-  #tokenizeInlines(src: string, maskedSrc: string, tokens: Token[], skipUnmatchedDelimiters: boolean, tagCloserFrame?: TagCloserHintFrame): Token[] {
+  #tokenizeInlines(
+    src: string,
+    maskedSrc: string,
+    tokens: Token[],
+    skipUnmatchedDelimiters: boolean,
+    useIterativeDelims: boolean,
+    tagCloserFrame?: TagCloserHintFrame,
+  ): Token[] {
     // Rechecking a long email local part at every inline token is quadratic
     // (#4272). Only built-in GFM rules can use the shared email boundaries.
     const emailRules = this.tokenizer.url === _Tokenizer.prototype.url
       && this.tokenizer.inlineText === _Tokenizer.prototype.inlineText
       && getEmailRules(this.tokenizer.rules.inline);
-    const sourceLength = src.length;
-    const emails = emailRules && src.includes('@') ? src.matchAll(emailRules.bare) : undefined;
+    const rootSrc = src;
+    const rootMaskedSrc = maskedSrc;
+    // Truncating a full reflink whose second label misses (e.g. `[x y*][c* d]`)
+    // can expose a valid shortcut reflink `[x y*]`, and hooks can alter child masks.
+    let hasLinks = false;
+    if (useIterativeDelims && this.tokens.links && rootSrc.includes('[')) {
+      for (const key in this.tokens.links) {
+        if (Object.hasOwn(this.tokens.links, key)) {
+          hasLinks = true;
+          break;
+        }
+      }
+    }
+    const canReuseMask = !this.options.hooks?.emStrongMask && !hasLinks;
+    const canCacheDelims = canReuseMask && !this.options.pedantic;
+    const cacheRootMasked = useIterativeDelims && canReuseMask ? rootMaskedSrc : undefined;
+    const delimCache: InlineDelimCache | undefined = useIterativeDelims
+      ? { rootMaskedSrc: cacheRootMasked, memoize: canCacheDelims }
+      : undefined;
+    const emails = emailRules && rootSrc.includes('@') ? rootSrc.matchAll(emailRules.bare) : undefined;
     let email = emails?.next().value;
+
+    let frameStart = 0;
+    let frameEnd = rootSrc.length;
+    let frames: InlineFrame[] | undefined;
+    // -2 = lazy init on first frame push when rootSrc contains ')'; -1 = none ahead.
+    let nextParen = useIterativeDelims && this.state.linkParenPossible ? -2 : -1;
+    let tailCheckedFrameEnd = -1;
+    let tailEmailStart = Infinity;
+    let tailEmailAt = Infinity;
 
     let keepPrevChar = false;
     let prevChar = '';
@@ -570,9 +673,29 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // delimiter run is checked at most once even when it is entered partway
     // through (an earlier span can close on the run's first delimiter).
     let surplusCheckedUntil = -1;
-    while (src) {
+    while (true) {
+      if (!src) {
+        if (!frames || frames.length === 0) {
+          break;
+        }
+        const parent = frames.pop()!;
+        src = parent.src;
+        maskedSrc = parent.maskedSrc;
+        frameStart = parent.frameStart;
+        frameEnd = parent.frameEnd;
+        tokens = parent.tokens;
+        surplusCheckedUntil = parent.surplusCheckedUntil;
+        keepPrevChar = false;
+        prevChar = '';
+        srcLength = Infinity;
+        if (nextParen !== -1) {
+          nextParen = syncLinkParenPossible(rootSrc, nextParen, frameEnd - src.length, frameEnd, this.state);
+        }
+        continue;
+      }
       if (tagCloserFrame) {
         tagCloserFrame.currentSrc = src;
+        tagCloserFrame.currentOffset = frameEnd - src.length;
       }
       if (src.length < srcLength) {
         srcLength = src.length;
@@ -587,11 +710,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       keepPrevChar = false;
 
       let token: Tokens.Generic | undefined;
+      const absPos = frameEnd - src.length;
 
       // extensions
       if (this.options.extensions?.inline?.some((extTokenizer) => {
         if (token = extTokenizer.call({ lexer: this }, src, tokens)) {
-          src = src.substring(token.raw.length);
+          src = src.slice(token.raw.length);
           tokens.push(token);
           return true;
         }
@@ -602,28 +726,28 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
       // escape
       if (token = this.tokenizer.escape(src)) {
-        src = src.substring(token.raw.length);
+        src = src.slice(token.raw.length);
         tokens.push(token);
         continue;
       }
 
       // tag
       if (token = this.tokenizer.tag(src)) {
-        src = src.substring(token.raw.length);
+        src = src.slice(token.raw.length);
         tokens.push(token);
         continue;
       }
 
       // link
       if (token = this.tokenizer.link(src)) {
-        src = src.substring(token.raw.length);
+        src = src.slice(token.raw.length);
         tokens.push(token);
         continue;
       }
 
       // reflink, nolink
       if (token = this.tokenizer.reflink(src, this.tokens.links)) {
-        src = src.substring(token.raw.length);
+        src = src.slice(token.raw.length);
         const lastToken = tokens.at(-1);
         if (token.type === 'text' && lastToken?.type === 'text') {
           lastToken.raw += token.raw;
@@ -643,13 +767,15 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       const firstChar = skipUnmatchedDelimiters ? src[0] : '';
       if (firstChar === '*' || firstChar === '_') {
         const pos = maskedSrc.length - src.length;
-        const lastCloser = cachedLastPossibleEmStrongCloserIndex(this.tokenizer, maskedSrc, firstChar);
+        const lastCloser = cacheRootMasked && frameEnd < rootSrc.length
+          ? cachedLastPossibleCloserInRange(this.tokenizer, cacheRootMasked, firstChar, frameEnd) - frameStart
+          : cachedLastPossibleEmStrongCloserIndex(this.tokenizer, maskedSrc, firstChar);
         if (lastCloser <= pos) {
           // No closer lies ahead, so the whole run is literal text.
           let runEnd = 1;
           while (runEnd < src.length && src.charCodeAt(runEnd) === firstChar.charCodeAt(0)) runEnd++;
-          this.#pushLiteralText(tokens, src.substring(0, runEnd));
-          src = src.substring(runEnd);
+          this.#pushLiteralText(tokens, src.slice(0, runEnd));
+          src = src.slice(runEnd);
           prevChar = firstChar;
           keepPrevChar = true;
           continue;
@@ -675,10 +801,19 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             // consumes the whole address linearly, so collapsing surplus `_`
             // here would truncate it. Advance the shared email iterator to the
             // first match reaching pos and leave such a run to url().
-            while (email && email.index + email[0].length <= pos) {
+            while (email && email.index + email[0].length <= absPos) {
               email = emails.next().value;
             }
-            emailCoversPos = !!email && email.index + email[1].length <= pos;
+            emailCoversPos = !!email && email.index + email[0].length < frameEnd
+              && email.index + email[1].length <= absPos;
+            if (!emailCoversPos && useIterativeDelims && frameEnd < rootSrc.length
+              && rootSrc[frameEnd] === '_' && (!email || email.index + email[0].length >= frameEnd)) {
+              if (tailCheckedFrameEnd !== frameEnd) {
+                tailCheckedFrameEnd = frameEnd;
+                [tailEmailStart, tailEmailAt] = findTailEmail(rootSrc, frameStart, frameEnd, emailRules);
+              }
+              emailCoversPos = tailEmailAt > absPos && tailEmailStart <= absPos;
+            }
           }
           if (!emailCoversPos) {
             let runEnd = 1;
@@ -688,7 +823,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             // already retries emStrong at most twice, so it is O(1); only runs
             // longer than 2 can regress to quadratic and are worth the lookup.
             if (runEnd > 2) {
-              const closeableAhead = cachedCloseableEmStrongCharsAfter(this.tokenizer, maskedSrc, firstChar, pos + runEnd);
+              const closeableAhead = cacheRootMasked && frameEnd < rootSrc.length
+                ? cachedCloseableEmStrongCharsAfter(this.tokenizer, cacheRootMasked, firstChar, absPos + runEnd, frameEnd)
+                : cachedCloseableEmStrongCharsAfter(this.tokenizer, maskedSrc, firstChar, pos + runEnd);
               const literalLead = runEnd - closeableAhead;
               if (literalLead > 0) {
                 this.#pushLiteralText(tokens, src.slice(0, literalLead));
@@ -707,49 +844,87 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         }
       } else if (firstChar === '~') {
         const pos = maskedSrc.length - src.length;
-        const lastCloser = cachedLastPossibleDelCloserIndex(this.tokenizer, maskedSrc);
+        const lastCloser = cacheRootMasked && frameEnd < rootSrc.length
+          ? cachedLastPossibleCloserInRange(this.tokenizer, cacheRootMasked, '~', frameEnd) - frameStart
+          : cachedLastPossibleDelCloserIndex(this.tokenizer, maskedSrc);
         if (lastCloser <= pos) {
           let runEnd = 1;
-          while (runEnd < src.length && src.charCodeAt(runEnd) === 126 /* ~ */) runEnd++;
-          this.#pushLiteralText(tokens, src.substring(0, runEnd));
-          src = src.substring(runEnd);
+          while (runEnd < src.length && src.charCodeAt(runEnd) === CHAR_TILDE) runEnd++;
+          this.#pushLiteralText(tokens, src.slice(0, runEnd));
+          src = src.slice(runEnd);
           prevChar = firstChar;
           keepPrevChar = true;
           continue;
         }
       }
 
-      // em & strong
-      if (token = this.tokenizer.emStrong(src, maskedSrc, prevChar)) {
-        src = src.substring(token.raw.length);
+      // em & strong / del (flattened only in iterative mode via shared child-frame setup)
+      let delimChild: Tokens.Em | Tokens.Strong | Tokens.Del | undefined;
+      if (useIterativeDelims) {
+        delimChild = matchEmStrong(this.tokenizer, src, maskedSrc, prevChar, delimCache, frameStart, frameEnd);
+      } else if (token = this.tokenizer.emStrong(src, maskedSrc, prevChar)) {
+        src = src.slice(token.raw.length);
         tokens.push(token);
         continue;
       }
 
-      // code
-      if (token = this.tokenizer.codespan(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
+      if (!delimChild) {
+        // code
+        if (token = this.tokenizer.codespan(src)) {
+          src = src.slice(token.raw.length);
+          tokens.push(token);
+          continue;
+        }
+
+        // br
+        if (token = this.tokenizer.br(src)) {
+          src = src.slice(token.raw.length);
+          tokens.push(token);
+          continue;
+        }
+
+        // del (gfm)
+        if (useIterativeDelims) {
+          delimChild = matchDel(this.tokenizer, src, maskedSrc, prevChar, delimCache, frameStart, frameEnd);
+        } else if (token = this.tokenizer.del(src, maskedSrc, prevChar)) {
+          src = src.slice(token.raw.length);
+          tokens.push(token);
+          continue;
+        }
       }
 
-      // br
-      if (token = this.tokenizer.br(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-
-      // del (gfm)
-      if (token = this.tokenizer.del(src, maskedSrc, prevChar)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
+      if (delimChild) {
+        const trimLen = (delimChild.raw.length - delimChild.text.length) >> 1;
+        tokens.push(delimChild);
+        const childStart = absPos + trimLen;
+        const childEnd = absPos + delimChild.raw.length - trimLen;
+        frames ??= [];
+        frames.push({
+          src: src.slice(delimChild.raw.length),
+          maskedSrc,
+          frameStart,
+          frameEnd,
+          tokens,
+          surplusCheckedUntil,
+        });
+        src = rootSrc.slice(childStart, childEnd);
+        maskedSrc = canReuseMask ? rootMaskedSrc.slice(childStart, childEnd) : this.#maskSrc(src);
+        frameStart = childStart;
+        frameEnd = childEnd;
+        tokens = delimChild.tokens;
+        surplusCheckedUntil = -1;
+        keepPrevChar = false;
+        prevChar = '';
+        srcLength = Infinity;
+        if (nextParen !== -1) {
+          nextParen = syncLinkParenPossible(rootSrc, nextParen, childStart, frameEnd, this.state);
+        }
         continue;
       }
 
       // autolink
       if (token = this.tokenizer.autolink(src)) {
-        src = src.substring(token.raw.length);
+        src = src.slice(token.raw.length);
         tokens.push(token);
         continue;
       }
@@ -758,18 +933,28 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       let emailStart = Infinity;
       let emailAt = Infinity;
       if (emails && !this.state.inLink) {
-        const pos = sourceLength - src.length;
-        while (email && email.index + email[0].length <= pos) {
+        while (email && email.index + email[0].length <= absPos) {
           email = emails.next().value;
         }
-        if (email) {
-          emailStart = email.index + email[1].length - pos;
-          emailAt = email.index + email[0].length - pos;
+        if (email && email.index + email[0].length < frameEnd) {
+          emailStart = Math.max(email.index + email[1].length, frameStart) - absPos;
+          emailAt = email.index + email[0].length - absPos;
+        }
+        if (useIterativeDelims && frameEnd < rootSrc.length
+          && rootSrc[frameEnd] === '_' && (!email || email.index + email[0].length >= frameEnd)) {
+          if (tailCheckedFrameEnd !== frameEnd) {
+            tailCheckedFrameEnd = frameEnd;
+            [tailEmailStart, tailEmailAt] = findTailEmail(rootSrc, frameStart, frameEnd, emailRules);
+          }
+          if (tailEmailAt > absPos && tailEmailStart - absPos < emailStart) {
+            emailStart = tailEmailStart - absPos;
+            emailAt = tailEmailAt - absPos;
+          }
         }
       }
       if (!this.state.inLink && (!emailRules || emailStart <= 0 || emailRules.urlStart.test(src))
         && (token = this.tokenizer.url(src))) {
-        src = src.substring(token.raw.length);
+        src = src.slice(token.raw.length);
         tokens.push(token);
         continue;
       }
@@ -788,7 +973,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           }
         });
         if (startIndex < Infinity && startIndex >= 0) {
-          cutSrc = src.substring(0, startIndex + 1);
+          cutSrc = src.slice(0, startIndex + 1);
         }
       }
       // A startInline extension can clip the address before its @.
@@ -799,7 +984,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         ? tokenizeText(cutSrc, emailRules.text, this.state.inRawBlock)
         : this.tokenizer.inlineText(cutSrc);
       if (token) {
-        src = src.substring(token.raw.length);
+        src = src.slice(token.raw.length);
         if (token.raw.slice(-1) !== '_') { // Track prevChar before string of ____ started
           const raw = token.raw;
           const lastCode = raw.charCodeAt(raw.length - 1);
@@ -940,3 +1125,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     }
   }
 }
+
+const defaultInlineTokens = _Lexer.prototype.inlineTokens;
+const defaultEmStrong = _Tokenizer.prototype.emStrong;
+const defaultDel = _Tokenizer.prototype.del;
