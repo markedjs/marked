@@ -596,7 +596,13 @@ const reflinkSearch = edit('reflink|nolink(?!\\()', 'g')
   .getRegex();
 
 const _caseInsensitiveProtocol = /[hH][tT][tT][pP][sS]?|[fF][tT][pP]/;
-const _emailDomain = /[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])/;
+// GFM treats escaped domain punctuation like literal punctuation. A dot
+// starts a new label only before an alphanumeric. Don't link a shorter
+// prefix when the final label ends in a hyphen or underscore.
+const _emailDomain = edit(/(?:char+dot)+char*[a-zA-Z0-9](?!char|dot)/)
+  .replace(/char/g, /(?:[\w-]|\\[_-])/)
+  .replace(/dot/g, /\\?\.(?=[a-zA-Z0-9])/)
+  .getRegex();
 const _extendedEmail = edit(/[A-Za-z0-9._+-]+@domain/).replace('domain', _emailDomain).getRegex();
 const _extendedEmailProtocol = edit(/(?:mailto:email|xmpp:email(?:\/[A-Za-z0-9@.]+)?)/)
   .replace(/email/g, _extendedEmail)

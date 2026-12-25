@@ -2570,6 +2570,14 @@ paragraph
           });
         });
 
+        it('keeps domain escapes in the raw email token', () => {
+          const md = 'john@exa\\-mple.com';
+          const [link] = new Lexer({ gfm: true }).inlineTokens(md);
+          assert.strictEqual(link.raw, md);
+          assert.strictEqual(link.text, 'john@exa-mple.com');
+          assert.strictEqual(link.href, 'mailto:john@exa-mple.com');
+        });
+
         it('url email protocols', () => {
           expectInlineTokens({
             md: 'Contact mailto:foo@bar.baz and (xmpp:bar@baz.qux/resource).',
