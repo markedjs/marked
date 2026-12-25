@@ -2647,6 +2647,25 @@ paragraph
             });
           }
         });
+
+        it('preserves the escaped source of a mailto autolink in raw', () => {
+          const raw = 'mailto:john\\_doe@example.com';
+          const text = 'mailto:john_doe@example.com';
+          expectInlineTokens({
+            md: raw,
+            options: { gfm: true },
+            tokens: [
+              {
+                type: 'link',
+                raw,
+                text,
+                href: text,
+                autolink: true,
+                tokens: [{ type: 'text', raw: text, text }],
+              },
+            ],
+          });
+        });
       });
 
       it('text', () => {
