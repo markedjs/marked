@@ -85,7 +85,7 @@ const _other = {
   listSetextUnderline: /^ {0,3}(?:=+|-+)[ \t]*$/,
   setextContinuationIndent: /\n[ \t]+/g,
   listReplaceNesting: /^ {1,4}(?=( {4})*[^ ])/g,
-  listIsTask: edit(/^marker[ \t]+\S/, 'u').replace('marker', gfmTaskMarker).getRegex(),
+  listIsTask: edit(/^marker[ \t]+[^ \t\n]/, 'u').replace('marker', gfmTaskMarker).getRegex(),
   listReplaceTask: edit(/^marker[ \t]+/, 'u').replace('marker', gfmTaskMarker).getRegex(),
   listTaskCheckbox: gfmTaskMarker,
   anyLine: /\n.*\n/,
