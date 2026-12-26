@@ -23,6 +23,7 @@ let lastInput = null;
 let inputDirty = true;
 let activeDefaultsId = 0;
 let $activeOutputElem = null;
+let scrollBeforeWarning;
 let latestVersion = 'master';
 let releaseListStatus = '';
 const search = searchToObject();
@@ -322,6 +323,7 @@ function handleVersionChange() {
 }
 
 function handleClearClick() {
+  scrollBeforeWarning = undefined;
   $markdownElem.value = '';
   $markedVerElem.value = latestVersion;
   clearTimeout(debounceInputDirty);
@@ -336,6 +338,7 @@ function handleInputChange() {
 }
 
 function handleOutputChange() {
+  scrollBeforeWarning = undefined;
   $activeOutputElem = handleChange($panes, $outputTypeElem.value);
   updateLink();
 }
@@ -590,7 +593,8 @@ async function messageWorker(message) {
             $htmlElem.classList.remove('error');
             $lexerElem.classList.remove('error');
           }
-          const scrollPercent = getScrollPercent();
+          const scrollPercent = scrollBeforeWarning ?? getScrollPercent();
+          scrollBeforeWarning = undefined;
           setParsed(e.data.parsed, e.data.lexed, e.data.error);
           setScrollPercent(scrollPercent);
           setResponseTime(e.data.time);
@@ -611,6 +615,7 @@ async function messageWorker(message) {
       }
       const error = (err?.message || 'There was an error in the Worker').replace(/^Uncaught Error: /, '');
       stopWorker(new Error(error));
+      scrollBeforeWarning = undefined;
       showWorkerError(error);
     };
   }
@@ -635,6 +640,8 @@ async function messageWorker(message) {
 function workerTimeout(seconds) {
   markedWorker.timeout = setTimeout(() => {
     seconds++;
+    // The first warning replaces the output and scrolls it to the top.
+    scrollBeforeWarning ??= getScrollPercent();
     showWorkerError(
       'Marked has taken longer than '
         + seconds
