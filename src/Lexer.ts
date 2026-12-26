@@ -1008,15 +1008,19 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * `<...>` run, but only real raw html and autolinks take precedence over
    * emphasis: other text in angle brackets, like `<*name*>`, stays unmasked so
    * emphasis can open and close in it. A tag may also run past the first `>`,
-   * as in `<a title=">">`, so mask the whole tag.
+   * as in `<a title=">">`, so mask the whole tag. In the same way, `[...](...)`
+   * is only masked when it is a link.
    */
   #maskBlocks(src: string, originalSrc: string, tagCloserFrame?: TagCloserHintFrame): string {
-    const { blockSkip, tag, autolink } = this.tokenizer.rules.inline;
+    const { blockSkip, tag, autolink, link, nolink } = this.tokenizer.rules.inline;
     const defaultTag = tag === defaultInlineTag;
     const defaultAutolink = autolink === defaultInlineAutolink;
+    // A custom link() or blockSkip may accept what the link rule does not.
+    const defaultLink = blockSkip === defaultInlineBlockSkip && this.tokenizer.link === defaultTokenizer.link;
     // Masking can hide the closing `>` of an autolink ending in `\>`.
     const hasMasks = tagCloserFrame && src !== originalSrc;
     let masked = '';
+    let linkEnd = 0;
     let last = 0;
     let match: RegExpExecArray | null;
     blockSkip.lastIndex = 0;
@@ -1047,6 +1051,23 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         }
         end = start + html[0].length;
         blockSkip.lastIndex = end;
+      } else if (defaultLink && src.charAt(start) === '[' && start >= linkEnd && !link.test(originalSrc.slice(start))) {
+        // Text inside a real link, like `[foo [bar*](baz qux)](/url)`, stays masked.
+        const outer = src.lastIndexOf('[', start - 1);
+        const outerLink = outer >= last && link.exec(originalSrc.slice(outer));
+        if (outerLink) {
+          linkEnd = outer + outerLink[0].length;
+        } else {
+          // The label can still be a shortcut reference. reflinkSearch skips
+          // it because of the `(` after it.
+          const ref = hasLinks(this.tokens.links) && nolink.exec(originalSrc.slice(start));
+          if (!ref || !Object.hasOwn(this.tokens.links, normalizeLabel(ref[1], this.options.pedantic))) {
+            blockSkip.lastIndex = start + 1;
+            continue;
+          }
+          end = start + ref[0].length;
+          blockSkip.lastIndex = end;
+        }
       }
       masked += src.slice(last, start) + '[' + 'a'.repeat(end - start - 2) + ']';
       last = end;
