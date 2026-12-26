@@ -123,8 +123,6 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
    * Use this method when supplying only some hook methods.
    */
   use(...args: MarkedExtension<ParserOutput, RendererOutput>[]) {
-    const extensions: MarkedOptions<ParserOutput, RendererOutput>['extensions'] = this.defaults.extensions || { renderers: Object.create(null), childTokens: Object.create(null) };
-
     args.forEach((pack) => {
       // copy options to new object
       const opts = { ...pack } as MarkedOptions<ParserOutput, RendererOutput>;
@@ -134,6 +132,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
 
       // ==-- Parse "addon" extensions --== //
       if (pack.extensions) {
+        const extensions: MarkedOptions<ParserOutput, RendererOutput>['extensions'] = this.defaults.extensions || { renderers: Object.create(null), childTokens: Object.create(null) };
         pack.extensions.forEach((ext) => {
           if (!ext.name) {
             throw new Error('extension name required');
@@ -185,6 +184,8 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
           }
         });
         opts.extensions = extensions;
+      } else if ('extensions' in opts) {
+        delete opts.extensions;
       }
 
       // ==-- Parse "overwrite" extensions --== //
@@ -214,6 +215,8 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
           };
         }
         opts.renderer = renderer;
+      } else if ('renderer' in opts) {
+        delete opts.renderer;
       }
       if (pack.tokenizer) {
         const tokenizer = this.defaults.tokenizer || new _Tokenizer<ParserOutput, RendererOutput>(this.defaults);
@@ -242,6 +245,8 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
           };
         }
         opts.tokenizer = tokenizer;
+      } else if ('tokenizer' in opts) {
+        delete opts.tokenizer;
       }
 
       // ==-- Parse Hooks extensions --== //
@@ -304,6 +309,8 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
           }
         }
         opts.hooks = hooks;
+      } else if ('hooks' in opts) {
+        delete opts.hooks;
       }
 
       // ==-- Parse WalkTokens extensions --== //
@@ -318,6 +325,8 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
           }
           return values;
         };
+      } else if ('walkTokens' in opts) {
+        delete opts.walkTokens;
       }
 
       this.defaults = { ...this.defaults, ...opts };
