@@ -350,7 +350,7 @@ const spareLookahead = new WeakMap<object, number>();
 // Counts nested text that is lexed ahead, and stops when it is too much
 function spendLookahead(state: LookaheadState, length: number) {
   if (state.ahead && (state.ahead.left -= length) < 0) {
-    throw new Error('Out of lookahead');
+    throw new Error(); // canContinue catches it
   }
 }
 
@@ -829,13 +829,14 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   break;
                 }
                 // A line of only markers can end in an empty list item, which leaves no paragraph open.
-                // Lex the item so far to find out, unless that was done for too much text already
+                // Lex the item so far to find out, unless that was done for too much text already.
+                // Only one lookahead is nested in another, so that deep lists don't use up the rest
                 if (other.onlyMarkers.test(line) && (outerAhead ? outerAhead.depth < 2 : hasDefaultBlocks(this))) {
-                  const text = itemContents.trimEnd();
-                  // Each item has its own share, so no other item can use it up
-                  const share = itemContents.length + 100;
-                  const { inlineQueue } = this.lexer;
-                  const spare = spareLookahead.get(inlineQueue) ?? 20000;
+                  const text = trimTrailingSpaceTabNewline(itemContents);
+                  // Each item has its own share, so no other item can use it up. It is enough to lex the
+                  // item ahead once, with one nested item or blockquote of any length
+                  const share = 2 * itemContents.length + 100;
+                  const spare = outerAhead ? 0 : spareLookahead.get(inlineQueue) ?? 20000;
                   const ahead = outerAhead ?? { left: share + spare - lexedAhead, depth: 0 };
                   if (text.length <= ahead.left) {
                     const open = canContinue(this.lexer, text, ahead, lazyRows || tableContinuation || (tables && hasTabbedTable(text, other))
@@ -844,7 +845,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     if (!outerAhead) {
                       // The spare part is used last
                       lexedAhead = share - Math.max(ahead.left - spare, 0);
-                      spareLookahead.set(inlineQueue, Math.max(Math.min(ahead.left, spare), 0));
+                      if (ahead.left < spare) spareLookahead.set(inlineQueue, Math.max(ahead.left, 0));
                     }
                     if (!open) {
                       // The item's children must see the columns that were used here
@@ -970,12 +971,17 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       }
       list.raw = trimTrailingSpaceTabNewline(listSrc.slice(0, listSrc.length - src.length));
 
+      // Looking ahead only needs the last block, so skip this list if another block follows
+      if (outerAhead && src) {
+        return list;
+      }
+
       // Item child tokens handled here at end because we needed to have the final item to trim it first
       // First pass: tokenize items and finalize list.loose from spacers before placing checkboxes
       // Where each item's inline queue entries start, so the checkbox is removed from its own text
       const queueStarts: number[] = [];
       // blockTokens resets top when it finishes, so restore it for the tokens after this list
-      for (let i = 0; i < list.items.length; i++) {
+      for (let i = outerAhead ? list.items.length - 1 : 0; i < list.items.length; i++) {
         const item = list.items[i];
         state.top = false;
         queueStarts.push(inlineQueue.length);
@@ -988,6 +994,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         } finally {
           state.lineColumn = lineColumn;
           state.top = top;
+        }
+        if (outerAhead) {
+          return list;
         }
         if (canRestoreTabs && item.raw.includes('\t') && item.tokens.some(t => t.type === 'code')) {
           restoreFenceTabs(item.tokens, item.text, item.raw, fenceTabIndents[i], other);
@@ -1741,7 +1750,8 @@ export const defaultBlockLexer: Partial<Pick<_Lexer, 'blockTokens' | 'inline'>> 
 // Custom block handling must not see text that is only lexed ahead
 function hasDefaultBlocks<P, R>(tokenizer: _Tokenizer<P, R>) {
   const { lexer } = tokenizer;
-  if (lexer.tokenizer !== tokenizer || lexer.options.extensions?.block?.length
+  const extensions = lexer.options?.extensions;
+  if (lexer.tokenizer !== tokenizer || extensions?.block?.length || extensions?.startBlock?.length
     || lexer.blockTokens !== defaultBlockLexer.blockTokens || lexer.inline !== defaultBlockLexer.inline) {
     return false;
   }
