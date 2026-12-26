@@ -730,6 +730,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const sourceLength = src.length;
     const emails = emailRules && src.includes('@') ? src.matchAll(emailRules.bare) : undefined;
     let email = emails?.next().value;
+    const textRule = emailRules && (emailRules.textStop.test(src) ? emailRules.text : emailRules.plainText);
 
     let keepPrevChar = false;
     let prevChar = '';
@@ -969,8 +970,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (emailStart > 0 && emailAt < cutSrc.length) {
         cutSrc = cutSrc.slice(0, emailStart);
       }
-      token = emailRules
-        ? tokenizeText(cutSrc, emailRules.text, this.state.inRawBlock)
+      token = textRule
+        ? tokenizeText(cutSrc, textRule, this.state.inRawBlock)
         : tokenizer.inlineText(cutSrc);
       if (token) {
         src = src.substring(token.raw.length);
