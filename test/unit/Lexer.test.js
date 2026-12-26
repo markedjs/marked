@@ -168,6 +168,16 @@ describe('Lexer', () => {
         ],
       });
     });
+
+    it('decodes numeric references in the full fence info string only once', () => {
+      const md = '~~~c&#43;&#x2b;&#32;meta\\!&#92;*\n&#32;\n~~~';
+      expectTokens({
+        md,
+        tokens: [
+          { type: 'code', raw: md, text: '&#32;', lang: 'c++ meta!\\*' },
+        ],
+      });
+    });
   });
 
   describe('headings', () => {

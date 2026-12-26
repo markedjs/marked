@@ -30,6 +30,7 @@ import type { MarkedOptions } from './MarkedOptions.ts';
 export const defaultInlineTag = inline.normal.tag;
 export const defaultInlineAutolink = inline.normal.autolink;
 export const defaultInlineCode = inline.normal.code;
+const defaultInlineAnyPunctuation = inline.normal.anyPunctuation;
 export const defaultInlineAnyPunctuationOutsideCode = inline.normal.anyPunctuationOutsideCode;
 
 /**
@@ -415,7 +416,17 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         let end = lang.length;
         while (start < end && (lang[start] === ' ' || lang[start] === '\t')) start++;
         while (end > start && (lang[end - 1] === ' ' || lang[end - 1] === '\t')) end--;
-        lang = lang.slice(start, end).replace(this.rules.inline.anyPunctuation, '$1');
+        lang = lang.slice(start, end);
+        if (lang.includes('&#') && this.rules.inline.anyPunctuation === defaultInlineAnyPunctuation) {
+          // Decode both forms once. An escaped '&' cannot open a reference,
+          // and a backslash from a reference cannot escape the next character.
+          if (lang.includes('\\')) {
+            lang = lang.replace(defaultInlineAnyPunctuation, (_, ch: string) => `&#${ch.charCodeAt(0)};`);
+          }
+          lang = decodeNumericCharacterReferences(lang);
+        } else {
+          lang = lang.replace(this.rules.inline.anyPunctuation, '$1');
+        }
       }
 
       return {
