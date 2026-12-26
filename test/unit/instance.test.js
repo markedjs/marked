@@ -3,6 +3,36 @@ import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert';
 
 describe('Marked', () => {
+  for (const fail of [false, true]) {
+    it('keeps the outer renderer context after a nested parse ' + (fail ? 'throws' : 'returns'), () => {
+      const instance = new Marked({
+        renderer: {
+          paragraph({ tokens }) {
+            const parser = this.parser;
+            const options = this.options;
+            if (fail) {
+              assert.throws(() => instance.parseInline('**inner**', { gfm: false }), /inner render failed/);
+            } else {
+              assert.strictEqual(instance.parseInline('**inner**', { gfm: false }), '<strong>inner</strong>');
+            }
+            assert.strictEqual(this.parser, parser);
+            assert.strictEqual(this.options, options);
+            assert.strictEqual(this.options.gfm, true);
+            return '<p>' + this.parser.parseInline(tokens) + '</p>\n';
+          },
+          strong() {
+            assert.strictEqual(this.options.gfm, false);
+            if (fail) {
+              throw new Error('inner render failed');
+            }
+            return false;
+          },
+        },
+      });
+      assert.strictEqual(instance.parse('outer', { gfm: true }), '<p>outer</p>\n');
+    });
+  }
+
   describe('extension errors', () => {
     const cases = [
       { name: 'a string', value: '<hook failed>', message: '<hook failed>', escapedMessage: '&lt;hook failed&gt;' },
