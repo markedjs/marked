@@ -406,33 +406,27 @@ function searchToObject() {
   return obj;
 }
 
-function getScrollSize() {
-  if (!$activeOutputElem) {
-    return 0;
-  }
-
-  const e = $activeOutputElem;
-
-  return e.scrollHeight - e.clientHeight;
+function getScrollElement() {
+  // The preview scrolls inside the iframe.
+  return $activeOutputElem?.id === 'preview'
+    ? $previewIframe.contentDocument?.body
+    : $activeOutputElem;
 }
 
 function getScrollPercent() {
-  if (!$activeOutputElem) {
-    return 1;
-  }
-
-  const size = getScrollSize();
-
-  if (size <= 0) {
+  const elem = getScrollElement();
+  if (!elem) {
     return 0;
   }
 
-  return $activeOutputElem.scrollTop / size;
+  const size = elem.scrollHeight - elem.clientHeight;
+  return size > 0 ? elem.scrollTop / size : 0;
 }
 
 function setScrollPercent(percent) {
-  if ($activeOutputElem) {
-    $activeOutputElem.scrollTop = percent * getScrollSize();
+  const elem = getScrollElement();
+  if (elem) {
+    elem.scrollTop = percent * (elem.scrollHeight - elem.clientHeight);
   }
 }
 
