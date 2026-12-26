@@ -430,17 +430,23 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   heading(src: string): Tokens.Heading | undefined {
     const cap = this.rules.block.heading.exec(src);
     if (cap) {
-      let text = cap[2].trim();
-
-      // remove trailing #s
-      if (this.rules.other.endingHash.test(text)) {
-        const trimmed = rtrim(text, '#');
-        if (this.options.pedantic) {
-          text = trimmed.trim();
-        } else if (!trimmed || this.rules.other.endingSpaceTabChar.test(trimmed)) {
-          // CommonMark requires a space or tab before trailing #s
-          text = trimmed.trim();
+      let text: string;
+      if (this.options.pedantic) {
+        text = cap[2].trim();
+        if (this.rules.other.endingHash.test(text)) {
+          text = rtrim(text, '#').trim();
         }
+      } else {
+        // CommonMark strips only spaces and tabs around the heading content,
+        // and requires a space or tab before an optional closing # sequence.
+        text = trimTrailingSpaceTabNewline(cap[2]);
+        if (this.rules.other.endingHash.test(text)) {
+          const trimmed = rtrim(text, '#');
+          if (!trimmed || this.rules.other.endingSpaceTabChar.test(trimmed)) {
+            text = trimTrailingSpaceTabNewline(trimmed);
+          }
+        }
+        text = text.replace(this.rules.other.leadingSpaceTab, '');
       }
 
       return {
