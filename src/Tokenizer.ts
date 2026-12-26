@@ -1151,7 +1151,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           break;
         }
         const header = other.tableHeader.exec(rest);
-        if (!header) break;
+        if (!header || other.listSetextUnderline.test(firstLine(rest))) break;
         if (!isLazyDelimiter(rest, this.lexer?.state)) {
           if (tableColumns(header, this.rules)) {
             tableStop = src.length - next;
