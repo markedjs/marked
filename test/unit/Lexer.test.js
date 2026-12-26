@@ -2843,6 +2843,26 @@ paragraph
       }
     });
 
+    it('masks brackets that only a custom link tokenizer or blockSkip accepts', () => {
+      const customLink = new Lexer({ gfm: false, pedantic: false });
+      customLink.tokenizer.link = src => {
+        const cap = /^\[([^\]]*)\]\(([^)]*)\)/.exec(src);
+        return cap ? { type: 'link', raw: cap[0], href: cap[2], title: null, text: cap[1], tokens: [] } : undefined;
+      };
+      const [linkEm] = customLink.inlineTokens('*a [b](my *file.md) c*');
+      assert.strictEqual(linkEm.type, 'em');
+      assert.strictEqual(linkEm.raw, '*a [b](my *file.md) c*');
+
+      const customMask = new Lexer({ gfm: false, pedantic: false });
+      customMask.tokenizer.rules.inline = {
+        ...customMask.tokenizer.rules.inline,
+        blockSkip: /\[\[[^\]]*\]\]/g,
+      };
+      const [maskEm] = customMask.inlineTokens('*a [[b*]] c*');
+      assert.strictEqual(maskEm.type, 'em');
+      assert.strictEqual(maskEm.raw, '*a [[b*]] c*');
+    });
+
     it('does not bypass custom rules.inline.anyPunctuationOutsideCode overrides including in-place mutations', () => {
       const customEscapeMask = /()(!(\*))/g;
       const replaced = new Lexer({ gfm: false, pedantic: false });
