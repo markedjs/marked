@@ -300,7 +300,7 @@ const _htmlTagLine = edit(/ {0,3}<(?:(?!(?:script|pre|style|textarea)(?![a-z0-9-
   .replace('attribute', _attribute)
   .getRegex();
 
-const gfmTable = edit(/^header(?:\n((?:(?! *\n|hr|heading|blockquote|code|fences|list|html|tagLine).*(?:\n|$))*)\n*|$)/, 'i')
+const gfmTable = edit(/^header(?:\n((?:(?![ \t]*\n|hr|heading|blockquote|code|fences|list|html|tagLine).*(?:\n|$))*)\n*|$)/, 'i')
   .replace('header', gfmTableHeader)
   .replace('hr', hr)
   .replace('heading', headingInterrupt)
