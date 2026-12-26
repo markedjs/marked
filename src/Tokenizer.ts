@@ -1153,8 +1153,15 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         }
       }
       let text = raw;
-      if (gfm && (more || isLazyDelimiter(src, state) || (state?.inBlockquote && state.lastToken?.type === 'text'))) {
-        text = raw.replace(other.leadingSpaceTabGlobal, '');
+      // Strip list paragraph indentation before inline parsing.
+      if (!this.options.pedantic) {
+        const first = raw.charCodeAt(0);
+        if (first === 32 || first === 9) {
+          text = raw.replace(other.leadingSpaceTab, '');
+        }
+        if (raw.length > cap[0].length) {
+          text = text.replace(other.setextContinuationIndent, '\n');
+        }
       } else if (more) {
         text = cap[0] + more.replace(other.codeRemoveIndent, '');
       }
