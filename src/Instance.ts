@@ -350,6 +350,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
     const parse: OverloadedParse = (src: string, options?: MarkedOptions<ParserOutput, RendererOutput> | null): any => {
       const origOpt = { ...options };
       const opt = { ...this.defaults, ...origOpt };
+      opt.async ??= this.defaults.async;
 
       const throwError = this.#onError(!!opt.silent, !!opt.async);
 
