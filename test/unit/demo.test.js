@@ -495,6 +495,29 @@ describe('demo', () => {
       assert.equal(pane.scrollTop, 400);
     });
 
+    it('preserves the scroll percentage inside the preview iframe on edits', async() => {
+      const { elements, workers: [worker], poll } = await loadDemo();
+      const body = {
+        clientHeight: 100,
+        scrollTop: 0,
+        innerHTML: '',
+        get scrollHeight() {
+          return Math.max(this.clientHeight, this.innerHTML.length);
+        },
+      };
+      elements['#preview iframe'].contentDocument = { body };
+
+      worker.reply({ parsed: 'a'.repeat(500) });
+      assert.equal(body.scrollTop, 0);
+
+      body.scrollTop = 200;
+      elements['#markdown'].value = 'Updated';
+      elements['#markdown'].input();
+      poll();
+      worker.reply({ parsed: 'b'.repeat(900) });
+      assert.equal(body.scrollTop, 400);
+    });
+
     it('opens the editor and parses the initial text when history updates are blocked', async() => {
       const { elements, workers } = await loadDemo({
         replaceState() { throw new DOMException('Blocked', 'SecurityError'); },
