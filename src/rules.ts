@@ -683,14 +683,18 @@ const _invalidUrlDomain = /(?:[\w-]+\.){0,10}?[a-zA-Z0-9-]*_(?:[\w-]*\.[\w-]+|[\
 // Direct Tokenizer calls still need the email stops. Inside the lexer a
 // single forward scan finds them for the whole run, including in breaks mode.
 function gfmText(withEmails: boolean) {
-  return edit(/^(?:emailHead[^a-zA-Z0-9](?=emailProtocol)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|emailAhead[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|protocolStart(?:protocol):\/\/|wwwStart|$)|[^ ](?= {2,}\n)|[^a-zA-Z0-9](?=emailProtocol)emailTail)))/)
+  return edit(/^(?:emailHead[^a-zA-Z0-9](?=emailProtocol)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|emailAhead[\s\S]*?stopAhead(?:(?=[\\<!\[`*~_]|\b_|protocolStart(?:protocol):\/\/|wwwStart|$)|[^ ](?= {2,}\n)|[^a-zA-Z0-9](?=emailProtocol)emailTail)))/)
     .replace('emailHead', withEmails ? /[A-Za-z0-9.+-]+(?=@)|/ : '')
     .replace('emailAhead', withEmails ? /(?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)|/ : '')
     .replace('emailTail', withEmails ? /|[^a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-](?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)/ : '')
+    // The lexer's own rule first rules out most positions with checks that need no lookbehind. They must
+    // accept every position where the scan can stop. The public rule keeps its source, which extensions edit.
+    // The ` *\n` stop that `breaksText` adds is not listed, because the two checks before a line break match first.
+    .replace('stopAhead', withEmails ? '' : /(?=[\\<!\[`*~_]|(?:protocol):\/\/|www\.|[^ ] {2,}\n|[^a-zA-Z0-9]emailProtocol|$)/)
     // GFM: a protocol autolink does not start right after a letter, which would make that letter part of
     // the scheme. Without lookbehind support, keep stopping at every `protocol://`.
     .replace('protocolStart', supportsLookbehind ? '(?<![a-zA-Z])' : '')
-    .replace('protocol', _caseInsensitiveProtocol)
+    .replace(/protocol/g, _caseInsensitiveProtocol)
     .replace(/emailProtocol/g, /(?:mailto|xmpp):/)
     // GFM: a www autolink starts only at the beginning of a line, after whitespace or after
     // `*`, `_`, `~` or `(`. Without lookbehind support, keep stopping at every `www.`.
