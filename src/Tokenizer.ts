@@ -93,12 +93,24 @@ function outputLink<ParserOutput = string, RendererOutput = string>(cap: string[
   const outerInRawBlock = lexer.state.inRawBlock;
   lexer.state.inLink = true;
   lexer.state.linkEmitted = false;
-  // Lex the raw label so escaped brackets stay literal instead of forming
-  // nested links/images, and literal backslashes in escapes/HTML/autolinks survive.
-  const tokens = lexer.inlineTokens(cap[1]);
-  const textHasLink = lexer.state.linkEmitted;
-  lexer.state.linkEmitted = outerLinkEmitted;
-  lexer.state.inLink = outerInLink;
+  let tokens: Token[];
+  let textHasLink = false;
+  let completed = false;
+  try {
+    // Lex the raw label so escaped brackets stay literal instead of forming
+    // nested links/images, and literal backslashes in escapes/HTML/autolinks survive.
+    tokens = lexer.inlineTokens(cap[1]);
+    textHasLink = lexer.state.linkEmitted;
+    completed = true;
+  } finally {
+    lexer.state.linkEmitted = outerLinkEmitted;
+    lexer.state.inLink = outerInLink;
+    if (isImage || !completed) {
+      // Image alt text is flattened into an attribute, so raw HTML tags inside
+      // it must not leave `inRawBlock` changed for the surrounding text.
+      lexer.state.inRawBlock = outerInRawBlock;
+    }
+  }
 
   if (!isImage) {
     // CommonMark: "Links may not contain other links, at any level of nesting."
