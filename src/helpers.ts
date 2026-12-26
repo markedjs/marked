@@ -1,4 +1,4 @@
-import { other } from './rules.ts';
+import { other, type Rules } from './rules.ts';
 
 /**
  * Helpers
@@ -604,10 +604,18 @@ export function findCodeCloser(src: string, pos: number, length: number): number
   return -1;
 }
 
-export function expandTabs(line: string, indent = 0) {
+// With a limit, stop at the first non-indent character or after consuming
+// that many columns. Tabs straddling the limit leave their remaining spaces.
+export function expandTabs(line: string, indent = 0, limit?: number) {
+  if (!line.includes('\t')) return line;
+  let i = 0;
   let col = indent;
   let expanded = '';
   for (const char of line) {
+    if (limit !== undefined && (col - indent >= limit || (char !== ' ' && char !== '\t'))) {
+      return expanded + line.slice(i);
+    }
+    i++;
     if (char === '\t') {
       const added = 4 - (col % 4);
       expanded += ' '.repeat(added);
@@ -646,56 +654,84 @@ export function dedentColumns(line: string, indent: number) {
   return line.slice(i);
 }
 
+// In a list, look past the markers before classifying the last line.
+export function startsNestedBlock(line: string, block: Rules['block'], beforeHtml = false) {
+  const content = line.replace(other.nestedContainerMarkers, '');
+  return block.fences.test(content) || block.heading.test(content) || block.hr.test(content)
+    || (beforeHtml && (block.html.test(content) || block.hr.test(line)));
+}
+
 /**
- * Expand tabs in quote markers and indentation in place, counting columns
- * from the start of the source line. Leave fenced code content intact.
- * Stop at the first list item, whose tokenizer handles its own indentation.
+ * Expand only the structural indentation of one container. A child quote
+ * or list item will measure its own tabs after its marker is removed.
  */
-export function expandBlockquoteTabs(lines: string[]) {
+export function expandBlockquoteTabs(lines: string[], columns: number[], block: Rules['block'], itemIndent = 0, lazyRows?: Set<number>) {
   let fence = '';
-  let fenceDepth = 0;
+  let fenceIndent = 0;
+  let paragraph = !!itemIndent;
+  const source = lines.some(line => line.includes('<')) ? lines.join('\n') : '';
+  let offset = 0;
+  let htmlEnd = 0;
   for (let n = 0; n < lines.length; n++) {
     const line = lines[n];
-    let prefix = '';
-    let depth = 0;
-    let start = 0;
-    let col = 0;
-    let content = 0;
-    let i = 0;
-    // Read marker indentation up to the first possible code column.
-    for (; i < line.length && col < content + 4; i++) {
-      if (line[i] === ' ' || line[i] === '\t') {
-        col += line[i] === ' ' ? 1 : 4 - col % 4;
-      } else if (line[i] === '>' && (!fence || depth < fenceDepth)) {
-        prefix += ' '.repeat(col - prefix.length) + '>';
-        col++;
-        depth++;
-        start = i + 1;
-        content = col + Number(line[start] === ' ' || line[start] === '\t');
-      } else {
-        break;
-      }
-    }
-    if (depth !== fenceDepth) fence = '';
-    const expanded = depth ? prefix + ' '.repeat(col - prefix.length) + line.slice(i) : line;
-    const text = expanded.slice(content);
+    const start = offset;
+    offset += line.length + 1;
+    if (lazyRows?.has(start)) columns[n] = -1;
+    const column = columns[n] ?? 0;
+    if (start < htmlEnd || column <= 0) continue;
+    const limit = itemIndent || 4;
+    const expanded = expandTabs(line, column, limit);
     if (fence) {
-      if (!closesFence(text, fence, other)) {
-        // A tab straddling the optional space after '>' leaves spaces in
-        // the code. Preserve all other tabs inside the fence verbatim.
-        if (line[start] === '\t' && prefix.length % 4 !== 3) {
-          prefix += ' '.repeat(4 - prefix.length % 4);
-          start++;
-        }
-        lines[n] = prefix + line.slice(start);
-        continue;
+      if (closesFence(expanded, fence, other)) {
+        lines[n] = expanded;
+        fence = '';
+      } else {
+        lines[n] = expandTabs(line, column, fenceIndent);
       }
-      fence = '';
-    } else {
-      if (other.blockquoteListItemStart.test(text)) break;
-      fence = other.blockquoteFenceOpen.exec(text)?.[1] ?? '';
-      fenceDepth = depth;
+      continue;
     }
     lines[n] = expanded;
+    const indent = expanded.search(other.nonSpaceChar);
+    if (indent < 0) {
+      paragraph = false;
+      continue;
+    }
+    // A fence or HTML block indented into an item belongs to its child pass.
+    if (indent >= limit) continue;
+    const inList = itemIndent;
+    itemIndent = 0;
+    // A type 7 tag cannot interrupt paragraph text.
+    if (expanded[indent] === '<' && (!paragraph || other.htmlBeginRegex(4).test(expanded)
+      || (inList && startsNestedBlock(lines[n - 1].trimStart(), block, true)))) {
+      // Let the HTML rule find the end of the block. Its body is literal.
+      const tag = start + line.indexOf('<');
+      const raw = block.html.exec(source.slice(tag))?.[0];
+      if (raw) {
+        htmlEnd = tag + raw.length;
+        paragraph = false;
+        continue;
+      }
+    }
+    fence = other.blockquoteFenceOpen.exec(expanded)?.[1] ?? '';
+    if (fence || block.hr.test(expanded) || block.heading.test(expanded) || other.blockquoteStart.test(expanded)
+      || (paragraph && !inList && other.listSetextUnderline.test(expanded))) {
+      fenceIndent = indent;
+      paragraph = false;
+      continue;
+    }
+    const marker = block.list.exec(expanded);
+    if (!marker || (paragraph && !inList && !other.listInterruptsParagraph.test(expanded))) {
+      paragraph = true;
+      continue;
+    }
+    // Measure padding without replacing it. The list tokenizer only expands
+    // it if the marker starts an item. Five columns already mean code.
+    const width = marker[1].length;
+    const rest = expandTabs(marker[2] ?? '', column + width, 5);
+    const pad = rest.search(other.nonSpaceChar);
+    paragraph = pad > 0 && pad <= 4;
+    itemIndent = Math.min(4, width + (paragraph ? pad : 1));
+    if (source && paragraph) paragraph = !startsNestedBlock(rest.slice(pad), block, true);
   }
+  return itemIndent;
 }
