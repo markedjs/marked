@@ -2203,6 +2203,14 @@ paragraph
         });
       });
 
+      it('keeps a link in an image description and rejects the enclosing link', () => {
+        const tokens = Lexer.lexInline('[![[docs](/help)](/logo.png)](/home) [next](/next)');
+        assert.deepEqual(tokens.map(token => token.type), ['text', 'image', 'text', 'link']);
+        assert.strictEqual(tokens[1].tokens[0].type, 'link');
+        assert.strictEqual(tokens[1].tokens[0].href, '/help');
+        assert.strictEqual(tokens[3].href, '/next');
+      });
+
       it('image', () => {
         expectInlineTokens({
           md: '![image](https://example.com/image.png)',
