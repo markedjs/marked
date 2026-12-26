@@ -22,6 +22,36 @@ describe('marked unit', () => {
     });
   });
 
+  describe('HTML blocks interrupting paragraphs', () => {
+    for (const gfm of [false, true]) {
+      it(`matches block tag names without regard to case (gfm: ${gfm})`, () => {
+        for (const tag of ['<DIV>', '</Section>', '<H2>', '<ScRiPt>']) {
+          assert.strictEqual(marked.parse(`a\n${tag}\n===\n`, { gfm }), `<p>a</p>\n${tag}\n===\n`);
+        }
+        assert.strictEqual(marked.parse('> a\n<ASIDE>\n', { gfm }), '<blockquote>\n<p>a</p>\n</blockquote>\n<ASIDE>\n');
+      });
+
+      it(`keeps inline tags and lowercase CDATA in the paragraph (gfm: ${gfm})`, () => {
+        for (const tag of ['<DIVIDE>', '<SPAN>', '<meta>', '<MeTa>']) {
+          assert.strictEqual(marked.parse(`a\n${tag}\n`, { gfm }), `<p>a\n${tag}</p>\n`);
+        }
+        assert.strictEqual(marked.parse('- foo\n<meta>\n', { gfm }), '<ul>\n<li>foo\n<meta></li>\n</ul>\n');
+        assert.strictEqual(marked.parse('a\n<![cdata[\n===\n', { gfm }), '<h1>a\n&lt;![cdata[</h1>\n');
+        assert.strictEqual(marked.parse('a\n<![CDATA[\n===\n', { gfm }), '<p>a</p>\n<![CDATA[\n===\n');
+      });
+    }
+
+    it('only lets a standalone meta tag interrupt a GFM table', () => {
+      const table = 'a | b\n---|---\n';
+      assert.deepStrictEqual(lexer(table + '<META>\n').map(token => token.type), ['table', 'html']);
+      assert.deepStrictEqual(lexer(table + '<META> x\n').map(token => token.type), ['table']);
+    });
+
+    it('keeps the legacy pedantic blockquote behavior', () => {
+      assert.strictEqual(marked.parse('> a\n<ASIDE>\n', { pedantic: true }), '<blockquote>\n<p>a</p>\n<ASIDE></blockquote>\n');
+    });
+  });
+
   describe('rejected table paragraph continuation', () => {
     it('keeps one inline queue entry so emphasis can cross the rejected table header', () => {
       assert.strictEqual(marked.parse('*a\nb|c\n-|-|-*'), '<p><em>a\nb|c\n-|-|-</em></p>\n');

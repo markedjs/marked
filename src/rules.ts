@@ -159,18 +159,25 @@ const bullet = / {0,3}(?:[*+-]|\d{1,9}[.)])/;
 const _tag = 'address|article|aside|base|basefont|blockquote|body|caption'
   + '|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption'
   + '|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe'
-  + '|legend|li|link|main|menu|menuitem|meta|nav|noframes|ol|optgroup|option'
+  + '|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option'
   + '|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title'
   + '|tr|track|ul';
 // HTML blocks of types (1) to (6) can interrupt a paragraph, type (7) cannot
-const _htmlInterrupt = edit(' {0,3}(?:</?(?:tag)(?:[ \\t]+|\\n|/?>)|<(?:(?:script|pre|style|textarea)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)')
-  .replace('tag', _tag)
+// Only tag names are case-insensitive. An /i flag on the surrounding rules
+// would also allow a lowercase <![cdata[ to interrupt a paragraph.
+const foldTagCase = (tags: string) => tags.replace(/[a-z]/g, c => `[${c}${c.toUpperCase()}]`);
+const rawTextTags = 'script|pre|style|textarea';
+const createHtmlInterrupt = (pedantic: boolean) => edit(' {0,3}(?:</?(?:tag)(?:[ \\t]+|\\n|/?>)|<(?:(?:rawText)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)')
+  .replace('tag', pedantic ? _tag + '|meta' : foldTagCase(_tag))
+  .replace('rawText', pedantic ? rawTextTags : foldTagCase(rawTextTags))
   .getRegex();
+const _htmlInterrupt = createHtmlInterrupt(false);
+const legacyHtmlInterrupt = createHtmlInterrupt(true);
 // The underline may end with spaces or tabs (CommonMark §4.3). Internal
 // spaces or tabs still fail to match, and more than three spaces of indent
 // still do not.
 const lheadingCore = /^(?!bull |blockCode|fences|blockquote|heading|html)((?:.|\n(?![ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
-const createLheading = (core: RegExp, headingInterruptRegex: RegExp, listInterrupt: RegExp = _other.listInterruptsParagraph) => {
+const createLheading = (core: RegExp, headingInterruptRegex: RegExp, listInterrupt: RegExp = _other.listInterruptsParagraph, htmlInterrupt = _htmlInterrupt) => {
   return edit(core)
     .replace(/listInterrupt/g, listInterrupt)
     .replace(/bull/g, bullet)
@@ -179,7 +186,7 @@ const createLheading = (core: RegExp, headingInterruptRegex: RegExp, listInterru
     .replace(/blockquote/g, / {0,3}>/)
     .replace(/heading/g, headingInterruptRegex)
     .replace(/hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/)
-    .replace(/html/g, _htmlInterrupt)
+    .replace(/html/g, htmlInterrupt)
     .getRegex();
 };
 const lheading = createLheading(lheadingCore, headingInterrupt);
@@ -227,7 +234,7 @@ const html = edit(
   .replace('attribute', _attribute)
   .getRegex();
 
-const createParagraph = (listInterrupt: RegExp, headingInterruptRegex: RegExp = headingInterrupt, gfm = false) => edit(_paragraph)
+const createParagraph = (listInterrupt: RegExp, headingInterruptRegex: RegExp = headingInterrupt, gfm = false, htmlInterrupt = _htmlInterrupt) => edit(_paragraph)
   .replace('hr', hr)
   .replace('heading', headingInterruptRegex)
   .replace('|lheading', '') // setext headings don't interrupt commonmark paragraphs
@@ -235,7 +242,7 @@ const createParagraph = (listInterrupt: RegExp, headingInterruptRegex: RegExp = 
   .replace('blockquote', ' {0,3}>')
   .replace('fences', ' {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)')
   .replace('list', listInterrupt)
-  .replace('html', _htmlInterrupt) // pars can be interrupted by html blocks of types (1) to (6)
+  .replace('html', htmlInterrupt) // pars can be interrupted by html blocks of types (1) to (6)
   .getRegex();
 
 // only non-empty lists starting from 1 can interrupt paragraphs
@@ -322,11 +329,11 @@ const blockGfm: Record<BlockKeys, RegExp> = {
  */
 
 const legacyHeadingInterrupt = / {0,3}#{1,6}(?:\s|$)/;
-const legacyLheading = createLheading(lheadingCore, legacyHeadingInterrupt, /bull /);
+const legacyLheading = createLheading(lheadingCore, legacyHeadingInterrupt, /bull /, legacyHtmlInterrupt);
 
 const blockPedantic: Record<BlockKeys, RegExp> = {
   ...blockNormal,
-  blockquote: createBlockquote(createParagraph(listStartsBlock, legacyHeadingInterrupt)),
+  blockquote: createBlockquote(createParagraph(listStartsBlock, legacyHeadingInterrupt, false, legacyHtmlInterrupt)),
   html: edit(
     '^ *(?:comment(?: *\\n|\\s*$)'
     + '|<(tag)[\\s\\S]+?</\\1>(?: *\\n{2,}|\\s*$)' // closed tag
