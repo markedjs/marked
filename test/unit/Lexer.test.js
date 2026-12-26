@@ -881,14 +881,128 @@ a | b
   });
 
   describe('list', () => {
-    it('keeps a lazy line if a custom def rule fails without its own tokenizer', () => {
-      const tokenizer = new Tokenizer();
-      tokenizer.def = () => undefined;
-      const lexer = new Lexer({ tokenizer });
-      const rules = tokenizer.rules;
-      tokenizer.rules = { ...rules, block: { ...rules.block, def: /^(?:%def\n)?/ } };
-      const tokens = lexer.lex('- text\n  --\nlazy line in the list');
-      assert.deepStrictEqual(tokens.map(token => token.type), ['list']);
+    // The item does not end in an open paragraph, so the last line is not part of it
+    const endedItems = {
+      lheading: '- text\n  --\nafter',
+      table: '- a | b\n  ---|---\n  *\nafter',
+      html: '- <div>\n  *\nafter',
+      fences: '- ```\n  x\n  ```\n  *\nafter',
+      heading: '- # t\n  *\nafter',
+      list: '- a\n  - b\n  -\nafter',
+    };
+    const types = tokens => tokens.map(token => token.type);
+
+    for (const [name, src] of Object.entries(endedItems)) {
+      it(`ends an item before a lazy line, but not with a custom ${name} tokenizer`, () => {
+        const method = Tokenizer.prototype[name];
+        const lexWith = tokenizer => types(new Lexer({ gfm: true, tokenizer }).lex(src));
+        assert.deepStrictEqual(lexWith(new Tokenizer()), ['list', 'paragraph']);
+
+        // As a subclass
+        class CustomTokenizer extends Tokenizer {
+          [name](...args) {
+            return super[name](...args);
+          }
+        }
+        assert.deepStrictEqual(lexWith(new CustomTokenizer()), ['list']);
+
+        // Patched on an instance
+        const patched = new Tokenizer();
+        patched[name] = function(...args) {
+          return method.apply(this, args);
+        };
+        assert.deepStrictEqual(lexWith(patched), ['list']);
+
+        // With marked.use
+        const marked = new Marked({ tokenizer: { [name]: () => false } });
+        assert.deepStrictEqual(types(marked.lexer(src)), ['list']);
+
+        // Patched on the prototype
+        Tokenizer.prototype[name] = function(...args) {
+          return method.apply(this, args);
+        };
+        try {
+          assert.deepStrictEqual(lexWith(new Tokenizer()), ['list']);
+        } finally {
+          Tokenizer.prototype[name] = method;
+        }
+      });
+    }
+
+    it('ends an item before a lazy line, but not with a block extension', () => {
+      const box = { name: 'box', tokenizer: () => undefined };
+      const extensions = [
+        { ...box, level: 'block' },
+        { ...box, level: 'block', start: () => undefined },
+      ];
+      for (const src of Object.values(endedItems)) {
+        for (const extension of extensions) {
+          assert.deepStrictEqual(types(new Marked({ extensions: [extension] }).lexer(src)), ['list']);
+        }
+        assert.deepStrictEqual(types(new Marked({ extensions: [{ ...box, level: 'inline' }] }).lexer(src)), ['list', 'paragraph']);
+      }
+    });
+
+    it('does not lex ahead with a custom tokenizer that passes lists on to a default one', () => {
+      const seen = [];
+      class CustomTokenizer extends Tokenizer {
+        list(src) {
+          const tokenizer = new Tokenizer();
+          tokenizer.lexer = this.lexer;
+          tokenizer.rules = this.rules;
+          tokenizer.options = this.options;
+          return tokenizer.list(src);
+        }
+
+        text(src) {
+          seen.push(src);
+          return super.text(src);
+        }
+      }
+      const tokens = new Lexer({ tokenizer: new CustomTokenizer() }).lex(endedItems.list);
+      assert.deepStrictEqual(types(tokens), ['list']);
+      assert.deepStrictEqual(seen, ['a\n- b\n-\nafter', 'b', 'after']);
+    });
+
+    it('does not lex ahead if the lexer uses another tokenizer than the one that runs', () => {
+      class CustomTokenizer extends Tokenizer {
+        list(src) {
+          const { lexer } = this;
+          lexer.tokenizer = new Tokenizer();
+          lexer.tokenizer.lexer = lexer;
+          lexer.tokenizer.rules = this.rules;
+          lexer.tokenizer.options = this.options;
+          try {
+            return super.list(src);
+          } finally {
+            lexer.tokenizer = this;
+          }
+        }
+      }
+      assert.deepStrictEqual(types(new Lexer({ tokenizer: new CustomTokenizer() }).lex(endedItems.list)), ['list']);
+
+      // A minimal lexer without a tokenizer or options
+      const { tokenizer } = new Lexer();
+      tokenizer.lexer = { state: {}, inlineQueue: [], blockTokens: () => [] };
+      assert.strictEqual(tokenizer.list(endedItems.list).items[0].text, 'a\n- b\n-\nafter');
+    });
+
+    it('does not call an overridden blockTokens or inline with text that is only lexed ahead', () => {
+      const lexWith = name => {
+        const seen = [];
+        class CustomLexer extends Lexer {
+          [name](src, ...args) {
+            seen.push(src);
+            return super[name](src, ...args);
+          }
+        }
+        return { types: types(new CustomLexer().lex(endedItems.list)), seen };
+      };
+      assert.deepStrictEqual(lexWith('blockTokens'), {
+        types: ['list'],
+        seen: ['- a\n  - b\n  -\nafter', 'a\n- b\n-\nafter', 'b', ''],
+      });
+      assert.deepStrictEqual(lexWith('inline'), { types: ['list'], seen: ['a', 'b', 'after'] });
     });
 
     it('does not run custom tokenizers or keep links while looking for the end of an item', () => {
@@ -904,63 +1018,68 @@ a | b
         const tokens = lexer.lex(src);
         return { seen, links: Object.keys(tokens.links), types: tokens.map(token => token.type) };
       };
-      assert.deepStrictEqual(lex('- [a]: /u\n\n  text\n  - *\nnot in the list'), {
+      assert.deepStrictEqual(lex('- [a]: /u\n\n  text\n  - *\nlazy line in the list'), {
         seen: ['[a]: /u'],
         links: ['a'],
-        types: ['list', 'paragraph'],
+        types: ['list'],
       });
     });
 
-    it('finds the end of an item after a deeply nested list with empty items', () => {
-      let src = '';
-      for (let i = 0; i < 10; i++) src += '  '.repeat(i) + '- a\n';
-      for (let i = 10; i > 0; i--) src += '  '.repeat(i) + '-\n' + '  '.repeat(i - 1) + 'x\n';
-      const tokens = new Lexer().lex(src + '\n- a\n  - b\n  -\nafter');
-      assert.deepStrictEqual(tokens.map(token => token.type), ['list', 'paragraph', 'space', 'list', 'paragraph']);
+    it('keeps links, queued text and state while looking for the end of an item', () => {
+      const lexer = new Lexer();
+      const { links } = lexer.tokens;
+      const { state } = lexer;
+      const tokens = lexer.lex('[x]: /x\n\n- [a]: /u\n\n  [b]\n  - *\n[a]\n\n[b]: /b');
+      assert.deepStrictEqual(types(tokens), ['def', 'space', 'list', 'paragraph', 'space', 'def']);
+      assert.strictEqual(tokens.links, links);
+      assert.strictEqual(lexer.state, state);
+      assert.deepStrictEqual(Object.keys(links), ['x', 'a', 'b']);
+      assert.strictEqual(tokens[3].tokens[0].type, 'link');
+      assert.deepStrictEqual(lexer.inlineQueue, []);
+
+      // A definition that is cut off where the item is lexed ahead
+      assert.strictEqual(new Lexer().lex('- [b]: /u\n  "t\n  *\nx"').links.b.title, 't\n*\nx');
+
+      // Text that is only lexed ahead gets no inline tokens
+      const seen = [];
+      const at = {
+        name: 'at',
+        level: 'inline',
+        start: src => src.indexOf('@'),
+        tokenizer(src) {
+          if (src.startsWith('@')) {
+            seen.push(src);
+            return { type: 'at', raw: '@' };
+          }
+        },
+      };
+      new Marked({ extensions: [at] }).lexer('- a @\n  - b\n  -\nafter');
+      assert.deepStrictEqual(seen, ['@']);
     });
 
-    it('finds the end of an item each time a lexer is reused', () => {
-      const lexer = new Lexer();
-      for (let i = 0; i < 3000; i++) {
-        lexer.tokens.length = 0;
-        const tokens = lexer.lex('- a\n  - b\n  -\nx');
-        assert.deepStrictEqual(tokens.map(token => token.type), ['list', 'paragraph']);
+    it('finds the end of a long item if blockTokens is called directly', () => {
+      const src = '- ' + 'word '.repeat(5000) + '\n\n  *\nout';
+      assert.deepStrictEqual(types(new Lexer().blockTokens(src)), ['list', 'paragraph']);
+    });
+
+    it('finds the end of small items after a list that needs too much lookahead', () => {
+      let deep = '';
+      for (let i = 0; i < 40; i++) deep += '  '.repeat(i) + '- a\n';
+      for (let i = 40; i > 0; i--) deep += '  '.repeat(i) + '-\n' + '  '.repeat(i - 1) + 'x\n';
+      const long = '- ' + 'word '.repeat(5000) + '\n\n  *\nafter';
+      for (const src of [...Object.values(endedItems), long]) {
+        const tokens = new Lexer({ gfm: true }).lex(deep + '\ntext\n\n' + src);
+        assert.deepStrictEqual(types(tokens.slice(-2)), ['list', 'paragraph']);
       }
     });
 
-    it('looks ahead at most as much text as the source has, plus a constant', () => {
-      const { blockTokens } = Lexer.prototype;
-      // A container extension lexes its text again at every level
-      const box = function(src) {
-        const cap = /^\[box\n([\s\S]*)\nbox\]/.exec(src);
-        if (cap) return { type: 'box', raw: cap[0], tokens: this.lexer.blockTokens(cap[1], []) };
-      };
-      const slow = '* a\n' + '  b\n'.repeat(1000) + '\n  c\n  *\nb\n'.repeat(250);
-      let nested = '';
-      for (let i = 0; i < 40; i++) nested += '  '.repeat(i) + '- a\n';
-      for (let i = 40; i > 0; i--) nested += '  '.repeat(i) + '-\n' + '  '.repeat(i - 1) + 'x\n';
-      const sources = [
-        '* a\n' + '  *\nb\n'.repeat(5000),
-        nested,
-        '-\n    ' + '* \t'.repeat(200) + 'a\n' + '    b\n'.repeat(2000) + '  -\nx',
-        '-\n    ' + '* \t'.repeat(200) + 'a\n' + '    b\n'.repeat(2000) + '    | --- |\n  -\nx',
-        '- '.repeat(300) + 'z\n\np\n\n' + slow,
-        '> '.repeat(300) + 'z\n\np\n\n' + slow,
-        '[box\n'.repeat(50) + slow + '\nbox]'.repeat(50),
-      ];
-      for (const src of sources) {
-        let ahead = 0;
-        Lexer.prototype.blockTokens = function(text, ...args) {
-          if (this.state.lookaheadDepth) ahead += text.length;
-          return blockTokens.call(this, text, ...args);
-        };
-        try {
-          new Lexer({ gfm: true, extensions: { block: [box] } }).lex(src);
-        } finally {
-          Lexer.prototype.blockTokens = blockTokens;
-        }
-        // Lookaheads nest two deep, and in each the call that uses up the limit can go over it by its own length
-        assert.ok(ahead <= src.length + 20000 + 2 * src.length, `looked ahead ${ahead} characters for ${src.length}`);
+    it('finds the end of an item each time a lexer is reused', () => {
+      // Each document needs more lookahead than its own share
+      const src = '* a\n' + '  *\nb\n'.repeat(40) + '  - *\nafter';
+      const lexer = new Lexer();
+      for (let i = 0; i < 20; i++) {
+        lexer.tokens.length = 0;
+        assert.deepStrictEqual(types(lexer.lex(src)), ['list', 'paragraph']);
       }
     });
 

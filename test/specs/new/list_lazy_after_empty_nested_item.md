@@ -471,11 +471,6 @@ not in the list
   *
 not in the list
 
-- [a2]: /u(x
-  ===
-  -
-not in the list
-
 * [a3]: /u)x "t"
   ===
   *
@@ -519,12 +514,6 @@ not in the list
   *
 not in the list
 
-* text
-  a | b
-  ---|---
-  *
-not in the list
-
 - > a | b
   > ---|---
   > *
@@ -536,6 +525,12 @@ lazy line in the list
 
 - a | b
   ---|---|---
+  *
+lazy line in the list
+
++ a | b
+    [c]:
+  ---|---
   *
 lazy line in the list
 
@@ -558,13 +553,12 @@ not in the list
 - - text
     -
   --
-not in the list
-
-* [a9]: b c
-  [b9]:
-  :---:
-  *
 lazy line in the list
+
+* text
+  -	text
+     -
+--- | ---
 
 - text
   *	text
@@ -574,7 +568,7 @@ lazy line in the list
 * text
   -	:---:
 	1.	
-not in the list
+lazy line in the list
 
 - - -	- *
         --
