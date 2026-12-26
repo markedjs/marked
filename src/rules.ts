@@ -562,16 +562,25 @@ const _bareHref = edit(/(?!<)(?:char|p3)+/)
   .replace('p3', _bareHrefParens3)
   .getRegex();
 
-const link = edit(/^!?\[(label)\]\([ \t\n]*(href)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(title))?[ \t\n]*\)/)
-  .replace('label', _inlineLabel)
+// What follows the link text. `execBacktickLink` also matches the tails on their own.
+export const linkTail = edit(/^\]\([ \t\n]*(href)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(title))?[ \t\n]*\)/)
   .replace('href', edit(/<(?:\\.|[^\n<>\\])*>|bareHref|(?=\))/).replace('bareHref', _bareHref).getRegex())
   // Same as the definition title: the escaped character is not the closer.
   .replace('title', /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\)/)
   .getRegex();
 
-const reflink = edit(/^!?\[(label)\]\[(ref)\]/)
-  .replace('label', _inlineLabel)
+export const reflinkTail = edit(/^\]\[(ref)\]/)
   .replace('ref', _blockLabel)
+  .getRegex();
+
+const link = edit(/^!?\[(label)tail/)
+  .replace('label', _inlineLabel)
+  .replace('tail', linkTail)
+  .getRegex();
+
+const reflink = edit(/^!?\[(label)tail/)
+  .replace('label', _inlineLabel)
+  .replace('tail', reflinkTail)
   .getRegex();
 
 const nolink = edit(/^!?\[(ref)\](?:\[\])?/)
