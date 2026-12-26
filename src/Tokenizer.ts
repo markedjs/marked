@@ -1097,7 +1097,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           }
         }
       }
-      let text = cap[1].trim();
+      let text = this.options.pedantic
+        ? cap[1].trim()
+        : trimTrailingSpaceTabNewline(cap[1]).replace(other.leadingSpaceTab, '');
       if (!this.options.pedantic && text.includes('\n')) {
         // Continuation lines have the same indentation rules as paragraphs.
         text = text.replace(other.setextContinuationIndent, '\n');
