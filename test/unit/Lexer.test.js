@@ -47,6 +47,35 @@ describe('Lexer', () => {
       assert.deepStrictEqual(checked, ['<b> [inner] b*', '<!-- a <b> --> [inner] b*']);
     });
 
+    it('masks references with a custom rules.inline.reflinkSearch', () => {
+      const { reflinkSearch } = new Lexer().tokenizer.rules.inline;
+      const source = reflinkSearch.source;
+      const rules = {
+        'no groups': new RegExp(source.replace(/(^|[^\\])\((?!\?)/g, '$1(?:'), 'g'),
+        'an extra leading group': new RegExp('(' + source + ')', 'g'),
+        'extra trailing groups': new RegExp('(?:' + source + ')()()', 'g'),
+        'possible empty matches': new RegExp(source + '|', 'g'),
+        'no global flag': new RegExp(source),
+      };
+      const inputs = [
+        '*a [foo*] b*',
+        '*a [foo*][] b*',
+        '*a [text*][bar] b*',
+        '*a [x [bar] b*][bar] c*',
+        '*a [[[] \\[bar][] b*][bar] c*',
+      ];
+      const links = '\n\n[foo*]: /foo\n[bar]: /bar\n';
+
+      for (const [name, rule] of Object.entries(rules)) {
+        for (const input of inputs) {
+          const lexer = new Lexer();
+          const { rules } = lexer.tokenizer;
+          lexer.tokenizer.rules = { ...rules, inline: { ...rules.inline, reflinkSearch: rule } };
+          assert.deepStrictEqual(lexer.lex(input + links), new Lexer().lex(input + links), name + ': ' + input);
+        }
+      }
+    });
+
     it('should not scan lazy lines after an initial quoted code line', () => {
       const rule = new Lexer().tokenizer.rules.block.blockquote;
       assert.strictEqual(rule.exec('>     y\n    x\n>     y\n')[0], '>     y\n');

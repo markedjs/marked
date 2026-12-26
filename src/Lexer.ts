@@ -50,6 +50,7 @@ const defaultInlineGfm = { ...inline.gfm };
 const defaultInlineBreaks = { ...inline.breaks };
 const defaultInlinePedantic = { ...inline.pedantic };
 const defaultInlineBlockSkip = inline.normal.blockSkip;
+const defaultInlineReflinkSearch = inline.normal.reflinkSearch;
 const defaultTokenizer = {
   space: _Tokenizer.prototype.space,
   code: _Tokenizer.prototype.code,
@@ -122,6 +123,24 @@ function isEscaped(source: string, offset: number): boolean {
   let start = offset;
   while (source[start - 1] === '\\') start--;
   return (offset - start) % 2 !== 0;
+}
+
+/**
+ * Split a reflinkSearch match into its link text and the label it refers to.
+ * Only the built-in rule is known to capture them, so read them from the raw
+ * match when the rule was replaced.
+ */
+function splitReflink(match: RegExpExecArray, rule: RegExp): [text: string, label: string] {
+  if (rule === defaultInlineReflinkSearch) {
+    return [match[1] ?? '', match[2] ?? match[3]];
+  }
+  const raw = match[0];
+  const textStart = raw.charAt(0) === '!' ? 2 : 1;
+  if (raw.endsWith('][]')) {
+    return ['', raw.slice(textStart, -3)];
+  }
+  const labelStart = raw.lastIndexOf('[') + 1;
+  return [raw.slice(textStart, Math.max(textStart, labelStart - 2)), raw.slice(labelStart, -1)];
 }
 
 /**
@@ -602,7 +621,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const { link, blockSkip, tag, autolink, reflinkSearch } = this.tokenizer.rules.inline;
     const defaultTag = tag === defaultInlineTag;
     const defaultAutolink = autolink === defaultInlineAutolink;
-    const tagCloserFrame = { src: text, currentSrc: text };
+    let tagCloserFrame: TagCloserHintFrame | undefined;
     let visible = '';
     let last = 0;
     let match: RegExpExecArray | null;
@@ -612,7 +631,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       const start = match.index + (match[2] ? match[2].length : 0);
       if (text.charAt(start) === '<') {
         // As in #maskBlocks, only real tags and autolinks hide brackets.
-        const canBeTag = !defaultTag || hasPossibleTagCloser(tagCloserFrame, start);
+        const canBeTag = !defaultTag || hasPossibleTagCloser(tagCloserFrame ??= { src: text, currentSrc: text }, start);
         const canBeAutolink = !defaultAutolink || match[0] !== '<';
         if (isEscaped(text, start) || (!canBeTag && !canBeAutolink)) {
           blockSkip.lastIndex = start + 1;
@@ -650,19 +669,23 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     }
     if (last) text = visible + text.slice(last);
 
-    // reflinkSearch captures [text][label] or the label of [label] and [label][].
-    for (const [raw, linkText, label, shortcut] of text.matchAll(reflinkSearch)) {
-      if (raw.charAt(0) === '!' || !Object.hasOwn(this.tokens.links, normalizeLabel(label ?? shortcut, this.options.pedantic))) {
-        continue;
+    // Any reference that resolves counts, even one whose text holds a link:
+    // it is not a link itself then, but the one inside it is.
+    let found = false;
+    reflinkSearch.lastIndex = 0;
+    while (!found && (match = reflinkSearch.exec(text))) {
+      const image = match[0].charAt(0) === '!';
+      const [, label] = splitReflink(match, reflinkSearch);
+      if (isEscaped(text, match.index) || !Object.hasOwn(this.tokens.links, normalizeLabel(label, this.options.pedantic))) {
+        // Not a reference, but there may be one behind its opening bracket.
+        reflinkSearch.lastIndex = match.index + 1;
+      } else {
+        found = !image;
       }
-      // a candidate holding a link is not a link either, so it does not count
-      if (linkText && this.#linkInText(linkText)) {
-        continue;
-      }
-      return true;
+      if (!reflinkSearch.global) break;
     }
-
-    return false;
+    reflinkSearch.lastIndex = 0;
+    return found;
   }
 
   /**
@@ -1112,27 +1135,46 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // Mask out reflinks
     if (hasLinks(this.tokens.links) && src.includes('[')) {
       const reflinkSearch = this.tokenizer.rules.inline.reflinkSearch;
-      const maskReflink = (match0: string, text = '', label = '', shortcut = '', offset: number, source: string): string => {
-        const image = match0[0] === '!';
-        const escaped = !image && isEscaped(source, offset);
-        if (escaped && !label) return match0;
-
-        const ref = label || shortcut;
-        const defined = Object.hasOwn(this.tokens.links, normalizeLabel(ref, this.options.pedantic));
-        // CommonMark: "Links may not contain other links, at any level of
-        // nesting." If the outer reference is undefined or contains a link,
-        // only mask the references inside it that actually resolve.
-        // Images are exempt: their text is flattened into an alt attribute.
-        // An escaped opener leaves both the inner references and the trailing
-        // [label] free to resolve independently.
-        if (escaped || (text.includes('[') && (!defined || (!image && this.#linkInText(text))))) {
-          const opener = image ? '![' : '[';
-          return opener + text.replace(reflinkSearch, maskReflink)
-            + '][' + (defined ? 'a'.repeat(ref.length) : ref) + ']';
+      const maskReflinks = (str: string): string => {
+        let masked = '';
+        let last = 0;
+        let match: RegExpExecArray | null;
+        reflinkSearch.lastIndex = 0;
+        while ((match = reflinkSearch.exec(str))) {
+          const start = match.index;
+          let end = start + match[0].length;
+          if (isEscaped(str, start)) {
+            // Only step past the escaped character: a real link can follow.
+            reflinkSearch.lastIndex = start + 1;
+          } else {
+            const [text, label] = splitReflink(match, reflinkSearch);
+            const defined = Object.hasOwn(this.tokens.links, normalizeLabel(label, this.options.pedantic));
+            const image = match[0].charAt(0) === '!';
+            // CommonMark: "Links may not contain other links, at any level of
+            // nesting." Images are exempt: their text is flattened into an alt
+            // attribute.
+            if (defined && (image || !this.#linkInText(text))) {
+              masked += str.slice(last, start) + '[' + 'a'.repeat(match[0].length - 2) + ']';
+              last = end;
+            } else if (text) {
+              // Not a link. Flattening it would hide the emphasis that does
+              // still apply inside, so only mask the links it holds. Its
+              // trailing [label] can still start a link of its own.
+              const textStart = start + (image ? 2 : 1);
+              masked += str.slice(last, textStart) + maskReflinks(text);
+              last = textStart + text.length;
+              end = last + 1;
+            }
+            // The checks above share reflinkSearch, so set its position again.
+            // A custom rule may match nothing, so always move on.
+            reflinkSearch.lastIndex = Math.max(end, start + 1);
+          }
+          if (!reflinkSearch.global) break;
         }
-        return defined ? '[' + 'a'.repeat(match0.length - 2) + ']' : match0;
+        reflinkSearch.lastIndex = 0;
+        return masked + str.slice(last);
       };
-      maskedSrc = maskedSrc.replace(reflinkSearch, maskReflink);
+      maskedSrc = maskReflinks(src);
     }
 
     // Mask out escaped characters.

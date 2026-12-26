@@ -56,6 +56,20 @@ _See ![icon_ [inner][]][icon] here._
 
 *a [![x](/x)[inner][] b*][outer] c*
 
+*a [[[] \[inner][] b*][outer] c*
+
+*a [a [x [y] \[inner][] b*][outer] c*
+
+*a [[[] \[foo][inner] b*][outer] c*
+
+*a [\![inner] b*][outer] c*
+
+*a [x [y [inner]][outer] b*][outer] c*
+
+*a \[foo][undef*][outer*] b*
+
+*a [x [inner]][outer][outer*] b*
+
 *See [missing*][] here.*
 
 [guide*]: /guide
