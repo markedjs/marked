@@ -2511,6 +2511,16 @@ paragraph
           });
         });
 
+        it('marks single-label email addresses in angle brackets as autolinks', () => {
+          for (const options of [{ gfm: false }, { gfm: true }, { gfm: true, breaks: true }]) {
+            const [link] = Lexer.lexInline('<me@host>', options);
+            assert.strictEqual(link.raw, '<me@host>');
+            assert.strictEqual(link.href, 'mailto:me@host');
+            assert.strictEqual(link.autolink, true);
+          }
+          assert.strictEqual(Lexer.lexInline('<me@host>', { pedantic: true })[0].type, 'text');
+        });
+
         it('autolink email', () => {
           expectInlineTokens({
             md: '<test@example.com>',
