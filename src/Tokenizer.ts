@@ -597,11 +597,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const { state, inlineQueue } = this.lexer;
       const { pedantic, gfm } = this.options;
       const tables = gfm && !pedantic;
-      // Inside a list item, paragraph lines are lexed as text tokens, so a list after one would
-      // interrupt the paragraph. Only a non-empty list starting with a bullet or 1 can do that.
+      // Inside a list item, paragraph lines are lexed as text tokens, and GFM table lookahead
+      // can also pause a top-level paragraph before a non-interrupting list marker.
+      // Only a non-empty list starting with a bullet or 1 can interrupt a paragraph.
       // A definition with no intervening blank line is part of a paragraph too.
       const lastTokenType = state.lastToken?.type;
-      if (!pedantic && (lastTokenType === 'text' || lastTokenType === 'def')
+      if (!pedantic && (lastTokenType === 'paragraph' || lastTokenType === 'text' || lastTokenType === 'def')
         && !other.listInterruptsParagraph.test(src)) {
         return;
       }
@@ -714,7 +715,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 // A nested list can start a new paragraph after a code block or blank line.
                 let betweenBlocks = false;
                 let nestedFence = '';
-                for (const added of itemContents.slice(textChecked).split('\n')) {
+                const addedLines = itemContents.slice(textChecked).split('\n');
+                for (let j = 0; j < addedLines.length; j++) {
+                  const added = addedLines[j];
                   fence = trackFence(fence, added, this.rules);
                   if (textCol === -2) {
                     continue;
@@ -759,15 +762,25 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   } else if (tableContinuation && nested !== expanded && !other.blockquoteStart.test(expanded)) {
                     // After a nested heading or code block the next paragraph
                     // can still start at the nested list's content column.
+                    textCol = expanded.length - nested.length;
                     if (text[0] === '<') {
-                      const rest = nested + itemContents.slice(textChecked - 1);
+                      // Only lines belonging to this nested item (blank or indent >= textCol)
+                      // can continue its HTML block; a dedent ends the nested item.
+                      let k = j + 1;
+                      let end = textChecked - 1;
+                      while (k < addedLines.length) {
+                        const nextIndent = addedLines[k].search(other.nonSpaceChar);
+                        if (nextIndent >= 0 && nextIndent < textCol) break;
+                        end += addedLines[k].length + 1;
+                        k++;
+                      }
+                      const rest = nested + itemContents.slice(textChecked - 1, end);
                       if (block.html.exec(rest)?.[0] === rest) {
-                        nestedFence = '?'; // HTML through the end of the item
+                        nestedFence = '?'; // HTML through the end of the nested item
                       }
                     } else {
                       nestedFence = other.blockquoteFenceOpen.exec(nested)?.[1] ?? '';
                     }
-                    textCol = expanded.length - nested.length;
                     textPad = 0;
                     betweenBlocks = true;
                   } else if (blockIndent < 4 && '`~<'.includes(text[0])) { // a fence or html block may hold every later line
@@ -1012,6 +1025,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   def(src: string): Tokens.Def | undefined {
+    // A link reference definition cannot interrupt a paragraph.
+    // Let a possible GFM table header reach the table and paragraph rules.
+    if (!this.options.pedantic && this.options.gfm && this.lexer?.state.lastToken?.type === 'paragraph') {
+      return;
+    }
     const cap = this.rules.block.def.exec(src);
     if (cap) {
       // outside angle brackets a link destination holds only balanced parentheses
