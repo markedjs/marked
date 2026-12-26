@@ -294,6 +294,18 @@ describe('bin/marked', () => {
       });
     }
 
+    it('overwrites an existing output file with --no-clobber=false', async() => {
+      const dir = await mkdtemp(resolve(tmpdir(), 'marked-no-clobber-'));
+      try {
+        const output = resolve(dir, 'output.html');
+        await writeFile(output, 'original');
+        await testInput({ args: ['--no-clobber=false', '--output', output, '--string', '# test'] })();
+        assert.strictEqual(await readFile(output, 'utf8'), '<h1>test</h1>\n');
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+
     it('overwrites an existing output file by default', async() => {
       const dir = await mkdtemp(resolve(tmpdir(), 'marked-no-clobber-'));
       try {
@@ -517,6 +529,18 @@ describe('bin/marked', () => {
       stdin: '~~text~~\n',
       stdout: '<p>~~text~~</p>',
     }));
+
+    it('supports --tokens=false to output HTML instead of tokens', testInput({
+      args: ['--tokens=false', '--string', '# test'],
+      stdout: '<h1>test</h1>',
+    }));
+
+    for (const flag of ['--help=false', '--version=false']) {
+      it(`does not trigger ${flag.split('=')[0]} when set to false`, testInput({
+        args: [flag, '--string', '# test'],
+        stdout: '<h1>test</h1>',
+      }));
+    }
 
     it('ignores prototype property names like --to-string without consuming the next argument', testInput({
       args: ['--to-string', fixturePath('bin-input.md')],
