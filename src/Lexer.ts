@@ -10,6 +10,7 @@ import {
   findCodeCloser,
   hasPossibleTagCloser,
   normalizeLabel,
+  rtrim,
 } from './helpers.ts';
 import type { CodeCloserHintFrame, TagCloserHintFrame } from './helpers.ts';
 import type { Links, Token, TokensList, Tokens } from './Tokens.ts';
@@ -389,7 +390,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         // An indented code block cannot interrupt a paragraph.
         if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
           this.#appendRaw(lastToken, token.raw);
-          lastToken.text += '\n' + token.text;
+          // The code text keeps the newline that ends its last line; paragraph text does not
+          lastToken.text += '\n' + rtrim(token.text, '\n').replace(other.leadingSpaceTabGlobal, '');
           this.inlineQueue.at(-1)!.src = lastToken.text;
           if (lheadingBlocked && token.raw.includes('\n') && other.lheadingContInterrupt.test(token.raw)) {
             lheadingBlocked = false;
@@ -455,7 +457,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         const lastToken = tokens.at(-1);
         if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
           this.#appendRaw(lastToken, token.raw);
-          lastToken.text += '\n' + token.raw;
+          lastToken.text += '\n' + token.raw.replace(other.leadingSpaceTabGlobal, '');
           this.inlineQueue.at(-1)!.src = lastToken.text;
           if (lheadingBlocked && token.raw.includes('\n') && other.lheadingContInterrupt.test(token.raw)) {
             lheadingBlocked = false;

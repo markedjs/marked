@@ -142,6 +142,8 @@ const _other = {
   nestedContainerMarkers: /^(?: {0,3}(?:(?:[*+-]|\d{1,9}[.)])[ \t]+|>[ \t]?))+/,
   // text that might start a block other than a paragraph (or a table) once its indentation is removed
   listTextInterrupt: /^(?:[><]|#{1,6}(?:[ \t]|$)|```|~~~|(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)|(?:=+|-+)[ \t]*$|(?:[-*_][ \t]*){3,}$)|\|/,
+  // an ordered list item with text, which interrupts a paragraph only if it starts at 1
+  orderedListText: /^ {0,3}\d{1,9}[.)][ \t]+[^ \t\n]/,
 };
 
 /**
