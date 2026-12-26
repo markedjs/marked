@@ -27,6 +27,74 @@ function expectInlineTokens({ md, options, tokens, links = {} }) {
 
 describe('Lexer', () => {
   describe('rules', () => {
+    it('only checks possible HTML tags when looking for nested reference links', (t) => {
+      const lexer = new Lexer({ gfm: false });
+      const { tag } = lexer.tokenizer.rules.inline;
+      const exec = tag.exec;
+      const checked = [];
+      // Closer hints only apply to the built-in rule, so watch that one.
+      t.mock.method(tag, 'exec', (src) => {
+        // Only the nested-link check sees the label without its closing bracket.
+        if (src.endsWith(' [inner] b*')) {
+          checked.push(src);
+        }
+        return exec.call(tag, src);
+      });
+
+      const labels = ['<!a <!b', '<!--a< >', '<?a< >', '<![CDATA[x]]< >', '\\<b>', '<b>', '<!-- a <b> -->'];
+      const input = labels.map(label => '*a [' + label + ' [inner] b*][outer] c*').join('\n\n');
+      lexer.lex(input + '\n\n[inner]: /inside\n[outer]: /outside\n');
+      assert.deepStrictEqual(checked, ['<b> [inner] b*', '<!-- a <b> --> [inner] b*']);
+    });
+
+    it('masks references with a custom rules.inline.reflinkSearch', () => {
+      const { reflinkSearch } = new Lexer().tokenizer.rules.inline;
+      const source = reflinkSearch.source;
+      const rules = {
+        'no groups': new RegExp(source.replace(/(^|[^\\])\((?!\?)/g, '$1(?:'), 'g'),
+        'an extra leading group': new RegExp('(' + source + ')', 'g'),
+        'extra trailing groups': new RegExp('(?:' + source + ')()()', 'g'),
+        'possible empty matches': new RegExp(source + '|', 'g'),
+        'no global flag': new RegExp(source),
+      };
+      const inputs = [
+        '*a [foo*] b*',
+        '*a [foo*][] b*',
+        '*a [text*][bar] b*',
+        '*a [x [bar] b*][bar] c*',
+        '*a [[[] \\[bar][] b*][bar] c*',
+      ];
+      const links = '\n\n[foo*]: /foo\n[bar]: /bar\n';
+
+      for (const [name, rule] of Object.entries(rules)) {
+        for (const input of inputs) {
+          const lexer = new Lexer();
+          const { rules } = lexer.tokenizer;
+          lexer.tokenizer.rules = { ...rules, inline: { ...rules.inline, reflinkSearch: rule } };
+          assert.deepStrictEqual(lexer.lex(input + links), new Lexer().lex(input + links), name + ': ' + input);
+
+          // Links can hold an empty label, which an empty match must not find.
+          // Lexers share the default tokenizer, so replace the rule last.
+          const expected = new Lexer();
+          expected.tokens.links[''] = { href: '/empty', title: undefined };
+          expected.lex(input + links);
+          const actual = new Lexer();
+          actual.tokens.links[''] = { href: '/empty', title: undefined };
+          actual.tokenizer.rules = { ...rules, inline: { ...rules.inline, reflinkSearch: rule } };
+          assert.deepStrictEqual(actual.lex(input + links), expected.tokens, name + ' with an empty label: ' + input);
+        }
+      }
+    });
+
+    it('moves past surrogate pairs when a custom reflinkSearch matches nothing', () => {
+      const input = '*\u{1F600} [bar*] b*\n\n[bar*]: /bar\n';
+      const expected = new Lexer().lex(input);
+      const lexer = new Lexer();
+      const { rules } = lexer.tokenizer;
+      lexer.tokenizer.rules = { ...rules, inline: { ...rules.inline, reflinkSearch: /\[bar\*\]|/gu } };
+      assert.deepStrictEqual(lexer.lex(input), expected);
+    });
+
     it('should not scan lazy lines after an initial quoted code line', () => {
       const rule = new Lexer().tokenizer.rules.block.blockquote;
       assert.strictEqual(rule.exec('>     y\n    x\n>     y\n')[0], '>     y\n');
