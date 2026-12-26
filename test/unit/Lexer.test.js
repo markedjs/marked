@@ -467,6 +467,15 @@ lheading 2
   });
 
   describe('table', () => {
+    it('splits cells only after an even number of backslashes', () => {
+      for (let count = 0; count <= 8; count++) {
+        const slashes = '\\'.repeat(count);
+        const [table] = new Lexer().lex('a|b\n-|-\nx' + slashes + '|y|z');
+        const expected = count % 2 ? ['x' + slashes.slice(1) + '|y', 'z'] : ['x' + slashes, 'y'];
+        assert.deepStrictEqual(table.rows[0].map(cell => cell.text), expected);
+      }
+    });
+
     it('keeps an indented HTML-like table header in the list item', () => {
       const [list] = Lexer.lex('- first\n      <div> | B\n  -- | -');
       const [text, table] = list.items[0].tokens;
