@@ -619,7 +619,8 @@ const _emailDomain = edit(/(?:char+dot)+char*[a-zA-Z0-9](?!char|dot)/)
   .getRegex();
 const _extendedEmail = edit(/[A-Za-z0-9._+-]+@domain/).replace('domain', _emailDomain).getRegex();
 const _extendedEmailProtocol = edit(/(?:mailto:email|xmpp:email(?:\/[A-Za-z0-9@.]+)?)/)
-  .replace(/email/g, _extendedEmail)
+  .replace(/email/g, /(?:[A-Za-z0-9._+-]|\\[._+-])+@domain/)
+  .replace(/domain/g, _emailDomain)
   .getRegex();
 
 /**

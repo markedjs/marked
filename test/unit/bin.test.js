@@ -488,6 +488,31 @@ describe('bin/marked', () => {
     });
   });
 
+  describe('silent', () => {
+    it('does not suppress missing input file errors', testInput({
+      args: ['--silent', '--input', fixturePath('does-not-exist.md')],
+      stderr: `marked: ${fixturePath('does-not-exist.md')}: No such file or directory`,
+      code: 1,
+    }));
+
+    it('returns errors caught by marked.parse as HTML without writing to stderr', async() => {
+      const dir = await mkdtemp(resolve(tmpdir(), 'marked-silent-'));
+      try {
+        const config = resolve(dir, 'config.cjs');
+        await writeFile(config, 'module.exports = { hooks: { preprocess() { throw new Error("boom"); } } };\n');
+        const { stdout, stderr } = await execFileAsync(process.execPath, [
+          resolve(import.meta.dirname, '../../bin/marked.js'),
+          '--silent', '--config', config, '--string', '# test',
+        ]);
+
+        assert.strictEqual(stdout, '<p>An error occurred:</p><pre>boom\nPlease report this to https://github.com/markedjs/marked.</pre>\n');
+        assert.strictEqual(stderr, '');
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+  });
+
   describe('input', () => {
     it('does not treat --=value as the end of options', testInput({
       args: ['--=ignored', '--string', '# test'],
