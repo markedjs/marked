@@ -326,6 +326,7 @@ function handleClearClick() {
   $markedVerElem.value = latestVersion;
   clearTimeout(debounceInputDirty);
   inputDirty = false;
+  lastInput = undefined;
   $versionStatusElem.textContent = releaseListStatus;
   setDefaultOptions();
 }

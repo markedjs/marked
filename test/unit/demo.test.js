@@ -256,6 +256,29 @@ describe('demo', () => {
       assert.equal(requests[2].options.gfm, true);
     });
 
+    it('clears the preview when Clear cancels a parse of the same input', async() => {
+      const { elements, workers, poll } = await loadDemo({ search: '?text=Hello&version=master&options={}' });
+      const [worker] = workers;
+      worker.reply({ parsed: '<p>Hello</p>' });
+
+      elements['#markdown'].value = '';
+      elements['#markdown'].input();
+      poll();
+      assert.equal(worker.request.task, 'parse');
+      assert.equal(worker.request.markdown, '');
+
+      elements['#clear'].click();
+      assert.equal(worker.terminated, true);
+      const replacement = workers[1];
+      assert.equal(replacement.request.task, 'defaults');
+
+      replacement.reply({ defaults: {} });
+      assert.equal(replacement.request.task, 'parse');
+      assert.equal(replacement.request.markdown, '');
+      replacement.reply({ parsed: '' });
+      assert.equal(elements['#html'].value, '');
+    });
+
     it('waits for Clear defaults when polling runs before the Worker replies', async() => {
       const requests = [];
       const { elements, workers, timeouts, poll } = await loadDemo({
