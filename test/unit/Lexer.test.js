@@ -940,6 +940,9 @@ a | b
           assert.deepStrictEqual(types(new Marked({ extensions: [extension] }).lexer(src)), ['list']);
         }
         assert.deepStrictEqual(types(new Marked({ extensions: [{ ...box, level: 'inline' }] }).lexer(src)), ['list', 'paragraph']);
+        // Options built by hand can have only the start of an extension
+        const startBlock = [() => undefined];
+        assert.deepStrictEqual(types(new Lexer({ gfm: true, extensions: { startBlock } }).lex(src)), ['list']);
       }
     });
 
@@ -984,6 +987,8 @@ a | b
       // A minimal lexer without a tokenizer or options
       const { tokenizer } = new Lexer();
       tokenizer.lexer = { state: {}, inlineQueue: [], blockTokens: () => [] };
+      assert.strictEqual(tokenizer.list(endedItems.list).items[0].text, 'a\n- b\n-\nafter');
+      tokenizer.lexer.tokenizer = tokenizer;
       assert.strictEqual(tokenizer.list(endedItems.list).items[0].text, 'a\n- b\n-\nafter');
     });
 
@@ -1062,15 +1067,49 @@ a | b
       assert.deepStrictEqual(types(new Lexer().blockTokens(src)), ['list', 'paragraph']);
     });
 
+    // Lists with an item whose nested text is long
+    const nestedItems = text => ({
+      'nested item': `- a\n  - ${text}\n  -\nafter`,
+      'nested blockquote': `- > ${text}\n  -\nafter`,
+      'many nested items': `- a\n${`  - ${text}\n`.repeat(50)}  -\nafter`,
+      'earlier nested item with a list': `- - - ${text}\n  -\nafter`,
+      'nested list before other text': `- - - ${text}\n\n  b\n  -\nafter`,
+    });
+
+    it('finds the end of an item with long nested text', () => {
+      for (const [name, src] of Object.entries(nestedItems('word '.repeat(5000).trim()))) {
+        assert.deepStrictEqual(types(new Lexer().lex(src)), ['list', 'paragraph'], name);
+      }
+    });
+
     it('finds the end of small items after a list that needs too much lookahead', () => {
+      // Shorter and shorter lists, so that nothing is left for the items after them
+      const costly = [1000, 300, 100, 60, 60, 60, 60].map(n => '* a\n' + '  *\nb\n'.repeat(n) + '\ntext\n\n').join('');
+      const long = '- ' + 'word '.repeat(5000) + '\n\n  *\nafter';
+      const nested = [30, 5000].flatMap(n => Object.values(nestedItems('word '.repeat(n).trim())));
+      for (const src of [...Object.values(endedItems), long, ...nested]) {
+        const tokens = new Lexer({ gfm: true }).lex(costly + src);
+        assert.deepStrictEqual(types(tokens.slice(-2)), ['list', 'paragraph'], src.slice(0, 40));
+      }
+    });
+
+    it('finds the end of an item with many marker lines after a deeply nested list', () => {
       let deep = '';
       for (let i = 0; i < 40; i++) deep += '  '.repeat(i) + '- a\n';
       for (let i = 40; i > 0; i--) deep += '  '.repeat(i) + '-\n' + '  '.repeat(i - 1) + 'x\n';
-      const long = '- ' + 'word '.repeat(5000) + '\n\n  *\nafter';
-      for (const src of [...Object.values(endedItems), long]) {
-        const tokens = new Lexer({ gfm: true }).lex(deep + '\ntext\n\n' + src);
-        assert.deepStrictEqual(types(tokens.slice(-2)), ['list', 'paragraph']);
-      }
+      const src = '* a\n' + '  *\nb\n'.repeat(20) + '  - *\nafter';
+      const tokens = new Lexer().lex(deep + '\ntext\n\n' + src);
+      assert.deepStrictEqual(types(tokens.slice(-2)), ['list', 'paragraph']);
+    });
+
+    it('keeps a lazy line in an item that needs too much lookahead', () => {
+      const quotes = '> '.repeat(8);
+      const src = `- ${quotes}${'word '.repeat(5000)}\n  ${quotes}*\nlazy line in the list`;
+      assert.deepStrictEqual(types(new Lexer().lex(src)), ['list']);
+
+      // That item must not take anything from a later one
+      const tokens = new Lexer().lex(`${src}\n\ntext\n\n${endedItems.list}`);
+      assert.deepStrictEqual(types(tokens), ['list', 'space', 'paragraph', 'space', 'list', 'paragraph']);
     });
 
     it('finds the end of an item each time a lexer is reused', () => {

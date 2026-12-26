@@ -1,7 +1,7 @@
-// Regression: an empty item and a lazy line at every level of a deep list must
-// not lex the nested text again and again. This only checks the time: a list
-// this deep needs more lookahead than there is.
-const depth = 200;
+// Regression: an empty item and a lazy line at each of 150 levels: every level
+// is lexed ahead to find its end, which must not lex the nested text again and
+// again or use up what the other levels need.
+const depth = 150;
 let markdown = '';
 for (let i = 0; i < depth; i++) {
   markdown += `${'  '.repeat(i)}- a\n`;
@@ -12,5 +12,5 @@ for (let i = depth; i > 0; i--) {
 
 module.exports = {
   markdown,
-  options: { renderOk: true },
+  html: `${'<ul>\n<li>a\n'.repeat(depth - 1)}<ul>\n<li>\n<h2>a</h2>\n</li>\n</ul>\n${'<h2>x</h2>\n</li>\n</ul>\n'.repeat(depth - 1)}<p>x</p>\n`,
 };
