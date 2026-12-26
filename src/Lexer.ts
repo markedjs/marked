@@ -1065,26 +1065,67 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // Mask out reflinks
     if (hasLinks(this.tokens.links) && src.includes('[')) {
       const reflinkSearch = this.tokenizer.rules.inline.reflinkSearch;
-      const maskReflink = (match0: string): string => {
-        const refStart = match0.lastIndexOf('[');
-        if (!Object.hasOwn(this.tokens.links, normalizeLabel(match0.slice(refStart + 1, -1), this.options.pedantic))) {
-          return match0;
-        }
-        // CommonMark: "Links may not contain other links, at any level of
-        // nesting." A candidate whose text already holds one never becomes a
-        // link, so flattening the whole span would hide the emphasis that
-        // does still apply inside it. Mask the links it holds instead.
-        // Images are exempt: their text is flattened into an alt attribute.
-        if (refStart > 1 && match0.charAt(0) !== '!') {
-          const text = match0.slice(1, refStart - 1);
-          if (this.#linkInText(text)) {
-            return '[' + text.replace(reflinkSearch, maskReflink)
-              + '][' + 'a'.repeat(match0.length - refStart - 2) + ']';
+      const maskReflinks = (str: string): string => {
+        let masked = '';
+        let last = 0;
+        let match: RegExpExecArray | null;
+        // Recursive calls on nested text share reflinkSearch, so save and
+        // restore its lastIndex around the scan.
+        const savedLastIndex = reflinkSearch.lastIndex;
+        reflinkSearch.lastIndex = 0;
+        while ((match = reflinkSearch.exec(str))) {
+          const match0 = match[0];
+          // An escaped opening bracket never starts a link, so the emphasis
+          // inside it still applies (`\[*foo*]` with a `*foo*` definition is
+          // `[<em>foo</em>]`, not a masked span). Count the backslashes
+          // before the bracket: an odd run escapes it, an even run is
+          // literal text before a real link. For an image the bracket
+          // follows the `!`, so an escaped `!` still leaves a real link to
+          // mask. Resume scanning right after the escaped bracket instead
+          // of skipping the whole candidate, so a real reference link
+          // nested in or following it (`\[foo][bar*]`) is still masked.
+          const bracketIndex = match.index + (match0.charAt(0) === '!' ? 1 : 0);
+          let backslashes = 0;
+          while (str[bracketIndex - backslashes - 1] === '\\') {
+            backslashes++;
           }
+          if (backslashes % 2 === 1) {
+            reflinkSearch.lastIndex = bracketIndex + 1;
+            continue;
+          }
+          const refStart = match0.lastIndexOf('[');
+          if (!Object.hasOwn(this.tokens.links, normalizeLabel(match0.slice(refStart + 1, -1), this.options.pedantic))) {
+            continue;
+          }
+          let replacement = '[' + 'a'.repeat(match0.length - 2) + ']';
+          // CommonMark: "Links may not contain other links, at any level of
+          // nesting." A candidate whose text already holds one never becomes
+          // a link, so flattening the whole span would hide the emphasis
+          // that does still apply inside it. Mask the links it holds
+          // instead. Images are exempt: their text is flattened into an
+          // alt attribute.
+          if (refStart > 1 && match0.charAt(0) !== '!') {
+            const text = match0.slice(1, refStart - 1);
+            // #linkInText scans with matchAll, which clones reflinkSearch
+            // starting from its current lastIndex; that offset belongs to
+            // str, not to the nested text, so clear it for the check.
+            const scanLastIndex = reflinkSearch.lastIndex;
+            reflinkSearch.lastIndex = 0;
+            const hasLink = this.#linkInText(text);
+            reflinkSearch.lastIndex = scanLastIndex;
+            if (hasLink) {
+              replacement = '[' + maskReflinks(text)
+                + '][' + 'a'.repeat(match0.length - refStart - 2) + ']';
+              reflinkSearch.lastIndex = scanLastIndex;
+            }
+          }
+          masked += str.slice(last, match.index) + replacement;
+          last = match.index + match0.length;
         }
-        return '[' + 'a'.repeat(match0.length - 2) + ']';
+        reflinkSearch.lastIndex = savedLastIndex;
+        return masked + str.slice(last);
       };
-      maskedSrc = maskedSrc.replace(reflinkSearch, maskReflink);
+      maskedSrc = maskReflinks(maskedSrc);
     }
 
     // Mask out escaped characters.
