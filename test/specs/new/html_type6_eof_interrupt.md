@@ -1,2 +1,5 @@
+---
+renderExact: true
+---
 > text
 <div
