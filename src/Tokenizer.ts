@@ -1014,12 +1014,20 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   def(src: string): Tokens.Def | undefined {
     const cap = this.rules.block.def.exec(src);
     if (cap) {
+      // Count the original label in code points. Each takes at most two UTF-16
+      // units, so only labels near the limit need a full count.
+      const label = cap[1];
+      if (label.length > 999 && !this.options.pedantic
+        && (label.length > 2 * 999 || [...label].length > 999)) {
+        return;
+      }
+
       // outside angle brackets a link destination holds only balanced parentheses
       if (!this.rules.other.startAngleBracket.test(cap[2]) && findClosingBracket(cap[2], '()') !== -1) {
         return;
       }
 
-      const tag = normalizeLabel(cap[1], this.options.pedantic);
+      const tag = normalizeLabel(label, this.options.pedantic);
       const href = cap[2] ? cap[2].replace(this.rules.other.hrefBrackets, '$1').replace(this.rules.inline.anyPunctuation, '$1') : '';
       const title = cap[3] ? cap[3].substring(1, cap[3].length - 1).replace(this.rules.inline.anyPunctuation, '$1') : cap[3];
       return {
