@@ -742,8 +742,15 @@ const gfmEmail = {
     .replace('protocol', _caseInsensitiveProtocol)
     .getRegex(),
   text: gfmText(false),
+  // The same as text for a run where textStop does not match.
+  plainText: /^(?:`+|~+|[^`~])[^\\<!\[`*~_]*/,
+  textStop: / {2}\n|:\/\/|www\.|(?:mailto|xmpp):/,
 };
-const breaksEmail = { ...gfmEmail, text: breaksText(gfmEmail.text) };
+const breaksEmail = {
+  ...gfmEmail,
+  text: breaksText(gfmEmail.text),
+  textStop: edit(gfmEmail.textStop).replace(' {2}', '').getRegex(),
+};
 
 export function getEmailRules(rules: Rules['inline']) {
   if (rules.url !== inlineGfm.url) return;
