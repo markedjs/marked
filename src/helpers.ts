@@ -218,9 +218,8 @@ export function findClosingBracket(str: string, b: string) {
 
 const autolinkTrailingPunctuation = '?!.,:*_\'"~';
 
-function isAsciiAlphanumeric(code: number) {
-  return (code >= 48 && code <= 57) // 0-9
-    || (code >= 65 && code <= 90) // A-Z
+function isAsciiLetter(code: number) {
+  return (code >= 65 && code <= 90) // A-Z
     || (code >= 97 && code <= 122); // a-z
 }
 
@@ -271,9 +270,10 @@ export function findAutolinkEnd(link: string) {
       unmatchedBrackets--;
       end--;
     } else if (char === ';') {
-      // an entity reference ends the link before its `&`, any other `;` is punctuation
+      // GitHub only backs up to `&` for ASCII letters. Keep query flags
+      // such as `&v2` in the URL when a semicolon follows them.
       let start = end - 2;
-      while (start >= 0 && isAsciiAlphanumeric(link.charCodeAt(start))) {
+      while (start >= 0 && isAsciiLetter(link.charCodeAt(start))) {
         start--;
       }
       end = start >= 0 && start < end - 2 && link[start] === '&' ? start : end - 1;
