@@ -496,7 +496,7 @@ describe('demo', () => {
     });
 
     it('preserves the scroll percentage inside the preview iframe on edits', async() => {
-      const { elements, workers: [worker], poll } = await loadDemo();
+      const { elements, workers: [worker], warnings, poll } = await loadDemo();
       const body = {
         clientHeight: 100,
         scrollTop: 0,
@@ -516,6 +516,18 @@ describe('demo', () => {
       poll();
       worker.reply({ parsed: 'b'.repeat(900) });
       assert.equal(body.scrollTop, 400);
+
+      elements['#markdown'].value = 'Slow edit';
+      elements['#markdown'].input();
+      poll();
+      for (let i = 0; i < 2; i++) {
+        const [warn] = warnings;
+        warnings.delete(warn);
+        warn();
+      }
+      assert.equal(body.scrollTop, 0);
+      worker.reply({ parsed: 'c'.repeat(1300) });
+      assert.equal(body.scrollTop, 600);
     });
 
     it('opens the editor and parses the initial text when history updates are blocked', async() => {
