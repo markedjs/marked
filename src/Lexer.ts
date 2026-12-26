@@ -798,7 +798,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if ((!useDefaultInline || c === CHAR_LBRACKET || c === CHAR_EXCLAMATION) && (token = tokenizer.reflink(src, this.tokens.links))) {
         src = src.substring(token.raw.length);
         const lastToken = tokens.at(-1);
-        if (token.type === 'text' && lastToken?.type === 'text') {
+        if (token.type === 'text' && lastToken?.type === 'text' && Boolean(lastToken.escaped) === Boolean(token.escaped)) {
           lastToken.raw += token.raw;
           lastToken.text += token.text;
         } else {
@@ -985,7 +985,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         }
         keepPrevChar = true;
         const lastToken = tokens.at(-1);
-        if (lastToken?.type === 'text') {
+        if (lastToken?.type === 'text' && Boolean(lastToken.escaped) === Boolean(token.escaped)) {
           lastToken.raw += token.raw;
           lastToken.text += token.text;
         } else {

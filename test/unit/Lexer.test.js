@@ -2157,6 +2157,17 @@ paragraph
         });
       });
 
+      it('unresolved reflink inside inline raw html stays one escaped text token', () => {
+        expectInlineTokens({
+          md: '<code>[0] < 1 && ![x] > 2</code>',
+          tokens: [
+            { type: 'html', raw: '<code>', inLink: false, inRawBlock: true, block: false, text: '<code>' },
+            { type: 'text', raw: '[0] < 1 && ![x] > 2', text: '[0] < 1 && ![x] > 2', escaped: true },
+            { type: 'html', raw: '</code>', inLink: false, inRawBlock: false, block: false, text: '</code>' },
+          ],
+        });
+      });
+
       it('link', () => {
         expectInlineTokens({
           md: '[link](https://example.com)',
