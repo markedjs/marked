@@ -29,8 +29,13 @@ const search = searchToObject();
 const markedVersions = {
   master: '../',
   commonmark: 'commonmark',
-  gfm: 'gfm',
+  'gfm-comment': 'gfm-comment',
+  'gfm-readme': 'gfm-readme',
 };
+const versionAliases = {
+  gfm: 'gfm-readme',
+};
+const gfmVersions = new Set(['gfm-comment', 'gfm-readme']);
 let delayTime = 1;
 let checkChangeTimeout = null;
 let markedWorker;
@@ -242,7 +247,10 @@ async function setInitialVersion() {
     releaseListStatus = 'Release list unavailable.';
   }
 
-  const hasVersion = Object.hasOwn(markedVersions, search.version);
+  const requestedVersion = Object.hasOwn(versionAliases, search.version)
+    ? versionAliases[search.version]
+    : search.version;
+  const hasVersion = Object.hasOwn(markedVersions, requestedVersion);
   if (search.version && !hasVersion) {
     const fallback = latestVersion === 'master' ? 'the bundled build' : `version ${latestVersion}`;
     $versionStatusElem.textContent =
@@ -254,7 +262,7 @@ async function setInitialVersion() {
   if (location.host !== 'marked.js.org') {
     $markedVerElem.querySelector('option[value="master"]').textContent = 'This Build';
   }
-  $markedVerElem.value = hasVersion ? search.version : latestVersion;
+  $markedVerElem.value = hasVersion ? requestedVersion : latestVersion;
   updateVersion();
 }
 
@@ -295,10 +303,10 @@ function handleIframeLoad() {
 
 let debounceInputDirty;
 function handleInput() {
-  if ($markedVerElem.value === 'gfm') {
+  clearTimeout(debounceInputDirty);
+  if (gfmVersions.has($markedVerElem.value)) {
     // GFM api limits requests to 60 per hour so we
     // are debouncing here to limit unnecessary requests
-    clearTimeout(debounceInputDirty);
     debounceInputDirty = setTimeout(() => {
       inputDirty = true;
     }, 500);
@@ -316,7 +324,10 @@ function handleVersionChange() {
 function handleClearClick() {
   $markdownElem.value = '';
   $markedVerElem.value = latestVersion;
-  handleVersionChange();
+  clearTimeout(debounceInputDirty);
+  inputDirty = false;
+  lastInput = undefined;
+  $versionStatusElem.textContent = releaseListStatus;
   setDefaultOptions();
 }
 
@@ -395,33 +406,27 @@ function searchToObject() {
   return obj;
 }
 
-function getScrollSize() {
-  if (!$activeOutputElem) {
-    return 0;
-  }
-
-  const e = $activeOutputElem;
-
-  return e.scrollHeight - e.clientHeight;
+function getScrollElement() {
+  // The preview scrolls inside the iframe.
+  return $activeOutputElem?.id === 'preview'
+    ? $previewIframe.contentDocument?.body
+    : $activeOutputElem;
 }
 
 function getScrollPercent() {
-  if (!$activeOutputElem) {
-    return 1;
-  }
-
-  const size = getScrollSize();
-
-  if (size <= 0) {
+  const elem = getScrollElement();
+  if (!elem) {
     return 0;
   }
 
-  return $activeOutputElem.scrollTop / size;
+  const size = elem.scrollHeight - elem.clientHeight;
+  return size > 0 ? elem.scrollTop / size : 0;
 }
 
 function setScrollPercent(percent) {
-  if ($activeOutputElem) {
-    $activeOutputElem.scrollTop = percent * getScrollSize();
+  const elem = getScrollElement();
+  if (elem) {
+    elem.scrollTop = percent * (elem.scrollHeight - elem.clientHeight);
   }
 }
 
@@ -506,9 +511,14 @@ function setResponseTime(ms) {
   );
 }
 
-function setParsed(parsed, lexed) {
+function setParsed(parsed, lexed, isError = false) {
   try {
-    $previewIframe.contentDocument.body.innerHTML = parsed;
+    const body = $previewIframe.contentDocument.body;
+    if (isError) {
+      body.textContent = parsed;
+    } else {
+      body.innerHTML = parsed;
+    }
   } catch {}
   $htmlElem.value = parsed;
   $lexerElem.value = lexed;
@@ -533,7 +543,7 @@ function showWorkerError(error) {
   $previewElem.classList.add('error');
   $htmlElem.classList.add('error');
   $lexerElem.classList.add('error');
-  setParsed(error, error);
+  setParsed(error, error, true);
   setScrollPercent(0);
 }
 
@@ -581,16 +591,19 @@ async function messageWorker(message) {
             $lexerElem.classList.remove('error');
           }
           const scrollPercent = getScrollPercent();
-          setParsed(e.data.parsed, e.data.lexed);
+          setParsed(e.data.parsed, e.data.lexed, e.data.error);
           setScrollPercent(scrollPercent);
           setResponseTime(e.data.time);
           break;
         }
       }
-      clearTimeout(checkChangeTimeout);
-      delayTime = 10;
       pending.resolve(e.data);
-      checkForChanges();
+      // Startup waits for both defaults and sample Markdown before starting the poll.
+      if (checkChangeTimeout !== null) {
+        clearTimeout(checkChangeTimeout);
+        delayTime = 10;
+        checkForChanges();
+      }
     };
     worker.onerror = worker.onmessageerror = (err) => {
       if (markedWorker !== worker) {
