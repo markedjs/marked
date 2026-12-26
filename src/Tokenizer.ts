@@ -20,7 +20,7 @@ import {
   findCodeCloser,
   hasPossibleTagCloser,
 } from './helpers.ts';
-import { getParagraphRule, inline, type Rules } from './rules.ts';
+import { block as defaultBlock, getParagraphRule, inline, type Rules } from './rules.ts';
 import type { _Lexer } from './Lexer.ts';
 import type { Links, Tokens, Token } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
@@ -31,6 +31,9 @@ export const defaultInlineTag = inline.normal.tag;
 export const defaultInlineAutolink = inline.normal.autolink;
 export const defaultInlineCode = inline.normal.code;
 export const defaultInlineAnyPunctuationOutsideCode = inline.normal.anyPunctuationOutsideCode;
+const defaultBlockLheading = defaultBlock.normal.lheading;
+const defaultBlockLheadingAfterDef = defaultBlock.normal.lheadingAfterDef;
+const defaultBlockGfmParagraph = defaultBlock.gfm.paragraph;
 
 /**
  * Advance past a code span starting at `pos` (where `src[pos] === '`'`), or past
@@ -349,6 +352,24 @@ function tableColumns(header: RegExpExecArray | null, rules: Rules) {
   const headers = splitCells(header[1]);
   const aligns = splitCells(header[2]);
   if (headers.length === aligns.length) return [headers, aligns];
+}
+
+function hasPossibleSetextUnderline(src: string, end: number): boolean {
+  let i = src.indexOf('\n');
+  while (i !== -1 && i < end) {
+    let j = i + 1;
+    let spaces = 0;
+    while (spaces < 3 && src.charCodeAt(j) === 32) {
+      j++;
+      spaces++;
+    }
+    const ch = src.charCodeAt(j);
+    if (ch === 61 || ch === 45) {
+      return true;
+    }
+    i = src.indexOf('\n', j);
+  }
+  return false;
 }
 
 const quoteEnd = new Set(['code', 'heading', 'hr', 'html', 'table']);
@@ -1097,10 +1118,55 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
   lheading(src: string): Tokens.Heading | undefined {
     const { block, other } = this.rules;
-    const rule = !this.options.pedantic && this.lexer?.state.lastToken?.type === 'def'
+    const afterDef = !this.options.pedantic && this.lexer?.state.lastToken?.type === 'def';
+    const rule = afterDef
       ? block.lheadingAfterDef
       : block.lheading;
-    const cap = rule.exec(src);
+    let scanSrc = src;
+    let tableStop = 0;
+    if (this.options.gfm && !this.options.pedantic
+      && rule === (afterDef ? defaultBlockLheadingAfterDef : defaultBlockLheading)
+      && block.paragraph === defaultBlockGfmParagraph
+      && src.charCodeAt(0) !== 10) {
+      if (!afterDef && other.lheadingStartBlocker.test(src)) {
+        return;
+      }
+      const rejected = this.lexer?.state.rejectedTable;
+      const paraRule = rejected && src.startsWith(rejected)
+        ? getParagraphRule(block.paragraph)
+        : block.paragraph;
+      let pos = 0;
+      while (pos < src.length) {
+        const para = paraRule.exec(pos ? src.slice(pos) : src);
+        if (!para) break;
+        const end = pos + para[0].length;
+        const next = end + 1;
+        if (next >= src.length || src.charCodeAt(next) === 10) {
+          if (!hasPossibleSetextUnderline(src, end)) return;
+          break;
+        }
+        const rest = src.slice(next);
+        if (other.lheadingLineInterrupt.test(rest)) {
+          if (!hasPossibleSetextUnderline(src, next)) return;
+          break;
+        }
+        const header = other.tableHeader.exec(rest);
+        if (!header) break;
+        if (!isLazyDelimiter(rest, this.lexer?.state)) {
+          if (tableColumns(header, this.rules)) {
+            tableStop = src.length - next;
+            if (!hasPossibleSetextUnderline(src, end)) {
+              if (this.lexer) this.lexer.state.lheadingTableStop = tableStop;
+              return;
+            }
+            scanSrc = src.slice(0, end);
+          }
+          break;
+        }
+        pos = next;
+      }
+    }
+    const cap = rule.exec(scanSrc);
     if (cap) {
       // A lazy delimiter is part of the heading. Only a real table interrupts it.
       if (this.options.gfm && !this.options.pedantic && other.tableDelimiter.test(cap[1])) {
@@ -1127,6 +1193,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         text,
         tokens: this.lexer.inline(text),
       };
+    }
+    if (tableStop && this.lexer) {
+      this.lexer.state.lheadingTableStop = tableStop;
     }
   }
 
