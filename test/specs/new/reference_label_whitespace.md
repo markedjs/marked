@@ -206,7 +206,6 @@ renderExact: true
 
 [ascii b]: /ascii
 
-
 ---
 
 [ edge0 ]: /nbsp
