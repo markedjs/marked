@@ -211,7 +211,7 @@ const list = edit(/^(bull)([ \t][^\n]*?)?(?:\n|$)/)
   .getRegex();
 
 const _comment = /<!--(?:-?>|[\s\S]*?(?:-->|$))/;
-const _attribute = /[ \t]+[a-zA-Z:_][\w.:-]*(?:[ \t]*=[ \t]*"[^"\n]*"|[ \t]*=[ \t]*'[^'\n]*'|[ \t]*=[ \t]*[^\s"'=<>`]+)?/;
+const _attribute = /[ \t]+[a-zA-Z:_][\w.:-]*(?:[ \t]*=[ \t]*"[^"\n]*"|[ \t]*=[ \t]*'[^'\n]*'|[ \t]*=[ \t]*[^ \t-\r"'=<>`]+)?/;
 const html = edit(
   '^ {0,3}(?:' // optional indentation
 + '<(script|pre|style|textarea)(?:[\\s>]|$)[\\s\\S]*?(?:</(?:script|pre|style|textarea)>[^\\n]*\\n*|$)' // (1) the end tag need not match the start tag
