@@ -617,7 +617,10 @@ const _emailDomain = edit(/(?:char+dot)+char*[a-zA-Z0-9](?!char|dot)/)
   .replace(/char/g, _emailDomainChar)
   .replace(/dot/g, _emailDomainDot)
   .getRegex();
-const _extendedEmail = edit(/[A-Za-z0-9._+-]+@domain/).replace('domain', _emailDomain).getRegex();
+// GFM: a backslash-escaped `.`, `_`, `+` or `-` stays in a bare email's local
+// part (`john\_doe@example.com`, #4466). The escape tokenizer runs before url, so
+// only escapes after the first character can reach it.
+const _extendedEmailBare = edit(/(?:[A-Za-z0-9._+-]|\\[._+-])+(@)domain/).replace('domain', _emailDomain).getRegex();
 const _extendedEmailProtocol = edit(/(?:mailto:email|xmpp:email(?:\/[A-Za-z0-9@.]+)?)/)
   .replace(/email/g, /(?:[A-Za-z0-9._+-]|\\[._+-])+@domain/)
   .replace(/domain/g, _emailDomain)
@@ -714,7 +717,7 @@ const inlineGfm: Record<InlineKeys, RegExp> = {
     .replace('invalidDomain', _invalidUrlDomain)
     .replace('emailProtocol', _extendedEmailProtocol)
     .replace('protocol', _caseInsensitiveProtocol)
-    .replace('email', edit(_extendedEmail).replace('@', '(@)').getRegex())
+    .replace('email', _extendedEmailBare)
     .getRegex(),
   // Retained for Lexer.rules backwards compatibility; Tokenizer.del uses delLDelim/delRDelim.
   del: /^(~~?)(?=[^\s~])((?:\\[\s\S]|[^\\])*?(?:\\[\s\S]|[^\s~\\]))\1(?=[^~]|$)/,
@@ -734,7 +737,9 @@ const inlineBreaks: Record<InlineKeys, RegExp> = {
 // Internal companions to the public GFM rules. Only try the start of each
 // local-part run, leaving the domain available to start another address.
 const gfmEmail = {
-  bare: edit(/(^|[^A-Za-z0-9._+-])[A-Za-z0-9._+-]+(?=@domain)/, 'g')
+  // A `\` only starts a run when it does not escape a local-part character, so
+  // a long run of escapes is scanned once rather than from every backslash.
+  bare: edit(/(^|[^A-Za-z0-9._+\\-]|\\(?![._+-]))(?:[A-Za-z0-9._+-]|\\[._+-])+(?=@domain)/, 'g')
     .replace('domain', _emailDomain)
     .getRegex(),
   urlStart: edit(/^(?:(?:protocol):\/\/|www\.[a-zA-Z0-9-]|(?:mailto|xmpp):)/)
