@@ -1013,7 +1013,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   #maskBlocks(src: string, originalSrc: string, tagCloserFrame?: TagCloserHintFrame): string {
     const { blockSkip, tag, autolink } = this.tokenizer.rules.inline;
     const defaultTag = tag === defaultInlineTag;
-    const defaultAutolink = autolink === defaultInlineAutolink;
+    const defaultAutolink = autolink === defaultInlineAutolink || autolink === defaultInlinePedantic.autolink;
     // Masking can hide the closing `>` of an autolink ending in `\>`.
     const hasMasks = tagCloserFrame && src !== originalSrc;
     let masked = '';
