@@ -1,4 +1,4 @@
-import { _Tokenizer, defaultInlineAnyPunctuationOutsideCode, defaultInlineAutolink, defaultInlineTag, tokenizeText } from './Tokenizer.ts';
+import { _Tokenizer, defaultBlockLexer, defaultBlockTokenizer, defaultInlineAnyPunctuationOutsideCode, defaultInlineAutolink, defaultInlineTag, tokenizeText } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import { other, block, inline, getEmailRules } from './rules.ts';
 import {
@@ -51,19 +51,7 @@ const defaultInlineBreaks = { ...inline.breaks };
 const defaultInlinePedantic = { ...inline.pedantic };
 const defaultInlineBlockSkip = inline.normal.blockSkip;
 const defaultTokenizer = {
-  space: _Tokenizer.prototype.space,
-  code: _Tokenizer.prototype.code,
-  fences: _Tokenizer.prototype.fences,
-  heading: _Tokenizer.prototype.heading,
-  hr: _Tokenizer.prototype.hr,
-  blockquote: _Tokenizer.prototype.blockquote,
-  list: _Tokenizer.prototype.list,
-  html: _Tokenizer.prototype.html,
-  def: _Tokenizer.prototype.def,
-  table: _Tokenizer.prototype.table,
-  lheading: _Tokenizer.prototype.lheading,
-  paragraph: _Tokenizer.prototype.paragraph,
-  text: _Tokenizer.prototype.text,
+  ...defaultBlockTokenizer,
   emStrong: _Tokenizer.prototype.emStrong,
   del: _Tokenizer.prototype.del,
   escape: _Tokenizer.prototype.escape,
@@ -1131,3 +1119,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     }
   }
 }
+
+// Tokenizer.ts only imports the type of this class, since this file imports it
+defaultBlockLexer.blockTokens = _Lexer.prototype.blockTokens;
+defaultBlockLexer.inline = _Lexer.prototype.inline;
