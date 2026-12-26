@@ -48,3 +48,24 @@ lines]: /url
 lines"
 
 [two lines]
+
+[upper
+<DIV>case]: /url
+
+[upper
+<DIV>case]
+
+[upper
+<SCRIPT>x</SCRIPT>]: /url
+
+[upper title]: /url
+"title
+</P>more"
+
+[upper title]
+
+[inline
+<B>tag</B>]: /url
+
+[inline
+<B>tag</B>]
