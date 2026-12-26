@@ -1,6 +1,17 @@
 const versionCache = {};
-const gfmCache = new Map();
+const gfmModes = {
+  'gfm-comment': 'gfm',
+  'gfm-readme': 'markdown',
+};
 let currentVersion;
+
+function isGfmVersion(ver) {
+  return Object.hasOwn(gfmModes, ver);
+}
+
+function isExternalVersion(ver) {
+  return ver === 'commonmark' || isGfmVersion(ver);
+}
 
 onunhandledrejection = (e) => {
   throw e.reason;
@@ -17,7 +28,7 @@ onmessage = function(e) {
 };
 
 function getDefaults() {
-  if (currentVersion === 'commonmark' || currentVersion === 'gfm') {
+  if (isExternalVersion(currentVersion)) {
     return {};
   }
   const marked = versionCache[currentVersion];
@@ -65,7 +76,7 @@ function parse(e) {
       break;
     }
     case 'parse': {
-      if (currentVersion === 'commonmark' || currentVersion === 'gfm') {
+      if (isExternalVersion(currentVersion)) {
         const startTime = new Date();
         Promise.resolve(versionCache[currentVersion].parse(e.data.markdown))
           .then((parsed) => {
@@ -145,9 +156,16 @@ function jsonString(input, level) {
 function fetchMarked(file) {
   return () =>
     fetch(file)
-      .then((res) => res.text())
+      .then((res) => {
+        if (!res.ok) {
+          throw new Error(`Cannot find ${file}`);
+        }
+        return res.text();
+      })
       .then((text) => {
         const g = globalThis || global;
+        // Legacy bundles can export through either global. Don't reuse the previous release.
+        g.marked = undefined;
         g.module = { };
         try {
           // eslint-disable-next-line no-new-func
@@ -156,6 +174,9 @@ function fetchMarked(file) {
           throw new Error(`Cannot find ${file}`);
         }
         const marked = g.marked || g.module.exports;
+        if (!marked) {
+          throw new Error(`Cannot find ${file}`);
+        }
         return marked;
       });
 }
@@ -173,11 +194,13 @@ function loadVersion(ver) {
           parse: (markdown) => writer.render(reader.parse(markdown)),
         };
       });
-  } else if (ver === 'gfm') {
+  } else if (isGfmVersion(ver)) {
+    const mode = gfmModes[ver];
+    const cache = new Map();
     versionCache[ver] = {
       parse: async(markdown) => {
-        if (gfmCache.has(markdown)) {
-          return gfmCache.get(markdown);
+        if (cache.has(markdown)) {
+          return cache.get(markdown);
         }
         const res = await fetch('https://api.github.com/markdown', {
           method: 'POST',
@@ -186,7 +209,7 @@ function loadVersion(ver) {
           },
           body: JSON.stringify({
             text: markdown,
-            mode: 'gfm',
+            mode,
           }),
         });
         const text = await res.text();
@@ -200,7 +223,7 @@ function loadVersion(ver) {
           } catch {}
           throw new Error(errorMsg);
         }
-        gfmCache.set(markdown, text);
+        cache.set(markdown, text);
         return text;
       },
     };
@@ -231,8 +254,8 @@ function loadVersion(ver) {
     let errorMsg = 'Cannot load that version of marked';
     if (ver === 'commonmark') {
       errorMsg = 'Cannot load commonmark';
-    } else if (ver === 'gfm') {
-      errorMsg = 'Cannot load gfm';
+    } else if (isGfmVersion(ver)) {
+      errorMsg = `Cannot load ${ver}`;
     }
     throw new Error(errorMsg);
   });
