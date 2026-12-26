@@ -2027,6 +2027,20 @@ paragraph
   });
 
   describe('def', () => {
+    it('counts up to 999 Unicode characters in a definition label before normalization', () => {
+      const label = 'a'.repeat(998) + '🌍';
+      const valid = Lexer.lex(`[${label}]: /ok`);
+      assert.strictEqual(valid.links[label].href, '/ok');
+
+      const tooLong = Lexer.lex(`[${label} ]: /ignored`);
+      assert.strictEqual(tooLong[0].type, 'paragraph');
+      assert.deepStrictEqual(Object.keys(tooLong.links), []);
+
+      const astral = '🌍'.repeat(999);
+      assert.strictEqual(Lexer.lex(`[${astral}]: /ok`)[0].type, 'def');
+      assert.strictEqual(Lexer.lex(`[${astral}x]: /ignored`)[0].type, 'paragraph');
+    });
+
     it('link', () => {
       expectTokens({
         md: '[link]: https://example.com',
