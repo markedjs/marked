@@ -50,6 +50,10 @@ export function decodeNumericCharacterReferences(text: string) {
 }
 
 export function cleanUrl(href: string) {
+  // encodeURI keeps these characters, and the %25 it makes from % is decoded back.
+  if (other.unchangedUrl.test(href)) {
+    return href;
+  }
   try {
     href = encodeURI(href).replace(other.percentDecode, '%');
   } catch {
