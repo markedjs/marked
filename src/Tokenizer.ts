@@ -20,7 +20,7 @@ import {
   findCodeCloser,
   hasPossibleTagCloser,
 } from './helpers.ts';
-import { getParagraphRule, inline, type Rules } from './rules.ts';
+import { getParagraphRule, inline, other, type Rules } from './rules.ts';
 import type { _Lexer } from './Lexer.ts';
 import type { Links, Tokens, Token } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
@@ -121,6 +121,13 @@ function outputLink<ParserOutput = string, RendererOutput = string>(cap: string[
     text,
     tokens,
   };
+}
+
+const defaultCodeRemoveIndent = other.codeRemoveIndent;
+
+// Multiline ^ also matches after U+2028 and U+2029, which are literal code.
+function removeLineIndent(indent: string, offset: number, raw: string) {
+  return offset === 0 || raw[offset - 1] === '\n' ? '' : indent;
 }
 
 function indentCodeCompensation(raw: string, text: string, rules: Rules, canExpandTabs: boolean) {
@@ -387,7 +394,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const raw = this.options.pedantic
         ? cap[0]
         : trimTrailingBlankLines(cap[0]);
-      const text = raw.replace(this.rules.other.codeRemoveIndent, '');
+      const { codeRemoveIndent } = this.rules.other;
+      const text = !this.options.pedantic && codeRemoveIndent === defaultCodeRemoveIndent
+        && (raw.includes('\u2028') || raw.includes('\u2029'))
+        ? raw.replace(codeRemoveIndent, removeLineIndent)
+        : raw.replace(codeRemoveIndent, '');
       return {
         type: 'code',
         raw,

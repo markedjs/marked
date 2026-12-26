@@ -135,6 +135,16 @@ describe('Lexer', () => {
       });
     });
 
+    it('keeps spaces and tabs after Unicode separators in indented code', () => {
+      const md = '    a\u2028    b\u2029\tc\n    d';
+      for (const gfm of [false, true]) {
+        const [code] = Lexer.lex(md, { gfm });
+        assert.strictEqual(code.raw, md);
+        assert.strictEqual(code.text, 'a\u2028    b\u2029\tc\nd');
+      }
+      assert.strictEqual(Lexer.lex(md, { pedantic: true })[0].text, 'a\u2028b\u2029c\nd');
+    });
+
     it('indented code with trailing blank lines', () => {
       expectTokens({
         md: '    code\n     \n\t\t\n \t\n\nnext',
