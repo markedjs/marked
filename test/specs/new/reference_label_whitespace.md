@@ -205,3 +205,43 @@ renderExact: true
  b]
 
 [ascii b]: /ascii
+
+---
+
+[ edge0 ]: /nbsp
+
+[edge0]
+
+---
+
+[edge1]: /ascii
+
+[ edge1 ]
+
+---
+
+[ edge2 ]: /nbsp
+
+[ edge2 ]
+
+---
+
+[ edge3 ]: /em
+
+[edge3]
+
+---
+
+[ 	
+ edge4 	
+ ]: /mixed
+
+[ edge4 ] [edge4]
+
+---
+
+[ 	
+edge5
+	 ]: /edge
+
+[edge5]

@@ -182,8 +182,17 @@ export function normalizeLabel(label: string, pedantic = false) {
   // Doing it here keeps every call site in agreement: the definition and the
   // reference have to normalize to the same key.
   // Keep the legacy pedantic whitespace handling unchanged.
-  const spaces = pedantic ? other.multipleSpaceGlobal : other.multipleSpaceTabGlobal;
-  const lowered = label.trim().replace(spaces, ' ').toLowerCase();
+  let normalized: string;
+  if (pedantic) {
+    normalized = label.trim().replace(other.multipleSpaceGlobal, ' ');
+  } else {
+    // Collapse runs first so edge stripping is O(1) with no new regex.
+    const collapsed = label.replace(other.multipleSpaceTabGlobal, ' ');
+    const start = collapsed.startsWith(' ') ? 1 : 0;
+    const end = collapsed.endsWith(' ') ? collapsed.length - 1 : collapsed.length;
+    normalized = start || end < collapsed.length ? collapsed.slice(start, end) : collapsed;
+  }
+  const lowered = normalized.toLowerCase();
   if (lowered.includes('\u0131')) {
     return lowered.split('\u0131').map(part => part.toUpperCase().toLowerCase()).join('\u0131');
   }
