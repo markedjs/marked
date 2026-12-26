@@ -1955,6 +1955,14 @@ paragraph
   });
 
   describe('html', () => {
+    it('ends a GFM table at a complete tag with Unicode whitespace in an unquoted value', () => {
+      const html = '<custom data-id=part\u2003#3>\n**raw**\n</custom>';
+      const [table, block] = Lexer.lex(`| item |\n| --- |\n| one |\n${html}`);
+      assert.strictEqual(table.rows.length, 1);
+      assert.strictEqual(block.type, 'html');
+      assert.strictEqual(block.raw, html);
+    });
+
     it('div', () => {
       expectTokens({
         md: '<div>html</div>',
