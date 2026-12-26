@@ -249,6 +249,25 @@ function skipNestedMarkers(line: string, hr: RegExp, rules: Rules) {
   return block;
 }
 
+// A list item's content is lexed from its own column 0, so a tab after a nested list item marker
+// at its start would be measured from there. Expand those tabs from `col`, the column the content
+// starts at in the line
+function expandNestedListMarkerTabs(content: string, col: number, rules: Rules) {
+  let expanded = '';
+  let marker;
+  while ((marker = rules.other.nestedListMarkerSpace.exec(content))) {
+    const markerSpace = expandTabs(marker[0], col);
+    expanded += markerSpace;
+    col += markerSpace.length;
+    content = content.slice(marker[0].length);
+    // more than 4 columns of space after the marker start indented code
+    if (markerSpace.length - marker[1].length > 4) {
+      break;
+    }
+  }
+  return expanded + content;
+}
+
 function isLabelEndInsideToken(src: string, label: string, labelStart: number, rules: Rules, tokenizer: object) {
   if (!label.includes('<')) {
     return false;
@@ -659,6 +678,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         } else if (!blankLine) {
           // Later lines are checked relative to the item content.
           line = line.slice(padding);
+          // the item's column is unknown inside a list item or a block quote
+          if (state.top && !state.inBlockquote && line.includes('\t')) {
+            line = expandNestedListMarkerTabs(line, indent, this.rules);
+          }
           itemContents = line;
         }
 
