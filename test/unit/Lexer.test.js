@@ -72,8 +72,27 @@ describe('Lexer', () => {
           const { rules } = lexer.tokenizer;
           lexer.tokenizer.rules = { ...rules, inline: { ...rules.inline, reflinkSearch: rule } };
           assert.deepStrictEqual(lexer.lex(input + links), new Lexer().lex(input + links), name + ': ' + input);
+
+          // Links can hold an empty label, which an empty match must not find.
+          // Lexers share the default tokenizer, so replace the rule last.
+          const expected = new Lexer();
+          expected.tokens.links[''] = { href: '/empty', title: undefined };
+          expected.lex(input + links);
+          const actual = new Lexer();
+          actual.tokens.links[''] = { href: '/empty', title: undefined };
+          actual.tokenizer.rules = { ...rules, inline: { ...rules.inline, reflinkSearch: rule } };
+          assert.deepStrictEqual(actual.lex(input + links), expected.tokens, name + ' with an empty label: ' + input);
         }
       }
+    });
+
+    it('moves past surrogate pairs when a custom reflinkSearch matches nothing', () => {
+      const input = '*\u{1F600} [bar*] b*\n\n[bar*]: /bar\n';
+      const expected = new Lexer().lex(input);
+      const lexer = new Lexer();
+      const { rules } = lexer.tokenizer;
+      lexer.tokenizer.rules = { ...rules, inline: { ...rules.inline, reflinkSearch: /\[bar\*\]|/gu } };
+      assert.deepStrictEqual(lexer.lex(input), expected);
     });
 
     it('should not scan lazy lines after an initial quoted code line', () => {

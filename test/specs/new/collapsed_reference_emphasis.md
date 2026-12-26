@@ -70,6 +70,36 @@ _See ![icon_ [inner][]][icon] here._
 
 *a [x [inner]][outer][outer*] b*
 
+*a [`` ` `` [inner] `` ` `` b*][outer] c*
+
+*a [``a`b`` [inner] ``c`d`` b*][outer] c*
+
+*a [`` ` `` [inner] `` b*][outer] c*
+
+*a [`a``b` [inner] `c``d` b*][outer] c*
+
+*a [``` `` ``` [inner] ``` `` ``` b*][outer] c*
+
+*a [<a title="`"> `` ` `` [inner] `` ` `` b*][outer] c*
+
+*a [\``x` [inner] `` ` `` b*][outer] c*
+
+*a [[x `` ` ``](/in) b*][outer] c*
+
+*a [<a title="`"> `` [inner] `` ` b*][outer] c*
+
+*a [<http://x/`> `` [inner] `` ` b*][outer] c*
+
+*a [\` `` ` `` [inner] `` ` `` b*][outer] c*
+
+*a [![x](`) ``[inner]`` ` b*][outer] c*
+
+*a [![x](/x "`") ``[inner]`` ` b*][outer] c*
+
+*a [`c``[`code`] b*][outer] c*
+
+*a [`[`code`]` b*][outer] c*
+
 *See [missing*][] here.*
 
 [guide*]: /guide

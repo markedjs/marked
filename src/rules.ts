@@ -110,6 +110,8 @@ const _other = {
   unicodeAlphaNumeric: /[\p{L}\p{N}\p{M}\p{Cf}]/u,
   // backtick runs and the escapes that `inline.anyPunctuationOutsideCode` masks
   backtickRunOrEscape: /`+|\\([\p{P}\p{S}])/gu,
+  // like above, with brackets and the html and destination parts of `inline.blockSkip`
+  codeSpanBoundary: /\\[\p{P}\p{S}]|`+|<(?! )(?:[^<>]*>|(?=[^<>]*<))|\[|\](?:\((?:\\[\s\S]|[^\\()]|\((?:\\[\s\S]|[^\\()])*\))*\))?/gu,
   numericCharacterReference: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));/,
   numericCharacterReferenceOrAmpersand: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g,
   escapeTest: /[&<>"']/,
