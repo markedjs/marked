@@ -351,6 +351,19 @@ function tableColumns(header: RegExpExecArray | null, rules: Rules) {
   if (headers.length === aligns.length) return [headers, aligns];
 }
 
+// Find the first table that interrupts the paragraph text at the start of src.
+// A lazy delimiter is part of the paragraph. Only a real table interrupts it.
+function findTableStart(text: string, src: string, rules: Rules, options: Pick<MarkedOptions, 'gfm' | 'pedantic'>, state: _Lexer['state']) {
+  if (!options.gfm || options.pedantic || !rules.other.tableDelimiter.test(text)) return -1;
+  for (let start = 0, end; (end = text.indexOf('\n', start)) >= 0; start = end + 1) {
+    const header = rules.other.tableHeader.exec(text.slice(start));
+    if (header && !isLazyDelimiter(src.slice(start), state)) {
+      return tableColumns(header, rules) ? start : -1;
+    }
+  }
+  return -1;
+}
+
 const quoteEnd = new Set(['code', 'heading', 'hr', 'html', 'table']);
 
 /**
@@ -1012,7 +1025,20 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   def(src: string): Tokens.Def | undefined {
-    const cap = this.rules.block.def.exec(src);
+    let cap = this.rules.block.def.exec(src);
+    let raw = cap ? rtrim(cap[0], '\n') : '';
+    if (!this.options.pedantic && raw.includes('\n')) {
+      // A line that starts another block ends the definition. Match again without
+      // it, so that an unfinished title is dropped but its destination is kept.
+      const interrupt = raw.search(this.rules.other.defInterrupt);
+      const text = interrupt < 0 ? raw : raw.slice(0, interrupt);
+      const table = findTableStart(text, src, this.rules, this.options, this.lexer?.state);
+      const end = table < 0 ? text.length : table;
+      if (end < raw.length) {
+        cap = this.rules.block.def.exec(src.slice(0, end));
+        raw = cap ? rtrim(cap[0], '\n') : '';
+      }
+    }
     if (cap) {
       // outside angle brackets a link destination holds only balanced parentheses
       if (!this.rules.other.startAngleBracket.test(cap[2]) && findClosingBracket(cap[2], '()') !== -1) {
@@ -1025,7 +1051,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       return {
         type: 'def',
         tag,
-        raw: rtrim(cap[0], '\n'),
+        raw,
         href,
         title,
       };
@@ -1084,18 +1110,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       : block.lheading;
     const cap = rule.exec(src);
     if (cap) {
-      // A lazy delimiter is part of the heading. Only a real table interrupts it.
-      if (this.options.gfm && !this.options.pedantic && other.tableDelimiter.test(cap[1])) {
-        for (let start = 0, end; (end = cap[1].indexOf('\n', start)) >= 0; start = end + 1) {
-          const header = other.tableHeader.exec(cap[1].slice(start));
-          if (header && !isLazyDelimiter(src.slice(start), this.lexer?.state)) {
-            if (tableColumns(header, this.rules)) {
-              if (this.lexer) this.lexer.state.lheadingTableStop = src.length - start;
-              return;
-            }
-            break;
-          }
-        }
+      const tableStart = findTableStart(cap[1], src, this.rules, this.options, this.lexer?.state);
+      if (tableStart >= 0) {
+        if (this.lexer) this.lexer.state.lheadingTableStop = src.length - tableStart;
+        return;
       }
       let text = cap[1].trim();
       if (!this.options.pedantic && text.includes('\n')) {

@@ -170,8 +170,9 @@ const _htmlInterrupt = edit(' {0,3}(?:</?(?:tag)(?:[ \\t]+|\\n|/?>)|<(?:(?:scrip
 // spaces or tabs still fail to match, and more than three spaces of indent
 // still do not.
 const lheadingCore = /^(?!bull |blockCode|fences|blockquote|heading|html)((?:.|\n(?![ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
+// HTML tag names are case-insensitive
 const createLheading = (core: RegExp, headingInterruptRegex: RegExp, listInterrupt: RegExp = _other.listInterruptsParagraph) => {
-  return edit(core)
+  return edit(core, 'i')
     .replace(/listInterrupt/g, listInterrupt)
     .replace(/bull/g, bullet)
     .replace(/blockCode/g, /(?: {4}| {0,3}\t)/)
@@ -188,11 +189,15 @@ const lheadingAfterDefCore = /^(?!listInterrupt|fences|blockquote|heading|html)(
 const lheadingStartBlockerCore = /^(?:bull |blockCode)/;
 const lheadingInterruptCore = /^(?:[ \t]*(?:\n|$)|listInterrupt|fences|blockquote|heading|hr|html)/;
 const lheadingContInterruptCore = /\n(?:[ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html)/;
+// A definition is part of a paragraph, so a line that ends the paragraph also ends
+// the definition. A setext underline turns the lines before it into a heading.
+const defInterruptCore = /\n(?:listInterrupt|fences|blockquote|heading|hr|html| {0,3}(?:=+|-+)[ \t]*(?:\n|$))/;
 export const other = {
   ..._other,
   lheadingStartBlocker: createLheading(lheadingStartBlockerCore, headingInterrupt),
   lheadingLineInterrupt: createLheading(lheadingInterruptCore, headingInterrupt),
   lheadingContInterrupt: createLheading(lheadingContInterruptCore, headingInterrupt),
+  defInterrupt: createLheading(defInterruptCore, headingInterrupt),
 };
 const _paragraph = /^([^\n]+(?:\n(?!hr|heading|lheading|blockquote|fences|list|html|table|[ \t]+\n)[^\n]+)*)/;
 const blockText = /^[^\n]+/;
@@ -227,7 +232,8 @@ const html = edit(
   .replace('attribute', _attribute)
   .getRegex();
 
-const createParagraph = (listInterrupt: RegExp, headingInterruptRegex: RegExp = headingInterrupt, gfm = false) => edit(_paragraph)
+// HTML tag names are case-insensitive
+const createParagraph = (listInterrupt: RegExp, headingInterruptRegex: RegExp = headingInterrupt, gfm = false) => edit(_paragraph, 'i')
   .replace('hr', hr)
   .replace('heading', headingInterruptRegex)
   .replace('|lheading', '') // setext headings don't interrupt commonmark paragraphs
