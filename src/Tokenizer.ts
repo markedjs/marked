@@ -34,6 +34,10 @@ export const defaultInlineAnyPunctuationOutsideCode = inline.normal.anyPunctuati
 const defaultBlockLheading = defaultBlock.normal.lheading;
 const defaultBlockLheadingAfterDef = defaultBlock.normal.lheadingAfterDef;
 const defaultBlockGfmParagraph = defaultBlock.gfm.paragraph;
+const CHAR_LF = 10; // \n
+const CHAR_SPACE = 32; // ' '
+const CHAR_HYPHEN = 45; // -
+const CHAR_EQUALS = 61; // =
 
 /**
  * Advance past a code span starting at `pos` (where `src[pos] === '`'`), or past
@@ -354,19 +358,18 @@ function tableColumns(header: RegExpExecArray | null, rules: Rules) {
   if (headers.length === aligns.length) return [headers, aligns];
 }
 
-function hasPossibleSetextUnderline(src: string, end: number): boolean {
-  let i = src.indexOf('\n');
+function hasPossibleSetextUnderline(src: string, end: number, i: number): boolean {
   while (i !== -1 && i < end) {
     let j = i + 1;
-    let spaces = 0;
-    while (spaces < 3 && src.charCodeAt(j) === 32) {
+    const limit = j + 3;
+    while (j < limit && src.charCodeAt(j) === CHAR_SPACE) {
       j++;
-      spaces++;
     }
     const ch = src.charCodeAt(j);
-    if (ch === 61 || ch === 45) {
+    if (ch === CHAR_EQUALS || ch === CHAR_HYPHEN) {
       return true;
     }
+    if (j >= end) return false;
     i = src.indexOf('\n', j);
   }
   return false;
@@ -1118,63 +1121,80 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
   lheading(src: string): Tokens.Heading | undefined {
     const { block, other } = this.rules;
-    const afterDef = !this.options.pedantic && this.lexer?.state.lastToken?.type === 'def';
+    const { pedantic } = this.options;
+    const gfm = this.options.gfm && !pedantic;
+    const state = this.lexer?.state;
+    const afterDef = !pedantic && state?.lastToken?.type === 'def';
     const rule = afterDef
       ? block.lheadingAfterDef
       : block.lheading;
+    const len = src.length;
     let scanSrc = src;
     let tableStop = 0;
-    if (this.options.gfm && !this.options.pedantic
+    if (gfm
       && rule === (afterDef ? defaultBlockLheadingAfterDef : defaultBlockLheading)
       && block.paragraph === defaultBlockGfmParagraph
-      && src.charCodeAt(0) !== 10) {
-      if (!afterDef && other.lheadingStartBlocker.test(src)) {
+      && src.charCodeAt(0) !== CHAR_LF) {
+      const nl = src.indexOf('\n');
+      if (nl === -1 || nl + 1 === len || src.charCodeAt(nl + 1) === CHAR_LF) {
         return;
       }
-      const rejected = this.lexer?.state.rejectedTable;
-      const paraRule = rejected && src.startsWith(rejected)
-        ? getParagraphRule(block.paragraph)
-        : block.paragraph;
-      let pos = 0;
-      while (pos < src.length) {
-        const para = paraRule.exec(pos ? src.slice(pos) : src);
-        if (!para) break;
-        const end = pos + para[0].length;
-        const next = end + 1;
-        if (next >= src.length || src.charCodeAt(next) === 10) {
-          if (!hasPossibleSetextUnderline(src, end)) return;
-          break;
+      const nl2 = src.indexOf('\n', nl + 1);
+      let underlineEnd = 0;
+      if (nl2 === -1 || nl2 + 1 === len || src.charCodeAt(nl2 + 1) === CHAR_LF) {
+        underlineEnd = nl + 1;
+      } else {
+        if (!afterDef && other.lheadingStartBlocker.test(src)) {
+          return;
         }
-        const rest = src.slice(next);
-        if (other.lheadingLineInterrupt.test(rest)) {
-          if (!hasPossibleSetextUnderline(src, next)) return;
-          break;
-        }
-        const header = other.tableHeader.exec(rest);
-        if (!header || other.listSetextUnderline.test(firstLine(rest))) break;
-        if (!isLazyDelimiter(rest, this.lexer?.state)) {
-          if (tableColumns(header, this.rules)) {
-            tableStop = src.length - next;
-            if (!hasPossibleSetextUnderline(src, end)) {
-              if (this.lexer) this.lexer.state.lheadingTableStop = tableStop;
-              return;
-            }
-            scanSrc = src.slice(0, end);
+        const rejected = state?.rejectedTable;
+        const paraRule = rejected && src.startsWith(rejected)
+          ? getParagraphRule(block.paragraph)
+          : block.paragraph;
+        let pos = 0;
+        while (pos < len) {
+          const para = paraRule.exec(pos ? src.slice(pos) : src);
+          if (!para) break;
+          const end = pos + para[0].length;
+          const next = end + 1;
+          if (next >= len || src.charCodeAt(next) === CHAR_LF) {
+            underlineEnd = end;
+            break;
           }
-          break;
+          const rest = src.slice(next);
+          if (other.lheadingLineInterrupt.test(rest)) {
+            underlineEnd = next;
+            break;
+          }
+          const header = other.tableHeader.exec(rest);
+          if (!header || other.listSetextUnderline.test(firstLine(rest))) break;
+          if (!isLazyDelimiter(rest, state)) {
+            if (tableColumns(header, this.rules)) {
+              tableStop = len - next;
+              underlineEnd = end;
+            }
+            break;
+          }
+          pos = next;
         }
-        pos = next;
+      }
+      if (underlineEnd && !hasPossibleSetextUnderline(src, underlineEnd, nl)) {
+        if (tableStop && state) state.lheadingTableStop = tableStop;
+        return;
+      }
+      if (tableStop) {
+        scanSrc = src.slice(0, underlineEnd);
       }
     }
     const cap = rule.exec(scanSrc);
     if (cap) {
       // A lazy delimiter is part of the heading. Only a real table interrupts it.
-      if (this.options.gfm && !this.options.pedantic && other.tableDelimiter.test(cap[1])) {
+      if (gfm && other.tableDelimiter.test(cap[1])) {
         for (let start = 0, end; (end = cap[1].indexOf('\n', start)) >= 0; start = end + 1) {
           const header = other.tableHeader.exec(cap[1].slice(start));
-          if (header && !isLazyDelimiter(src.slice(start), this.lexer?.state)) {
+          if (header && !isLazyDelimiter(src.slice(start), state)) {
             if (tableColumns(header, this.rules)) {
-              if (this.lexer) this.lexer.state.lheadingTableStop = src.length - start;
+              if (state) state.lheadingTableStop = len - start;
               return;
             }
             break;
@@ -1182,7 +1202,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         }
       }
       let text = cap[1].trim();
-      if (!this.options.pedantic && text.includes('\n')) {
+      if (!pedantic && text.includes('\n')) {
         // Continuation lines have the same indentation rules as paragraphs.
         text = text.replace(other.setextContinuationIndent, '\n');
       }
@@ -1194,8 +1214,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         tokens: this.lexer.inline(text),
       };
     }
-    if (tableStop && this.lexer) {
-      this.lexer.state.lheadingTableStop = tableStop;
+    if (tableStop && state) {
+      state.lheadingTableStop = tableStop;
     }
   }
 
