@@ -82,6 +82,8 @@ const _other = {
   blockquoteFenceClose: /^ {0,3}(`{3,}|~{3,})[ \t]*$/,
   blockquoteListItemStart: /^ {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)/,
   nestedBlockMarker: /^ {0,3}(?:(?:[*+-]|\d{1,9}[.)])(?: |$)|> ?)/,
+  // matches every line of only list item and blockquote markers, and some paragraph text like `1.2.`
+  onlyMarkers: /^[-*+>\d.) \t]*[-*+>.)][ \t]*$/,
   listSetextUnderline: /^ {0,3}(?:=+|-+)[ \t]*$/,
   setextContinuationIndent: /\n[ \t]+/g,
   listReplaceNesting: /^ {1,4}(?=( {4})*[^ ])/g,
@@ -118,6 +120,7 @@ const _other = {
   escapeReplaceNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g,
   caret,
   percentDecode: /%25/g,
+  // Custom table tokenizers can still use these rules to split table rows.
   findPipe: /\|/g,
   splitPipe: / \|/,
   slashPipe: /\\\|/g,

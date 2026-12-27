@@ -1,4 +1,4 @@
-import { other, type Rules } from './rules.ts';
+import { other } from './rules.ts';
 
 /**
  * Helpers
@@ -59,13 +59,18 @@ export function cleanUrl(href: string) {
 }
 
 function splitEscapedCells(tableRow: string) {
-  // Only pipes preceded by an even number of backslashes separate cells.
-  const row = tableRow.replace(other.findPipe, (match, offset, str) => {
-    let start = offset;
-    while (str[start - 1] === '\\') start--;
-    return (offset - start) % 2 ? '|' : ' |';
-  });
-  return row.split(other.splitPipe);
+  const cells: string[] = [];
+  let start = 0;
+  for (let i = tableRow.indexOf('|'); i !== -1; i = tableRow.indexOf('|', i + 1)) {
+    // An odd run of backslashes escapes the pipe.
+    let j = i;
+    while (j > start && tableRow[j - 1] === '\\') j--;
+    if ((i - j) % 2) continue;
+    cells.push(tableRow.slice(start, i));
+    start = i + 1;
+  }
+  cells.push(tableRow.slice(start));
+  return cells;
 }
 
 export function splitCells(tableRow: string, count?: number) {
@@ -641,97 +646,8 @@ export function closesFence(line: string, fence: string, rules: typeof other) {
  * tab behaves in a container.
  */
 export function dedentColumns(line: string, indent: number) {
-  let col = 0;
-  let i = 0;
-  while (line[i] === ' ' || line[i] === '\t') {
-    const width = line[i] === '\t' ? 4 - (col % 4) : 1;
-    if (col + width > indent) {
-      return col < indent ? ' '.repeat(col + width - indent) + line.slice(i + 1) : line.slice(i);
-    }
-    col += width;
-    i++;
-  }
-  return line.slice(i);
-}
-
-// In a list, look past the markers before classifying the last line.
-export function startsNestedBlock(line: string, block: Rules['block'], beforeHtml = false) {
-  const content = line.replace(other.nestedContainerMarkers, '');
-  return block.fences.test(content) || block.heading.test(content) || block.hr.test(content)
-    || (beforeHtml && (block.html.test(content) || block.hr.test(line)));
-}
-
-/**
- * Expand only the structural indentation of one container. A child quote
- * or list item will measure its own tabs after its marker is removed.
- */
-export function expandBlockquoteTabs(lines: string[], columns: number[], block: Rules['block'], itemIndent = 0, lazyRows?: Set<number>) {
-  let fence = '';
-  let fenceIndent = 0;
-  let paragraph = !!itemIndent;
-  const source = lines.some(line => line.includes('<')) ? lines.join('\n') : '';
-  let offset = 0;
-  let htmlEnd = 0;
-  for (let n = 0; n < lines.length; n++) {
-    const line = lines[n];
-    const start = offset;
-    offset += line.length + 1;
-    if (lazyRows?.has(start)) columns[n] = -1;
-    const column = columns[n] ?? 0;
-    if (start < htmlEnd || column <= 0) continue;
-    const limit = itemIndent || 4;
-    const expanded = expandTabs(line, column, limit);
-    if (fence) {
-      if (closesFence(expanded, fence, other)) {
-        lines[n] = expanded;
-        fence = '';
-      } else {
-        lines[n] = expandTabs(line, column, fenceIndent);
-      }
-      continue;
-    }
-    lines[n] = expanded;
-    const indent = expanded.search(other.nonSpaceChar);
-    if (indent < 0) {
-      paragraph = false;
-      continue;
-    }
-    // A fence or HTML block indented into an item belongs to its child pass.
-    if (indent >= limit) continue;
-    const inList = itemIndent;
-    itemIndent = 0;
-    // A type 7 tag cannot interrupt paragraph text.
-    if (expanded[indent] === '<' && (!paragraph || other.htmlBeginRegex(4).test(expanded)
-      || (inList && startsNestedBlock(lines[n - 1].trimStart(), block, true)))) {
-      // Let the HTML rule find the end of the block. Its body is literal.
-      const tag = start + line.indexOf('<');
-      const raw = block.html.exec(source.slice(tag))?.[0];
-      if (raw) {
-        htmlEnd = tag + raw.length;
-        paragraph = false;
-        continue;
-      }
-    }
-    fence = other.blockquoteFenceOpen.exec(expanded)?.[1] ?? '';
-    if (fence || block.hr.test(expanded) || block.heading.test(expanded) || other.blockquoteStart.test(expanded)
-      || (paragraph && !inList && other.listSetextUnderline.test(expanded))) {
-      fenceIndent = indent;
-      paragraph = false;
-      continue;
-    }
-    const marker = block.list.exec(expanded);
-    if (!marker || (paragraph && !inList && !other.listInterruptsParagraph.test(expanded))) {
-      paragraph = true;
-      continue;
-    }
-    // Measure padding without replacing it. The list tokenizer only expands
-    // it if the marker starts an item. Five columns already mean code.
-    const width = marker[1].length;
-    const rest = expandTabs(marker[2] ?? '', column + width, 5);
-    const pad = rest.search(other.nonSpaceChar);
-    paragraph = pad > 0 && pad <= 4;
-    itemIndent = Math.min(4, width + (paragraph ? pad : 1));
-    if (source && paragraph) paragraph = !startsNestedBlock(rest.slice(pad), block, true);
-  }
-  return itemIndent;
+  const expanded = expandTabs(line, 0, indent);
+  let start = 0;
+  while (start < indent && expanded[start] === ' ') start++;
+  return expanded.slice(start);
 }

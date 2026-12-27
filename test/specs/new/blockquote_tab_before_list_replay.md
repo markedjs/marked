@@ -24,18 +24,18 @@ b
 b
 > 	> q
 
-> 	<div>
+>   <div>
 > 	- 	x
 > 	</div>
 
 > 	- a
 b
-> 	<div>
+>   <div>
 > 	- 	x
 > 	</div>
 
  > - a
 b
- >   	<pre>
+ > 	 <pre>
  >   		- 	bar
  >   	</pre>

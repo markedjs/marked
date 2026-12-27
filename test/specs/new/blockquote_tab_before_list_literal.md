@@ -61,3 +61,65 @@ renderExact: true
 > <span>
 > 	- 	bar
 > </span>
+
+> - >     code
+> <span>
+> 	- 	bar
+> </span>
+
+> - -     code
+> <span>
+> 	- 	bar
+> </span>
+
+> 	- a
+> 	   # not heading
+> 	<span>
+> 	- bar
+> 	</span>
+
+> 	- a
+> 	      # not heading
+> 	<span>
+> 	- bar
+> 	</span>
+
+> - a
+>   - b
+>   -
+> <span>
+> 	x
+> </span>
+
+> - a
+>   >
+> <span>
+> 	x
+> </span>
+
+> intro
+continued
+> - a
+>   - b
+>   -
+> <span>
+> 	x
+> </span>
+
+> - root
+>   - a
+>     - b
+>     -
+>   <span>
+>   	x
+>   </span>
+>
+> outside
+
+> - a
+>   >
+> <span>
+> ~~~
+> </span>
+>
+> 	- next

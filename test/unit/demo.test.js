@@ -495,8 +495,9 @@ describe('demo', () => {
       assert.equal(pane.scrollTop, 400);
     });
 
-    it('preserves the scroll percentage inside the preview iframe on edits', async() => {
-      const { elements, workers: [worker], poll } = await loadDemo();
+    async function loadPreview(options) {
+      const page = await loadDemo(options);
+      const { elements, workers, warnings, poll } = page;
       const body = {
         clientHeight: 100,
         scrollTop: 0,
@@ -507,15 +508,97 @@ describe('demo', () => {
       };
       elements['#preview iframe'].contentDocument = { body };
 
-      worker.reply({ parsed: 'a'.repeat(500) });
-      assert.equal(body.scrollTop, 0);
+      function edit(text) {
+        elements['#markdown'].value = text;
+        elements['#markdown'].input();
+        poll();
+      }
 
+      function warn() {
+        const [warning] = warnings;
+        warnings.delete(warning);
+        warning();
+      }
+
+      workers[0].reply({ parsed: 'a'.repeat(500) });
+      assert.equal(body.scrollTop, 0);
       body.scrollTop = 200;
-      elements['#markdown'].value = 'Updated';
-      elements['#markdown'].input();
-      poll();
+      return { ...page, body, edit, warn };
+    }
+
+    async function startSlowEdit(options) {
+      const page = await loadPreview(options);
+      page.edit('Slow edit');
+      page.warn();
+      assert.equal(page.body.scrollTop, 0);
+      return page;
+    }
+
+    function checkPreviewAtTop(worker, body) {
+      const parsed = 'b'.repeat(900);
+      worker.reply({ parsed });
+      assert.equal(body.innerHTML, parsed);
+      assert.equal(body.scrollTop, 0);
+    }
+
+    it('preserves the scroll percentage inside the preview iframe on edits', async() => {
+      const { body, workers: [worker], edit } = await loadPreview();
+      edit('Updated');
       worker.reply({ parsed: 'b'.repeat(900) });
       assert.equal(body.scrollTop, 400);
+    });
+
+    it('restores the preview scroll position only once after repeated warnings', async() => {
+      const { body, workers: [worker], edit, warn } = await startSlowEdit();
+      warn();
+      assert.equal(body.scrollTop, 0);
+      worker.reply({ parsed: 'b'.repeat(1300) });
+      assert.equal(body.scrollTop, 600);
+
+      body.scrollTop = 300;
+      edit('Next edit');
+      worker.reply({ parsed: 'c'.repeat(900) });
+      assert.equal(body.scrollTop, 200);
+    });
+
+    it('keeps HTML Source at the top when switching panes during a warning', async() => {
+      const { elements, panes, workers: [worker] } = await startSlowEdit();
+      const html = panes.find(pane => pane.id === 'html');
+      Object.assign(html, { clientHeight: 100, scrollHeight: 900, scrollTop: 0 });
+      elements['#outputType'].value = 'html';
+      elements['#outputType'].change();
+      const parsed = 'b'.repeat(900);
+      worker.reply({ parsed });
+      assert.deepEqual(panes.filter(pane => pane.style.display === ''), [html]);
+      assert.equal(elements['#html'].value, parsed);
+      assert.equal(html.scrollTop, 0);
+    });
+
+    it('discards the saved scroll position when clearing during a warning', async() => {
+      const { body, elements, workers } = await startSlowEdit();
+      elements['#clear'].click();
+      const replacement = workers[1];
+      elements['#markdown'].value = 'After clear';
+      elements['#markdown'].input();
+      replacement.reply({ defaults: {} });
+      assert.equal(replacement.request.markdown, 'After clear');
+      checkPreviewAtTop(replacement, body);
+    });
+
+    it('discards the saved scroll position when the Worker fails during a warning', async() => {
+      const { body, workers, edit } = await startSlowEdit();
+      workers[0].onerror(new Error('Worker failed'));
+      edit('Retry');
+      checkPreviewAtTop(workers[1], body);
+    });
+
+    it('discards the saved scroll position when the replacement Worker fails to start', async(t) => {
+      const onCreate = t.mock.fn();
+      const { body, workers, edit } = await startSlowEdit({ onCreate });
+      onCreate.mock.mockImplementationOnce(() => { throw new Error('Worker unavailable'); });
+      edit('Replace slow parse');
+      edit('Retry');
+      checkPreviewAtTop(workers[1], body);
     });
 
     it('opens the editor and parses the initial text when history updates are blocked', async() => {

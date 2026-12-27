@@ -420,6 +420,19 @@ describe('bin/marked', () => {
       });
     }
 
+    it('reports a missing explicit config before waiting for stdin', async() => {
+      const mocks = createMocks();
+      const config = fixturePath('does-not-exist.js');
+      mocks.process.argv = ['node', 'marked', '--config', config];
+      mocks.process.stdin.resume = () => assert.fail('unexpected read from stdin');
+
+      await main(mocks.process);
+
+      assert.strictEqual(mocks.stderr, `Cannot load config file '${config}'`);
+      assert.strictEqual(mocks.code, 1);
+      assert.strictEqual(mocks.stdout, '');
+    });
+
     for (const filename of ['~config.json', '~/config.json']) {
       it(`loads --config ${filename} with a leading tilde`, async() => {
         const dir = await mkdtemp(resolve(tmpdir(), 'marked-tilde-'));
