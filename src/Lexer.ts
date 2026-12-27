@@ -151,6 +151,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    */
   #lastRawToken?: Token;
   #lastRawEndsWithNewline = false;
+  #lexStartIndex = 0;
 
   constructor(options?: MarkedOptions<ParserOutput, RendererOutput>) {
     // TokensList cannot be created in one go
@@ -244,7 +245,17 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       src = src.replace(other.carriageReturn, '\n');
     }
 
-    this.blockTokens(src, this.tokens);
+    // Earlier lex() calls have already finalized their inline tokens. Treat
+    // each new part as a block boundary while retaining the token list and
+    // reference definitions accumulated by this lexer. A pending blockTokens
+    // queue, however, still belongs to the part being finalized.
+    const previousLexStartIndex = this.#lexStartIndex;
+    this.#lexStartIndex = this.inlineQueue.length === 0 ? this.tokens.length : 0;
+    try {
+      this.blockTokens(src, this.tokens);
+    } finally {
+      this.#lexStartIndex = previousLexStartIndex;
+    }
 
     for (let i = 0; i < this.inlineQueue.length; i++) {
       const next = this.inlineQueue[i];
@@ -276,6 +287,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // a block extension may call this from inside a list item, so leave `top`
     // as the caller set it
     const outerTop = this.state.top;
+    const lexStartIndex = tokens === this.tokens ? this.#lexStartIndex : 0;
     const pedantic = this.options.pedantic;
     if (pedantic) {
       src = src.replace(other.tabCharGlobal, '    ').replace(other.spaceLine, '');
@@ -321,7 +333,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         break;
       }
 
-      this.state.lastToken = tokens.at(-1);
+      this.state.lastToken = tokens.length > lexStartIndex ? tokens.at(-1) : undefined;
       let token: Tokens.Generic | undefined;
 
       if (this.options.extensions?.block?.some((extTokenizer) => {
@@ -353,7 +365,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       // newline
       if ((!useDefaultBlock || c0 === CHAR_LF || c0 === CHAR_SPACE || c0 === CHAR_TAB) && (token = tokenizer.space(src))) {
         src = src.substring(token.raw.length);
-        const lastToken = tokens.at(-1);
+        const lastToken = tokens.length > lexStartIndex ? tokens.at(-1) : undefined;
         if (token.raw.length === 1 && lastToken !== undefined) {
           // if there's a single \n as a spacer, it's terminating the last line,
           // so move it there so that we don't get unnecessary paragraph tags.
@@ -373,7 +385,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       // code
       if ((!useDefaultBlock || p === 4 || c === CHAR_TAB) && (token = tokenizer.code(src))) {
         src = src.substring(token.raw.length);
-        const lastToken = tokens.at(-1);
+        const lastToken = tokens.length > lexStartIndex ? tokens.at(-1) : undefined;
         // An indented code block cannot interrupt a paragraph.
         if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
           this.#appendRaw(lastToken, token.raw);
@@ -440,7 +452,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       // def
       if ((!useDefaultBlock || (pedantic ? (p === 4 || c === CHAR_LBRACKET) : (p < 4 && c === CHAR_LBRACKET))) && (token = tokenizer.def(src))) {
         src = src.substring(token.raw.length);
-        const lastToken = tokens.at(-1);
+        const lastToken = tokens.length > lexStartIndex ? tokens.at(-1) : undefined;
         if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
           this.#appendRaw(lastToken, token.raw);
           lastToken.text += '\n' + token.raw;
@@ -509,7 +521,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         }
       }
       if (this.state.top && (token = tokenizer.paragraph(cutSrc))) {
-        const lastToken = tokens.at(-1);
+        const lastToken = tokens.length > lexStartIndex ? tokens.at(-1) : undefined;
         // A table-shaped header rejected by the table tokenizer is still
         // paragraph continuation, not a new block. Keep custom paragraph
         // tokenizers' choice to emit separate paragraphs unchanged.
@@ -542,7 +554,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             lheadingBlocked = true;
           }
         }
-        const lastToken = tokens.at(-1);
+        const lastToken = tokens.length > lexStartIndex ? tokens.at(-1) : undefined;
         if (lastToken?.type === 'text') {
           this.#appendRaw(lastToken, token.raw);
           lastToken.text += '\n' + token.text;
