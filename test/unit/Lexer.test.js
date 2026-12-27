@@ -2271,7 +2271,7 @@ paragraph
             raw: '<div>\n  html\n</div>',
             pre: false,
             block: true,
-            text: '<div>\n  html\n</div>',
+            text: '<div>\n  html\n</div>\n',
           },
           {
             type: 'space',
