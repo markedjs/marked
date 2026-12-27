@@ -170,9 +170,8 @@ const _htmlInterrupt = edit(' {0,3}(?:</?(?:tag)(?:[ \\t]+|\\n|/?>)|<(?:(?:scrip
 // spaces or tabs still fail to match, and more than three spaces of indent
 // still do not.
 const lheadingCore = /^(?!bull |blockCode|fences|blockquote|heading|html)((?:.|\n(?![ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
-// HTML tag names are case-insensitive
 const createLheading = (core: RegExp, headingInterruptRegex: RegExp, listInterrupt: RegExp = _other.listInterruptsParagraph) => {
-  return edit(core, 'i')
+  return edit(core)
     .replace(/listInterrupt/g, listInterrupt)
     .replace(/bull/g, bullet)
     .replace(/blockCode/g, /(?: {4}| {0,3}\t)/)
@@ -232,8 +231,7 @@ const html = edit(
   .replace('attribute', _attribute)
   .getRegex();
 
-// HTML tag names are case-insensitive
-const createParagraph = (listInterrupt: RegExp, headingInterruptRegex: RegExp = headingInterrupt, gfm = false) => edit(_paragraph, 'i')
+const createParagraph = (listInterrupt: RegExp, headingInterruptRegex: RegExp = headingInterrupt, gfm = false) => edit(_paragraph)
   .replace('hr', hr)
   .replace('heading', headingInterruptRegex)
   .replace('|lheading', '') // setext headings don't interrupt commonmark paragraphs
