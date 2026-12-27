@@ -7,6 +7,7 @@ import {
   cachedLastPossibleDelCloserIndex,
   cachedLastPossibleEmStrongCloserIndex,
   endInlineCloserScan,
+  findClosingBracket,
   findCodeCloser,
   hasPossibleTagCloser,
   normalizeLabel,
@@ -137,7 +138,8 @@ function findHtmlEnd(src: string, start: number, candidate: string, tag: RegExp,
   if (!canBeTag && !canBeAutolink) return -1;
   const rest = src.slice(start);
   const html = (canBeTag && tag.exec(rest)) || (canBeAutolink && autolink.exec(rest));
-  return html ? start + html[0].length : -1;
+  // A custom rule may match nothing.
+  return html && html[0] ? start + html[0].length : -1;
 }
 
 /**
@@ -166,7 +168,8 @@ function maskInnerBackticks(src: string, link: RegExp, tag: RegExp, autolink: Re
       openBrackets++;
     } else if (char === ']') {
       const destination = openBrackets > 0 && length > 1 && link.exec('[a' + match[0]);
-      codeSpanBoundary.lastIndex = start + (destination ? destination[0].length - 2 : 1);
+      // A custom rule may match less than the two characters added here.
+      codeSpanBoundary.lastIndex = start + (destination && destination[0].length > 2 ? destination[0].length - 2 : 1);
       if (openBrackets > 0) openBrackets--;
     } else if (char === '`' && !unclosed.has(length)) {
       const closer = findCodeCloser(src, start + length, length);
@@ -180,20 +183,6 @@ function maskInnerBackticks(src: string, link: RegExp, tag: RegExp, autolink: Re
     }
   }
   return masked + src.slice(last);
-}
-
-/**
- * Is there an unescaped `]` without a `[` before it?
- */
-function hasUnopenedBracket(src: string): boolean {
-  let open = 0;
-  for (let i = 0; i < src.length; i++) {
-    const char = src[i];
-    if (char === '\\') i++;
-    else if (char === '[') open++;
-    else if (char === ']' && --open < 0) return true;
-  }
-  return false;
 }
 
 /**
@@ -729,7 +718,11 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         }
       } else if (isEscaped(text, start)) {
         // An escaped backtick cannot open a code span.
-        blockSkip.lastIndex = start + 1;
+        blockSkip.lastIndex = start;
+      }
+      if (blockSkip.lastIndex <= start) {
+        // Nothing to skip. A custom rule may also match nothing.
+        blockSkip.lastIndex = nextCharIndex(text, start);
         continue;
       }
       // Brackets in code, tags and inline images do not start or end links.
@@ -745,7 +738,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       text = visible + text.slice(last);
       // With the brackets in code and html gone, a `]` left without an opener
       // closes the bracket before this text, so the text is no link text.
-      if (hasUnopenedBracket(text)) return true;
+      if (findClosingBracket(text, '[]') >= 0) return true;
     }
 
     // Any reference that resolves counts, even one whose text holds a link:
@@ -753,14 +746,13 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     let found = false;
     reflinkSearch.lastIndex = 0;
     while (!found && (match = reflinkSearch.exec(text))) {
-      const image = match[0].charAt(0) === '!';
-      const [, label] = splitReflink(match, reflinkSearch);
-      if (match[0].length < 2 || isEscaped(text, match.index) || !Object.hasOwn(this.tokens.links, normalizeLabel(label, this.options.pedantic))) {
+      if (match[0].length < 2 || isEscaped(text, match.index)
+        || !Object.hasOwn(this.tokens.links, normalizeLabel(splitReflink(match, reflinkSearch)[1], this.options.pedantic))) {
         // Not a reference, but there may be one behind its opening bracket.
         // A custom rule may also match nothing.
         reflinkSearch.lastIndex = nextCharIndex(text, match.index);
       } else {
-        found = !image;
+        found = match[0].charAt(0) !== '!';
       }
       if (!reflinkSearch.global) break;
     }
@@ -1242,7 +1234,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
               // still apply inside, so only mask the links it holds. Its
               // trailing [label] can still start a link of its own.
               const textStart = start + (image ? 2 : 1);
-              masked += str.slice(last, textStart) + (text.includes('[') ? maskReflinks(text) : text);
+              // The built-in rule needs a `]`, a custom rule may not.
+              masked += str.slice(last, textStart)
+                + (text.includes('[') && (reflinkSearch !== defaultInlineReflinkSearch || text.includes(']')) ? maskReflinks(text) : text);
               last = textStart + text.length;
               end = last + 1;
             }

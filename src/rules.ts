@@ -50,6 +50,13 @@ const gfmTableHeader = edit(/^ *([^\n ].*)\n {0,3}(delimiter)/)
 
 const gfmTaskMarker = /\[[\t\fxX\p{Z}]\]/u;
 
+// Parts that `inline.blockSkip` and `other.codeSpanBoundary` share.
+const _linkDestination = /\((?:\\[\s\S]|[^\\\(\)]|\((?:\\[\s\S]|[^\\\(\)])*\))*\)/;
+// A `<` whose next angle bracket is another `<` is matched alone, so
+// raw html that holds a `<` (`<!-- <br> -->`, `<a title="<">`) is still
+// found. The caller checks that it really is html.
+const _htmlCandidate = /<(?! )(?:[^<>]*?>|(?=[^<>]*<))/;
+
 const _other = {
   codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm,
   listInterruptsParagraph: /^ {0,3}(?:[*+-]|0{0,8}1[.)])[ \t]+[^ \t\n]/,
@@ -111,7 +118,10 @@ const _other = {
   // backtick runs and the escapes that `inline.anyPunctuationOutsideCode` masks
   backtickRunOrEscape: /`+|\\([\p{P}\p{S}])/gu,
   // like above, with brackets and the html and destination parts of `inline.blockSkip`
-  codeSpanBoundary: /\\[\p{P}\p{S}]|`+|<(?! )(?:[^<>]*>|(?=[^<>]*<))|\[|\](?:\((?:\\[\s\S]|[^\\()]|\((?:\\[\s\S]|[^\\()])*\))*\))?/gu,
+  codeSpanBoundary: edit(/\\[\p{P}\p{S}]|`+|html|\[|\](?:destination)?/u, 'gu')
+    .replace('html', _htmlCandidate)
+    .replace('destination', _linkDestination)
+    .getRegex(),
   numericCharacterReference: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));/,
   numericCharacterReferenceOrAmpersand: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g,
   escapeTest: /[&<>"']/,
@@ -384,13 +394,11 @@ const _notPunctuationOrSpaceGfmStrongEm = /(?:[^\s\p{P}\p{S}]|~)/u;
 
 // sequences em should skip over [title](link), `code`, <html>
 const blockSkip = edit(/link|precode-code|html/, 'g')
-  .replace('link', /\[(?:[^\[\]`]|(?<a>`+)[^`]+\k<a>(?!`))*?\]\((?:\\[\s\S]|[^\\\(\)]|\((?:\\[\s\S]|[^\\\(\)])*\))*\)/)
+  .replace('link', /\[(?:[^\[\]`]|(?<a>`+)[^`]+\k<a>(?!`))*?\]destination/)
+  .replace('destination', _linkDestination)
   .replace('precode-', supportsLookbehind ? '(?<!`)()' : '(^^|[^`])')
   .replace('code', /(?<b>`+)[^`]+\k<b>(?!`)/)
-  // A `<` whose next angle bracket is another `<` is matched alone, so
-  // raw html that holds a `<` (`<!-- <br> -->`, `<a title="<">`) is still
-  // found. The caller checks that it really is html.
-  .replace('html', /<(?! )(?:[^<>]*?>|(?=[^<>]*<))/)
+  .replace('html', _htmlCandidate)
   .getRegex();
 
 const emStrongLDelimCore = /^(?:\*+(?:((?!\*)punct)|([^\s*]))?)|^_+(?:((?!_)punct)|([^\s_]))?/;

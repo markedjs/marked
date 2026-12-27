@@ -95,6 +95,31 @@ describe('Lexer', () => {
       assert.deepStrictEqual(lexer.lex(input), expected);
     });
 
+    it('moves on when a custom inline rule matches too little inside a link text', () => {
+      // Most prefixes only apply while the link text itself is scanned.
+      const cases = [
+        ['tag', '^(?=<b>[^]*b\\*$)', '*a [<b> [inner] b*][outer] c*'],
+        ['tag', '^(?=<b>[^]*b\\*$)', '*a [<b> ``x`` [inner] b*][outer] c*'],
+        ['autolink', '^(?=<x:y>[^]*b\\*$)', '*a [<x:y> [inner] b*][outer] c*'],
+        ['link', '^(?=\\[a\\]\\()', '*a [![](/x) ``[inner]`` b*][outer] c*'],
+        ['link', '^\\[(?=a\\]\\()', '*a [![](/x) ``[inner]`` b*][outer] c*'],
+        ['blockSkip', '(?=b\\*$)', '*a [x [inner] b*][outer] c*'],
+        ['blockSkip', '(?=\u{1F600}[^]*b\\*$)', '*a [\u{1F600} [inner] b*][outer] c*', 'gu'],
+        // The tag still has to hide its brackets here.
+        ['blockSkip', '(?=<b)', '*a [<b title="[inner]"> b*][outer] c*'],
+      ];
+      const links = '\n\n[inner]: /inner\n[outer]: /outer\n';
+
+      for (const [name, prefix, input, flags] of cases) {
+        const lexer = new Lexer();
+        const { rules } = lexer.tokenizer;
+        const rule = rules.inline[name];
+        const custom = new RegExp(prefix + '|' + rule.source, flags ?? rule.flags);
+        lexer.tokenizer.rules = { ...rules, inline: { ...rules.inline, [name]: custom } };
+        assert.deepStrictEqual(lexer.lex(input + links), new Lexer().lex(input + links), name + ': ' + input);
+      }
+    });
+
     it('should not scan lazy lines after an initial quoted code line', () => {
       const rule = new Lexer().tokenizer.rules.block.blockquote;
       assert.strictEqual(rule.exec('>     y\n    x\n>     y\n')[0], '>     y\n');
