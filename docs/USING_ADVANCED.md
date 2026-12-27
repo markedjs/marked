@@ -140,6 +140,7 @@ Marked can be extended using [custom extensions](/using_pro#extensions). This is
 |[Token Position](https://github.com/UziTech/marked-token-position)|[`marked-token-position`](https://www.npmjs.com/package/marked-token-position)|Adds a `position` field to each token with `start` and `end` properties containing `line`, `column`, and `offset`|
 |[Typograf](https://github.com/laidrivm/marked-typograf)|[`marked-typograf`](https://www.npmjs.com/package/marked-typograf)|Use [typograf](https://www.npmjs.com/package/typograf) as a more powerful and extendable alternative to Smartypants for creating “smart” typographic punctuation, such as quotes and dashes|
 |[XHTML](https://github.com/markedjs/marked-xhtml)|[`marked-xhtml`](https://www.npmjs.com/package/marked-xhtml)|Emit self-closing HTML tags for void elements (&lt;br/&gt;, &lt;img/&gt;, etc.) with a "/" as required by XHTML|
+|[Zone File](https://github.com/arabyhost/marked-zonefile)|[`marked-zonefile`](https://www.npmjs.com/package/marked-zonefile)|Show code blocks of [DNS zone files](https://arabyhost.com/en/tools/zone-file-checker/) as tables and report the mistakes in them|
 
 <h2 id="user-examples">User Examples</h2>
 
