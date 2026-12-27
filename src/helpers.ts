@@ -55,7 +55,7 @@ export function cleanUrl(href: string) {
     return href;
   }
   try {
-    href = encodeURI(href).replace(other.percentDecode, '%');
+    href = encodeURI(href).replace(/%25([0-9a-fA-F]{2})/g, '%$1');
   } catch {
     return null;
   }
