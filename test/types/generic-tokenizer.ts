@@ -33,6 +33,13 @@ customOutput.use({
 
 new Marked().use({
   tokenizer: {
+    table(src) {
+      const { tableAlignChars, tableAlignLeft, tableAlignCenter, tableAlignRight } = this.rules.other;
+      const row = src.replace(tableAlignChars, '');
+      const aligned: boolean = tableAlignLeft.test(row) || tableAlignCenter.test(row) || tableAlignRight.test(row);
+      void aligned;
+      return false;
+    },
     paragraph(src) {
       const output: string = this.options.renderer!.paragraph({
         type: 'paragraph', raw: src, text: src, tokens: [],

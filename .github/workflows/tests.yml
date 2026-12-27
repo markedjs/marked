@@ -5,6 +5,7 @@ on:
     branches:
       - master
       - release
+  workflow_dispatch:
 
 permissions:
   contents: read

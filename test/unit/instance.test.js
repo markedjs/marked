@@ -38,7 +38,9 @@ describe('Marked', () => {
               });
 
               if (silent) {
-                const result = await parser[method]('hello', { silent });
+                const pending = parser[method]('hello', { silent });
+                assert.strictEqual(pending instanceof Promise, async);
+                const result = await pending;
                 assert.strictEqual(result, `<p>An error occurred:</p><pre>${escapedMessage}${reportMessage}</pre>`);
               } else {
                 const checkError = (error) => {
@@ -60,6 +62,51 @@ describe('Marked', () => {
         }
       }
     }
+
+    describe('parse(null)', () => {
+      const message = `marked(): input parameter is undefined or null${reportMessage}`;
+      const errorHtml = `<p>An error occurred:</p><pre>${message}</pre>`;
+
+      for (const async of [false, true]) {
+        for (const silent of [false, true]) {
+          it(`should handle the error from ${async ? 'async' : 'sync'} parse with silent: ${silent}`, async() => {
+            const parser = new Marked({ async, silent });
+
+            if (!async && !silent) {
+              assert.throws(() => parser.parse(null), { message });
+              return;
+            }
+
+            const result = parser.parse(null);
+
+            // Check the type before awaiting: awaiting a string returns the string itself, so the
+            // assertion keeps the test from passing if an async parse returned the value directly.
+            assert.strictEqual(result instanceof Promise, async);
+
+            if (silent) {
+              assert.strictEqual(await result, errorHtml);
+            } else {
+              await assert.rejects(result, { message });
+            }
+          });
+        }
+      }
+    });
+
+    it('should encode the ampersands of the message when silent', () => {
+      const renderer = {
+        heading() {
+          throw new Error('<b>"x" & y</b> &amp;');
+        },
+      };
+
+      // The pre-escaped "&amp;" tells escapeHtmlEntities(message, true), which re-encodes every "&"
+      // (&amp;amp;), apart from the non-encode mode, which would keep the entity as is.
+      assert.strictEqual(
+        new Marked({ silent: true, renderer }).parse('# title'),
+        `<p>An error occurred:</p><pre>&lt;b&gt;&quot;x&quot; &amp; y&lt;/b&gt; &amp;amp;${reportMessage}</pre>`,
+      );
+    });
   });
 
   it('should allow multiple instances', () => {
