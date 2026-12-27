@@ -52,6 +52,56 @@ describe('Lexer', () => {
     });
   });
 
+  describe('setext heading scans inside list items', () => {
+    for (const [name, continuation] of [
+      ['a multiline definition label', '  [foo\n  # bar]: /url\n'],
+      ['a multiline definition title', '  [foo]: /url "\n  > q"\n'],
+      ['a multiline definition label with a colon table delimiter', '  [foo\n  h\n  :---\n  ]: /url\n'],
+      ['a multiline definition title with a colon table delimiter', '  [foo]: /url "\n  h\n  :---\n  "\n'],
+    ]) {
+      it(`recognizes a heading after merging ${name} into text`, () => {
+        const [list] = Lexer.lex(`- a\n${continuation}  b\n  ===\n`);
+        const [text, heading] = list.items[0].tokens;
+        assert.strictEqual(text.type, 'text');
+        assert.strictEqual(heading.type, 'heading');
+        assert.strictEqual(heading.depth, 1);
+        assert.strictEqual(heading.text, 'b');
+      });
+    }
+
+    for (const delimiter of ['|---|', ':---']) {
+      it(`recognizes a heading on ${delimiter} after a single-line definition`, () => {
+        const [list] = Lexer.lex(`- a\n  [foo]: /url\n  ${delimiter}\n  ===\n`);
+        const [text, heading] = list.items[0].tokens;
+        assert.strictEqual(text.type, 'text');
+        assert.strictEqual(heading.type, 'heading');
+        assert.strictEqual(heading.depth, 1);
+        assert.strictEqual(heading.text, delimiter);
+      });
+    }
+
+    it('recognizes a heading after indented code separated by a blank line', () => {
+      const [list] = Lexer.lex('- a\n  [foo]: /url\n      code1\n\n      code2\n  b\n  ===\n');
+      const heading = list.items[0].tokens.at(-1);
+      assert.strictEqual(heading.type, 'heading');
+      assert.strictEqual(heading.depth, 1);
+      assert.strictEqual(heading.text, 'b');
+    });
+
+    for (const [name, continuation] of [
+      ['a GFM indented pipe continuation in text', '  x\n      |\n'],
+      ['a GFM indented pipe continuation in code', '  [foo]: /url\n      |\n'],
+    ]) {
+      it(`keeps ${name} inside the setext heading`, () => {
+        const [list] = Lexer.lex(`- a\n${continuation}  b\n  ===\n`);
+        const [heading] = list.items[0].tokens;
+        assert.strictEqual(list.items[0].tokens.length, 1);
+        assert.strictEqual(heading.type, 'heading');
+        assert.strictEqual(heading.depth, 1);
+      });
+    }
+  });
+
   describe('paragraph', () => {
     it('space between paragraphs', () => {
       expectTokens({
@@ -336,6 +386,62 @@ lheading 2
   });
 
   describe('rejected table headers', () => {
+    it('checks a rejected table header only once before falling back to a paragraph', () => {
+      const lexer = new Lexer({ gfm: true });
+      const { block, other, inline } = lexer.tokenizer.rules;
+      let scans = 0;
+      const tableHeader = new RegExp(other.tableHeader);
+      tableHeader.exec = (src) => {
+        scans++;
+        return other.tableHeader.exec(src);
+      };
+      lexer.tokenizer.rules = { block, inline, other: { ...other, tableHeader } };
+      const src = 'a\n|--|--|\n|\t-\t|-|';
+      const [token] = lexer.lex(src);
+      assert.strictEqual(token.type, 'paragraph');
+      assert.strictEqual(token.raw, src);
+      assert.strictEqual(scans, 1);
+      assert.strictEqual(lexer.state.rejectedTable, undefined);
+    });
+
+    it('keeps the rejected header when an extension clips the paragraph after it', () => {
+      const marked = new Marked({
+        extensions: [{
+          name: 'at',
+          level: 'block',
+          start(src) {
+            return src.indexOf('@');
+          },
+          tokenizer(src) {
+            if (src.startsWith('@')) return { type: 'html', raw: '@', text: '@' };
+          },
+        }],
+      });
+      const src = 'a\n|--|--|\n|\t-\t|-|\n@';
+      assert.deepEqual(marked.lexer(src).map(t => t.type), ['paragraph', 'html']);
+    });
+
+    it('does not reuse a rejected table for different paragraph input', () => {
+      const lexer = new Lexer({ gfm: true });
+      assert.strictEqual(lexer.tokenizer.table('a\n|--|--|\n|\t-\t|-|'), undefined);
+      const token = lexer.tokenizer.paragraph('a\nb | c\n-- | --');
+      assert.strictEqual(token.raw, 'a');
+      lexer.lex('a\n---');
+      assert.strictEqual(lexer.state.rejectedTable, undefined);
+    });
+
+    it('respects a custom paragraph rule after a header-column mismatch', () => {
+      const lexer = new Lexer({ gfm: true });
+      const src = 'a|b\n-|-|-\n1|2|3';
+      const rules = lexer.tokenizer.rules;
+      lexer.tokenizer.rules = {
+        ...rules,
+        block: { ...rules.block, paragraph: /^([^\n]+)/ },
+      };
+      assert.strictEqual(lexer.tokenizer.table(src), undefined);
+      assert.strictEqual(lexer.tokenizer.paragraph(src).raw, 'a|b');
+    });
+
     it('does not scan table body rows after a header-column mismatch', () => {
       const lexer = new Lexer({ gfm: true });
       let bodyScans = 0;
@@ -361,6 +467,45 @@ lheading 2
   });
 
   describe('table', () => {
+    it('splits cells only after an even number of backslashes', () => {
+      for (let count = 0; count <= 8; count++) {
+        const slashes = '\\'.repeat(count);
+        const [table] = new Lexer().lex('a|b\n-|-\nx' + slashes + '|y|z');
+        const expected = count % 2 ? ['x' + slashes.slice(1) + '|y', 'z'] : ['x' + slashes, 'y'];
+        assert.deepStrictEqual(table.rows[0].map(cell => cell.text), expected);
+      }
+    });
+
+    it('keeps an indented HTML-like table header in the list item', () => {
+      const [list] = Lexer.lex('- first\n      <div> | B\n  -- | -');
+      const [text, table] = list.items[0].tokens;
+      assert.strictEqual(text.text, 'first');
+      assert.strictEqual(table.type, 'table');
+      assert.strictEqual(table.raw, '    <div> | B\n-- | -');
+      assert.strictEqual(table.header[0].text, '<div>');
+    });
+
+    it('should expose alignment rules to custom table tokenizers', () => {
+      let align;
+      const marked = new Marked({
+        tokenizer: {
+          table(src) {
+            const { other } = this.rules;
+            const row = other.tableHeader.exec(src)[2].replace(other.tableAlignChars, '');
+            align = row.split('|').map(cell => {
+              if (other.tableAlignRight.test(cell)) return 'right';
+              if (other.tableAlignCenter.test(cell)) return 'center';
+              if (other.tableAlignLeft.test(cell)) return 'left';
+              return null;
+            });
+            return false;
+          },
+        },
+      });
+      marked.parse('a | b | c | d\n| :--\t|\t:--: | \t--:\t| -- |\t');
+      assert.deepEqual(align, ['left', 'center', 'right', null]);
+    });
+
     it('pipe table', () => {
       expectTokens({
         md: `
@@ -608,6 +753,12 @@ a | b
       });
     });
 
+    it('keeps indentation on a lazy delimiter in the quote text', () => {
+      const [quote] = Lexer.lex('> - a | b\n  -- | -');
+      assert.strictEqual(quote.text, '- a | b\n  -- | -');
+      assert.strictEqual(quote.tokens[0].items[0].tokens[0].type, 'text');
+    });
+
     it('strips markers from text when replaying lazy list continuations', () => {
       const [token] = new Lexer().lex('> - a\nlazy\n> - b\nlazy\n');
       assert.strictEqual(token.type, 'blockquote');
@@ -730,6 +881,286 @@ a | b
   });
 
   describe('list', () => {
+    // The item does not end in an open paragraph, so the last line is not part of it
+    const endedItems = {
+      lheading: '- text\n  --\nafter',
+      table: '- a | b\n  ---|---\n  *\nafter',
+      html: '- <div>\n  *\nafter',
+      fences: '- ```\n  x\n  ```\n  *\nafter',
+      heading: '- # t\n  *\nafter',
+      list: '- a\n  - b\n  -\nafter',
+    };
+    const types = tokens => tokens.map(token => token.type);
+
+    for (const [name, src] of Object.entries(endedItems)) {
+      it(`ends an item before a lazy line, but not with a custom ${name} tokenizer`, () => {
+        const method = Tokenizer.prototype[name];
+        const lexWith = tokenizer => types(new Lexer({ gfm: true, tokenizer }).lex(src));
+        assert.deepStrictEqual(lexWith(new Tokenizer()), ['list', 'paragraph']);
+
+        // As a subclass
+        class CustomTokenizer extends Tokenizer {
+          [name](...args) {
+            return super[name](...args);
+          }
+        }
+        assert.deepStrictEqual(lexWith(new CustomTokenizer()), ['list']);
+
+        // Patched on an instance
+        const patched = new Tokenizer();
+        patched[name] = function(...args) {
+          return method.apply(this, args);
+        };
+        assert.deepStrictEqual(lexWith(patched), ['list']);
+
+        // With marked.use
+        const marked = new Marked({ tokenizer: { [name]: () => false } });
+        assert.deepStrictEqual(types(marked.lexer(src)), ['list']);
+
+        // Patched on the prototype
+        Tokenizer.prototype[name] = function(...args) {
+          return method.apply(this, args);
+        };
+        try {
+          assert.deepStrictEqual(lexWith(new Tokenizer()), ['list']);
+        } finally {
+          Tokenizer.prototype[name] = method;
+        }
+      });
+    }
+
+    it('ends an item before a lazy line, but not with a block extension', () => {
+      const box = { name: 'box', tokenizer: () => undefined };
+      const extensions = [
+        { ...box, level: 'block' },
+        { ...box, level: 'block', start: () => undefined },
+      ];
+      for (const src of Object.values(endedItems)) {
+        for (const extension of extensions) {
+          assert.deepStrictEqual(types(new Marked({ extensions: [extension] }).lexer(src)), ['list']);
+        }
+        assert.deepStrictEqual(types(new Marked({ extensions: [{ ...box, level: 'inline' }] }).lexer(src)), ['list', 'paragraph']);
+        // Options built by hand can have only the start of an extension
+        const startBlock = [() => undefined];
+        assert.deepStrictEqual(types(new Lexer({ gfm: true, extensions: { startBlock } }).lex(src)), ['list']);
+      }
+    });
+
+    it('does not lex ahead with a custom tokenizer that passes lists on to a default one', () => {
+      const seen = [];
+      class CustomTokenizer extends Tokenizer {
+        list(src) {
+          const tokenizer = new Tokenizer();
+          tokenizer.lexer = this.lexer;
+          tokenizer.rules = this.rules;
+          tokenizer.options = this.options;
+          return tokenizer.list(src);
+        }
+
+        text(src) {
+          seen.push(src);
+          return super.text(src);
+        }
+      }
+      const tokens = new Lexer({ tokenizer: new CustomTokenizer() }).lex(endedItems.list);
+      assert.deepStrictEqual(types(tokens), ['list']);
+      assert.deepStrictEqual(seen, ['a\n- b\n-\nafter', 'b', 'after']);
+    });
+
+    it('does not lex ahead if the lexer uses another tokenizer than the one that runs', () => {
+      class CustomTokenizer extends Tokenizer {
+        list(src) {
+          const { lexer } = this;
+          lexer.tokenizer = new Tokenizer();
+          lexer.tokenizer.lexer = lexer;
+          lexer.tokenizer.rules = this.rules;
+          lexer.tokenizer.options = this.options;
+          try {
+            return super.list(src);
+          } finally {
+            lexer.tokenizer = this;
+          }
+        }
+      }
+      assert.deepStrictEqual(types(new Lexer({ tokenizer: new CustomTokenizer() }).lex(endedItems.list)), ['list']);
+
+      // A minimal lexer without a tokenizer or options
+      const { tokenizer } = new Lexer();
+      tokenizer.lexer = { state: {}, inlineQueue: [], blockTokens: () => [] };
+      assert.strictEqual(tokenizer.list(endedItems.list).items[0].text, 'a\n- b\n-\nafter');
+      tokenizer.lexer.tokenizer = tokenizer;
+      assert.strictEqual(tokenizer.list(endedItems.list).items[0].text, 'a\n- b\n-\nafter');
+    });
+
+    it('does not call an overridden blockTokens or inline with text that is only lexed ahead', () => {
+      const lexWith = name => {
+        const seen = [];
+        class CustomLexer extends Lexer {
+          [name](src, ...args) {
+            seen.push(src);
+            return super[name](src, ...args);
+          }
+        }
+        return { types: types(new CustomLexer().lex(endedItems.list)), seen };
+      };
+      assert.deepStrictEqual(lexWith('blockTokens'), {
+        types: ['list'],
+        seen: ['- a\n  - b\n  -\nafter', 'a\n- b\n-\nafter', 'b', ''],
+      });
+      assert.deepStrictEqual(lexWith('inline'), { types: ['list'], seen: ['a', 'b', 'after'] });
+    });
+
+    it('does not run custom tokenizers or keep links while looking for the end of an item', () => {
+      const lex = (src) => {
+        const seen = [];
+        const tokenizer = new Tokenizer();
+        tokenizer.def = function(src) {
+          const token = Tokenizer.prototype.def.call(this, src);
+          if (token) seen.push(token.raw);
+          return token;
+        };
+        const lexer = new Lexer({ tokenizer });
+        const tokens = lexer.lex(src);
+        return { seen, links: Object.keys(tokens.links), types: tokens.map(token => token.type) };
+      };
+      assert.deepStrictEqual(lex('- [a]: /u\n\n  text\n  - *\nlazy line in the list'), {
+        seen: ['[a]: /u'],
+        links: ['a'],
+        types: ['list'],
+      });
+    });
+
+    it('keeps links, queued text and state while looking for the end of an item', () => {
+      const lexer = new Lexer();
+      const { links } = lexer.tokens;
+      const { state } = lexer;
+      const tokens = lexer.lex('[x]: /x\n\n- [a]: /u\n\n  [b]\n  - *\n[a]\n\n[b]: /b');
+      assert.deepStrictEqual(types(tokens), ['def', 'space', 'list', 'paragraph', 'space', 'def']);
+      assert.strictEqual(tokens.links, links);
+      assert.strictEqual(lexer.state, state);
+      assert.deepStrictEqual(Object.keys(links), ['x', 'a', 'b']);
+      assert.strictEqual(tokens[3].tokens[0].type, 'link');
+      assert.deepStrictEqual(lexer.inlineQueue, []);
+
+      // A definition that is cut off where the item is lexed ahead
+      assert.strictEqual(new Lexer().lex('- [b]: /u\n  "t\n  *\nx"').links.b.title, 't\n*\nx');
+
+      // Text that is only lexed ahead gets no inline tokens
+      const seen = [];
+      const at = {
+        name: 'at',
+        level: 'inline',
+        start: src => src.indexOf('@'),
+        tokenizer(src) {
+          if (src.startsWith('@')) {
+            seen.push(src);
+            return { type: 'at', raw: '@' };
+          }
+        },
+      };
+      new Marked({ extensions: [at] }).lexer('- a @\n  - b\n  -\nafter');
+      assert.deepStrictEqual(seen, ['@']);
+    });
+
+    it('finds the end of a long item if blockTokens is called directly', () => {
+      const src = '- ' + 'word '.repeat(5000) + '\n\n  *\nout';
+      assert.deepStrictEqual(types(new Lexer().blockTokens(src)), ['list', 'paragraph']);
+    });
+
+    // Lists with an item whose nested text is long
+    const nestedItems = text => ({
+      'nested item': `- a\n  - ${text}\n  -\nafter`,
+      'nested blockquote': `- > ${text}\n  -\nafter`,
+      'many nested items': `- a\n${`  - ${text}\n`.repeat(50)}  -\nafter`,
+      'earlier nested item with a list': `- - - ${text}\n  -\nafter`,
+      'nested list before other text': `- - - ${text}\n\n  b\n  -\nafter`,
+    });
+
+    it('finds the end of an item with long nested text', () => {
+      for (const [name, src] of Object.entries(nestedItems('word '.repeat(5000).trim()))) {
+        assert.deepStrictEqual(types(new Lexer().lex(src)), ['list', 'paragraph'], name);
+      }
+    });
+
+    it('finds the end of small items after a list that needs too much lookahead', () => {
+      // Shorter and shorter lists, so that nothing is left for the items after them
+      const costly = [1000, 300, 100, 60, 60, 60, 60].map(n => '* a\n' + '  *\nb\n'.repeat(n) + '\ntext\n\n').join('');
+      const long = '- ' + 'word '.repeat(5000) + '\n\n  *\nafter';
+      const nested = [30, 5000].flatMap(n => Object.values(nestedItems('word '.repeat(n).trim())));
+      for (const src of [...Object.values(endedItems), long, ...nested]) {
+        const tokens = new Lexer({ gfm: true }).lex(costly + src);
+        assert.deepStrictEqual(types(tokens.slice(-2)), ['list', 'paragraph'], src.slice(0, 40));
+      }
+    });
+
+    it('finds the end of an item with many marker lines after a deeply nested list', () => {
+      let deep = '';
+      for (let i = 0; i < 40; i++) deep += '  '.repeat(i) + '- a\n';
+      for (let i = 40; i > 0; i--) deep += '  '.repeat(i) + '-\n' + '  '.repeat(i - 1) + 'x\n';
+      const src = '* a\n' + '  *\nb\n'.repeat(20) + '  - *\nafter';
+      const tokens = new Lexer().lex(deep + '\ntext\n\n' + src);
+      assert.deepStrictEqual(types(tokens.slice(-2)), ['list', 'paragraph']);
+    });
+
+    it('keeps a lazy line in an item that needs too much lookahead', () => {
+      const quotes = '> '.repeat(8);
+      const src = `- ${quotes}${'word '.repeat(5000)}\n  ${quotes}*\nlazy line in the list`;
+      assert.deepStrictEqual(types(new Lexer().lex(src)), ['list']);
+
+      // That item must not take anything from a later one
+      const tokens = new Lexer().lex(`${src}\n\ntext\n\n${endedItems.list}`);
+      assert.deepStrictEqual(types(tokens), ['list', 'space', 'paragraph', 'space', 'list', 'paragraph']);
+    });
+
+    it('finds the end of an item each time a lexer is reused', () => {
+      // Each document needs more lookahead than its own share
+      const src = '* a\n' + '  *\nb\n'.repeat(40) + '  - *\nafter';
+      const lexer = new Lexer();
+      for (let i = 0; i < 20; i++) {
+        lexer.tokens.length = 0;
+        assert.deepStrictEqual(types(lexer.lex(src)), ['list', 'paragraph']);
+      }
+    });
+
+    it('uses a custom fences rule to find the paragraph a lazy line continues', () => {
+      const tokenizer = new Tokenizer();
+      const lexer = new Lexer({ tokenizer });
+      const rules = tokenizer.rules;
+      tokenizer.rules = { ...rules, block: { ...rules.block, fences: /^(~~~)~\n/ } };
+      const tokens = lexer.lex('- - ```\n    *\nlazy line in the list');
+      assert.deepStrictEqual(tokens.map(token => token.type), ['list']);
+    });
+
+    it('restores the enclosing column if a nested list tokenizer throws', () => {
+      const lexer = new Lexer({ gfm: true });
+      const error = new Error('stop');
+      lexer.blockTokens = (src) => {
+        assert.strictEqual(lexer.state.lineColumn(src.length), 2);
+        assert.strictEqual(lexer.state.lineColumn('--\t| -'.length), -1);
+        throw error;
+      };
+      assert.throws(() => lexer.tokenizer.list('- 1.\tA | B\n--\t| -'), error);
+      assert.strictEqual(lexer.state.lineColumn, undefined);
+      assert.strictEqual(lexer.state.top, true);
+    });
+
+    it('restores the list column and block context when a quote tokenizer throws', () => {
+      const lexer = new Lexer({ gfm: true });
+      const error = new Error('stop');
+      lexer.state.top = false;
+      const parent = () => 2;
+      lexer.state.lineColumn = parent;
+      lexer.blockTokens = (src) => {
+        assert.strictEqual(lexer.state.lineColumn(src.length), 4);
+        assert.strictEqual(lexer.state.inBlockquote, true);
+        throw error;
+      };
+      assert.throws(() => lexer.tokenizer.blockquote('> 1.\tA | B\n>     -- | -'), error);
+      assert.strictEqual(lexer.state.lineColumn, parent);
+      assert.strictEqual(lexer.state.inBlockquote, false);
+      assert.strictEqual(lexer.state.top, false);
+    });
+
     it('unordered', () => {
       expectTokens({
         md: `
@@ -1675,6 +2106,102 @@ paragraph
         ],
       });
     });
+
+    it('keeps a trailing space at the end of input in raw', () => {
+      expectTokens({
+        md: '- item ',
+        tokens: [
+          {
+            type: 'list',
+            raw: '- item ',
+            ordered: false,
+            start: '',
+            loose: false,
+            items: [
+              {
+                type: 'list_item',
+                raw: '- item',
+                task: false,
+                loose: false,
+                text: 'item',
+                tokens: [
+                  {
+                    type: 'text',
+                    raw: 'item',
+                    text: 'item',
+                    tokens: [{ type: 'text', raw: 'item', text: 'item', escaped: false }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+    });
+
+    it('keeps a trailing tab at the end of input in raw', () => {
+      expectTokens({
+        md: '- item\t',
+        tokens: [
+          {
+            type: 'list',
+            raw: '- item\t',
+            ordered: false,
+            start: '',
+            loose: false,
+            items: [
+              {
+                type: 'list_item',
+                raw: '- item',
+                task: false,
+                loose: false,
+                text: 'item',
+                tokens: [
+                  {
+                    type: 'text',
+                    raw: 'item',
+                    text: 'item',
+                    tokens: [{ type: 'text', raw: 'item', text: 'item', escaped: false }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+    });
+
+    it('keeps a trailing space after an ordered item at the end of input in raw', () => {
+      expectTokens({
+        md: '1. item ',
+        tokens: [
+          {
+            type: 'list',
+            raw: '1. item ',
+            ordered: true,
+            start: 1,
+            loose: false,
+            items: [
+              {
+                type: 'list_item',
+                raw: '1. item',
+                task: false,
+                loose: false,
+                text: 'item',
+                tokens: [
+                  {
+                    type: 'text',
+                    raw: 'item',
+                    text: 'item',
+                    tokens: [{ type: 'text', raw: 'item', text: 'item', escaped: false }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+    });
   });
 
   describe('html', () => {
@@ -1728,6 +2255,21 @@ paragraph
             raw: 'next',
             text: 'next',
             tokens: [{ type: 'text', raw: 'next', text: 'next', escaped: false }],
+          },
+        ],
+      });
+    });
+
+    it('html with a trailing space at the end of input', () => {
+      expectTokens({
+        md: '<!-- comment -->\n ',
+        tokens: [
+          {
+            type: 'html',
+            raw: '<!-- comment -->\n ',
+            pre: false,
+            block: true,
+            text: '<!-- comment -->\n',
           },
         ],
       });
@@ -2341,6 +2883,48 @@ paragraph
             ],
           });
         });
+
+        it('url email domains retain raw escapes and unescape text and href', () => {
+          for (const [raw, text, href] of [
+            ['john@exa\\-mple.com', 'john@exa-mple.com', 'mailto:john@exa-mple.com'],
+            ['mailto:john@exa\\_mple.com', 'mailto:john@exa_mple.com', 'mailto:john@exa_mple.com'],
+            ['xmpp:john@example\\.com', 'xmpp:john@example.com', 'xmpp:john@example.com'],
+          ]) {
+            expectInlineTokens({
+              md: raw,
+              options: { gfm: true },
+              tokens: [
+                {
+                  type: 'link',
+                  raw,
+                  text,
+                  href,
+                  autolink: true,
+                  tokens: [{ type: 'text', raw: text, text }],
+                },
+              ],
+            });
+          }
+        });
+
+        it('preserves the escaped source of a mailto autolink in raw', () => {
+          const raw = 'mailto:john\\_doe@example.com';
+          const text = 'mailto:john_doe@example.com';
+          expectInlineTokens({
+            md: raw,
+            options: { gfm: true },
+            tokens: [
+              {
+                type: 'link',
+                raw,
+                text,
+                href: text,
+                autolink: true,
+                tokens: [{ type: 'text', raw: text, text }],
+              },
+            ],
+          });
+        });
       });
 
       it('text', () => {
@@ -2356,6 +2940,23 @@ paragraph
           ],
         });
       });
+    });
+  });
+
+  describe('link label escapes', () => {
+    it('should not treat an escaped backtick as a code span in a link label', () => {
+      const tokens = Lexer.lex('![a\\`b\\]c\\`d](/url)');
+      assert.strictEqual(tokens[0].tokens[0].text, 'a\\`b]c\\`d');
+    });
+
+    it('should keep escaped brackets inside a real code span in a link label', () => {
+      const tokens = Lexer.lex('[a`b\\]c`d](e)');
+      assert.strictEqual(tokens[0].tokens[0].text, 'a`b\\]c`d');
+    });
+
+    it('should not swallow escaped brackets after an unclosed multi-backtick run in a link label', () => {
+      const tokens = Lexer.lex('[``a\\]b`c](x)');
+      assert.strictEqual(tokens[0].tokens[0].text, '``a]b`c');
     });
   });
 
@@ -2379,6 +2980,262 @@ paragraph
       const tokensB = lexer.lex('Test');
 
       assert.deepEqual(tokensA, tokensB);
+    });
+  });
+
+  describe('inline tag closer hints', () => {
+    it('isolates closer hints across sequential, nested, and direct tokenizer calls', () => {
+      const tokenizer = new Tokenizer();
+      const m = new Marked({
+        tokenizer,
+        extensions: [{
+          name: 'customWrap',
+          level: 'inline',
+          start(src) {
+            return src.indexOf('{');
+          },
+          tokenizer(src) {
+            const match = /^\{([^}]*)\}/.exec(src);
+            if (!match) return;
+            // Calling tag() with a synthesized string while an outer pass has no `>`
+            const direct = this.lexer.tokenizer.tag('<!a >');
+            return {
+              type: 'customWrap',
+              raw: match[0],
+              text: direct ? direct.raw : '',
+              tokens: this.lexer.inlineTokens(match[1] === 'decl' ? '<!b >' : match[1]),
+            };
+          },
+          renderer(token) {
+            return `${token.text}${this.parser.parseInline(token.tokens)}`;
+          },
+        }],
+      });
+
+      assert.strictEqual(m.parseInline('<!a <!b {decl}'), '&lt;!a &lt;!b <!a ><!b >');
+      assert.strictEqual(m.parseInline('<!a '), '&lt;!a ');
+      assert.strictEqual(m.parseInline('<!a >'), '<!a >');
+
+      const lexer = new Lexer();
+      const token = lexer.tokenizer.link('[<!a <!b ](x)');
+      assert.strictEqual(token?.type, 'link');
+      assert.strictEqual(lexer.tokenizer.link('[<!a ](x)>'), undefined);
+    });
+
+    for (const rule of ['tag', 'autolink']) {
+      it(`masks custom ${rule} matches without a closing angle bracket`, () => {
+        const lexer = new Lexer({ gfm: false });
+        lexer.tokenizer.rules.inline = { ...lexer.tokenizer.rules.inline, [rule]: /^<(custom\*)/ };
+        const src = '*a <custom* <b*';
+        const [em] = lexer.inlineTokens(src);
+        assert.strictEqual(em.type, 'em');
+        assert.strictEqual(em.raw, src);
+      });
+    }
+
+    it('does not bypass custom rules.inline.tag overrides including in-place mutations', () => {
+      const lexer = new Lexer({ gfm: false, pedantic: false });
+      const originalTag = lexer.tokenizer.rules.inline.tag;
+      try {
+        lexer.tokenizer.rules.inline.tag = /^<CUSTOM[^\s]*/;
+        const tokens = lexer.inlineTokens('<CUSTOM text');
+        assert.strictEqual(tokens[0].type, 'html');
+        assert.strictEqual(tokens[0].raw, '<CUSTOM');
+        assert.strictEqual(lexer.tokenizer.link('[<CUSTOM](x)'), undefined);
+      } finally {
+        lexer.tokenizer.rules.inline.tag = originalTag;
+      }
+    });
+
+    it('does not bypass custom rules.block overrides including in-place mutations', () => {
+      const customHeading = /^(=+) (.*)(?:\n+|$)/;
+      const replaced = new Lexer({ gfm: false, pedantic: false });
+      replaced.tokenizer.rules.block = {
+        ...replaced.tokenizer.rules.block,
+        heading: customHeading,
+      };
+      const replacedTokens = replaced.lex('== Title');
+      assert.strictEqual(replacedTokens[0].type, 'heading');
+      assert.strictEqual(replacedTokens[0].raw, '== Title');
+
+      const mutated = new Lexer({ gfm: false, pedantic: false });
+      const originalHeading = mutated.tokenizer.rules.block.heading;
+      try {
+        mutated.tokenizer.rules.block.heading = customHeading;
+        const mutatedTokens = mutated.lex('== Title');
+        assert.strictEqual(mutatedTokens[0].type, 'heading');
+        assert.strictEqual(mutatedTokens[0].raw, '== Title');
+      } finally {
+        mutated.tokenizer.rules.block.heading = originalHeading;
+      }
+    });
+
+    it('does not bypass custom rules.inline.blockSkip overrides including in-place mutations', () => {
+      const customBlockSkip = /\{[^}]*\}/g;
+      const replaced = new Lexer({ gfm: false, pedantic: false });
+      replaced.tokenizer.rules.inline = {
+        ...replaced.tokenizer.rules.inline,
+        blockSkip: customBlockSkip,
+      };
+      const [replacedEm] = replaced.inlineTokens('*a {b*} c*');
+      assert.strictEqual(replacedEm.type, 'em');
+      assert.strictEqual(replacedEm.raw, '*a {b*} c*');
+
+      const mutated = new Lexer({ gfm: false, pedantic: false });
+      const originalBlockSkip = mutated.tokenizer.rules.inline.blockSkip;
+      try {
+        mutated.tokenizer.rules.inline.blockSkip = customBlockSkip;
+        const [mutatedEm] = mutated.inlineTokens('*a {b*} c*');
+        assert.strictEqual(mutatedEm.type, 'em');
+        assert.strictEqual(mutatedEm.raw, '*a {b*} c*');
+      } finally {
+        mutated.tokenizer.rules.inline.blockSkip = originalBlockSkip;
+      }
+    });
+
+    it('does not bypass custom rules.inline.anyPunctuationOutsideCode overrides including in-place mutations', () => {
+      const customEscapeMask = /()(!(\*))/g;
+      const replaced = new Lexer({ gfm: false, pedantic: false });
+      replaced.tokenizer.rules.inline = {
+        ...replaced.tokenizer.rules.inline,
+        anyPunctuationOutsideCode: customEscapeMask,
+      };
+      const [replacedEm] = replaced.inlineTokens('*a !* b*');
+      assert.strictEqual(replacedEm.type, 'em');
+      assert.strictEqual(replacedEm.raw, '*a !* b*');
+
+      const mutated = new Lexer({ gfm: false, pedantic: false });
+      const originalEscapeMask = mutated.tokenizer.rules.inline.anyPunctuationOutsideCode;
+      try {
+        mutated.tokenizer.rules.inline.anyPunctuationOutsideCode = customEscapeMask;
+        const [mutatedEm] = mutated.inlineTokens('*a !* b*');
+        assert.strictEqual(mutatedEm.type, 'em');
+        assert.strictEqual(mutatedEm.raw, '*a !* b*');
+      } finally {
+        mutated.tokenizer.rules.inline.anyPunctuationOutsideCode = originalEscapeMask;
+      }
+    });
+
+    it('does not bypass in-place mutations of rules.inline.anyPunctuationOutsideCode', () => {
+      const lexer = new Lexer({ gfm: false, pedantic: false });
+      const inlineRules = lexer.tokenizer.rules.inline;
+      const originalRule = inlineRules.anyPunctuationOutsideCode;
+      const src = '*a !* \\` b*';
+      assert.strictEqual(lexer.inlineTokens(src)[0].raw, '*a !*');
+      try {
+        // also mask `!*`, so that it cannot close the emphasis
+        inlineRules.anyPunctuationOutsideCode = /()(!(\*))/g;
+        const tokens = lexer.inlineTokens(src);
+        assert.strictEqual(tokens.length, 1);
+        assert.strictEqual(tokens[0].type, 'em');
+        assert.strictEqual(tokens[0].raw, src);
+      } finally {
+        inlineRules.anyPunctuationOutsideCode = originalRule;
+      }
+    });
+
+    it('does not bypass in-place mutations of rules.inline.code', () => {
+      const lexer = new Lexer({ gfm: false, pedantic: false });
+      const inlineRules = lexer.tokenizer.rules.inline;
+      const originalRule = inlineRules.code;
+      try {
+        // misses the first single backtick, but matches the second one
+        inlineRules.code = /^(`)(b)/;
+        const tokens = lexer.inlineTokens('\\` `a `b');
+        const codespans = tokens.filter(token => token.type === 'codespan');
+        assert.deepStrictEqual(codespans.map(token => token.raw), ['`b']);
+      } finally {
+        inlineRules.code = originalRule;
+      }
+    });
+
+    it('does not bypass in-place mutations of rules.inline.code in link labels', () => {
+      const lexer = new Lexer({ gfm: false, pedantic: false });
+      const inlineRules = lexer.tokenizer.rules.inline;
+      const originalRule = inlineRules.code;
+      try {
+        assert.strictEqual(lexer.inlineTokens('[``a\\]b`c](x)')[0].text, '``a]b`c');
+        inlineRules.code = /^`a\\]/;
+        assert.strictEqual(lexer.inlineTokens('[``a\\]b`c](x)')[0].text, '``a\\]b`c');
+
+        inlineRules.code = originalRule;
+        assert.strictEqual(lexer.tokenizer.link('[``<a title="foo`bar](x)">'), undefined);
+        inlineRules.code = /^`<a/;
+        assert.strictEqual(lexer.tokenizer.link('[``<a title="foo`bar](x)">')?.type, 'link');
+      } finally {
+        inlineRules.code = originalRule;
+      }
+    });
+
+    it('masks escaped backticks with custom rules.inline that only have the known rules', () => {
+      const lexer = new Lexer({ gfm: false, pedantic: false });
+      const { backtickRunOrEscape, ...inlineRules } = lexer.tokenizer.rules.inline;
+      assert.strictEqual(backtickRunOrEscape, undefined);
+      lexer.tokenizer.rules = { ...lexer.tokenizer.rules, inline: inlineRules };
+      const [em] = lexer.inlineTokens('*a \\` b*');
+      assert.strictEqual(em.type, 'em');
+      assert.strictEqual(em.raw, '*a \\` b*');
+    });
+
+    it('does not bypass post-import Tokenizer.prototype block overrides', () => {
+      const originalHeading = Tokenizer.prototype.heading;
+      try {
+        Tokenizer.prototype.heading = function(src) {
+          const cap = /^=([^\n]+)/.exec(src);
+          if (cap) {
+            return {
+              type: 'heading',
+              raw: cap[0],
+              depth: 1,
+              text: cap[1],
+              tokens: this.lexer.inline(cap[1]),
+            };
+          }
+        };
+        const tokens = new Lexer().lex('=Custom');
+        assert.strictEqual(tokens[0].type, 'heading');
+        assert.strictEqual(tokens[0].raw, '=Custom');
+      } finally {
+        Tokenizer.prototype.heading = originalHeading;
+      }
+    });
+
+    it('does not bypass post-import Tokenizer.prototype inline overrides', () => {
+      const originalEscape = Tokenizer.prototype.escape;
+      try {
+        Tokenizer.prototype.escape = function(src) {
+          const cap = /^@([a-z]+)/.exec(src);
+          if (cap) {
+            return {
+              type: 'escape',
+              raw: cap[0],
+              text: cap[1],
+            };
+          }
+        };
+        const tokens = new Lexer().inlineTokens('@custom');
+        assert.strictEqual(tokens.length, 1);
+        assert.strictEqual(tokens[0].type, 'escape');
+        assert.strictEqual(tokens[0].raw, '@custom');
+        assert.strictEqual(tokens[0].text, 'custom');
+      } finally {
+        Tokenizer.prototype.escape = originalEscape;
+      }
+    });
+
+    it('does not bypass in-place mutations of char-guarded rules.inline rules', () => {
+      const lexer = new Lexer({ gfm: false, pedantic: false });
+      const originalEmStrongLDelim = lexer.tokenizer.rules.inline.emStrongLDelim;
+      assert.strictEqual(lexer.inlineTokens('*** a*')[0].type, 'text');
+      try {
+        lexer.tokenizer.rules.inline.emStrongLDelim = /^\*(.)/;
+        const tokens = lexer.inlineTokens('*** a*');
+        assert.strictEqual(tokens.length, 1);
+        assert.strictEqual(tokens[0].type, 'em');
+        assert.strictEqual(tokens[0].raw, '*** a*');
+      } finally {
+        lexer.tokenizer.rules.inline.emStrongLDelim = originalEmStrongLDelim;
+      }
     });
   });
 

@@ -66,11 +66,11 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
   /**
    * Run callback for every token
    */
-  walkTokens(tokens: Token[] | TokensList, callback: (token: Token) => MaybePromise | MaybePromise[]) {
+  walkTokens(tokens: Token[] | TokensList, callback: (this: this, token: Token) => MaybePromise | MaybePromise[]) {
     return this.walkTokensWithExtensions(tokens, callback, this.defaults.extensions);
   }
 
-  private walkTokensWithExtensions(tokens: Token[] | TokensList, callback: (token: Token) => MaybePromise | MaybePromise[], extensions: MarkedOptions<ParserOutput, RendererOutput>['extensions']) {
+  private walkTokensWithExtensions(tokens: Token[] | TokensList, callback: (this: this, token: Token) => MaybePromise | MaybePromise[], extensions: MarkedOptions<ParserOutput, RendererOutput>['extensions']) {
     const values: MaybePromise[] = [];
     for (const token of tokens) {
       pushValues(values, callback.call(this, token));
