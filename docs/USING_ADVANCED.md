@@ -301,7 +301,7 @@ markedWorker.postMessage(markdownString);
 importScripts('path/to/marked.umd.js');
 
 onmessage = (e) => {
-  const markdownString = e.data
+  const markdownString = e.data;
   postMessage(marked.parse(markdownString));
 };
 ```
