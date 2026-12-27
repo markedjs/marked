@@ -111,7 +111,7 @@ function outputLink<ParserOutput = string, RendererOutput = string>(cap: string[
       return;
     }
     lexer.state.linkEmitted = true;
-  } else if (textHasLink && outerInLink && !lexer.options.pedantic) {
+  } else if (textHasLink && !lexer.options.pedantic) {
     // A link in the image description still counts against an enclosing link.
     lexer.state.linkEmitted = true;
   }

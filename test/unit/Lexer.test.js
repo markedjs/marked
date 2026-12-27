@@ -2211,6 +2211,14 @@ paragraph
         assert.strictEqual(tokens[3].href, '/next');
       });
 
+      it('keeps the enclosing link around an image with a linked description in pedantic mode', () => {
+        const [link] = Lexer.lexInline('[![[docs](/help)](/logo.png)](/home)', { pedantic: true });
+        assert.strictEqual(link.type, 'link');
+        assert.strictEqual(link.href, '/home');
+        assert.strictEqual(link.tokens[0].type, 'image');
+        assert.strictEqual(link.tokens[0].tokens[0].href, '/help');
+      });
+
       it('image', () => {
         expectInlineTokens({
           md: '![image](https://example.com/image.png)',
