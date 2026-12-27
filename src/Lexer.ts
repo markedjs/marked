@@ -143,14 +143,14 @@ function findHtmlEnd(src: string, start: number, candidate: string, tag: RegExp,
 }
 
 /**
- * Mask the backticks inside code spans, because blockSkip cannot match a code
- * span that holds a backtick run of another length. Html and link destinations
- * are skipped, as a backtick there does not open a code span. Escapes stay as
- * they are.
+ * Mask the backticks that do not delimit a code span, because blockSkip would
+ * pair them up wrongly: those inside a code span, escaped ones and runs without
+ * a closer. Html and link destinations are skipped, as a backtick there does not
+ * open a code span.
  */
 function maskInnerBackticks(src: string, link: RegExp, tag: RegExp, autolink: RegExp): string {
   const { codeSpanBoundary } = other;
-  const tagCloserFrame: TagCloserHintFrame = { src, currentSrc: src };
+  let tagCloserFrame: TagCloserHintFrame | undefined;
   const unclosed = new Set<number>();
   let openBrackets = 0;
   let masked = '';
@@ -162,7 +162,7 @@ function maskInnerBackticks(src: string, link: RegExp, tag: RegExp, autolink: Re
     const length = match[0].length;
     const char = match[0].charAt(0);
     if (char === '<') {
-      const end = findHtmlEnd(src, start, match[0], tag, autolink, tagCloserFrame);
+      const end = findHtmlEnd(src, start, match[0], tag, autolink, tagCloserFrame ??= { src, currentSrc: src });
       codeSpanBoundary.lastIndex = end === -1 ? start + 1 : end;
     } else if (char === '[') {
       openBrackets++;
@@ -171,10 +171,15 @@ function maskInnerBackticks(src: string, link: RegExp, tag: RegExp, autolink: Re
       // A custom rule may match less than the two characters added here.
       codeSpanBoundary.lastIndex = start + (destination && destination[0].length > 2 ? destination[0].length - 2 : 1);
       if (openBrackets > 0) openBrackets--;
-    } else if (char === '`' && !unclosed.has(length)) {
-      const closer = findCodeCloser(src, start + length, length);
+    } else if (match[0] === '\\`') {
+      masked += src.slice(last, start) + '\\+';
+      last = start + length;
+    } else if (char === '`') {
+      const closer = unclosed.has(length) ? -1 : findCodeCloser(src, start + length, length);
       if (closer === -1) {
         unclosed.add(length);
+        masked += src.slice(last, start) + '+'.repeat(length);
+        last = start + length;
       } else {
         masked += src.slice(last, start + length) + src.slice(start + length, closer).replaceAll('`', '+');
         last = closer;
@@ -690,7 +695,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const { link, blockSkip, tag, autolink, reflinkSearch } = this.tokenizer.rules.inline;
     // Same length as `text`, so positions fit both.
     const scan = text.includes('``') ? maskInnerBackticks(text, link, tag, autolink) : text;
-    const tagCloserFrame: TagCloserHintFrame = { src: text, currentSrc: text };
+    let tagCloserFrame: TagCloserHintFrame | undefined;
     let visible = '';
     let last = 0;
     let match: RegExpExecArray | null;
@@ -700,7 +705,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       const start = match.index + (match[2] ? match[2].length : 0);
       if (text.charAt(start) === '<') {
         // As in #maskBlocks, only real tags and autolinks hide brackets.
-        const end = findHtmlEnd(text, start, match[0], tag, autolink, tagCloserFrame);
+        const end = findHtmlEnd(text, start, match[0], tag, autolink, tagCloserFrame ??= { src: text, currentSrc: text });
         if (end === -1) {
           blockSkip.lastIndex = start + 1;
           continue;
@@ -712,7 +717,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           blockSkip.lastIndex = start + 1;
           continue;
         }
-        if (text.charAt(start - 1) !== '!') {
+        // An escaped `!` is text, so a link follows it and not an image.
+        if (text.charAt(start - 1) !== '!' || isEscaped(text, start - 1)) {
           blockSkip.lastIndex = 0;
           return true;
         }
@@ -737,8 +743,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     if (last) {
       text = visible + text.slice(last);
       // With the brackets in code and html gone, a `]` left without an opener
-      // closes the bracket before this text, so the text is no link text.
-      if (findClosingBracket(text, '[]') >= 0) return true;
+      // closes the bracket before this text, and a `[` left without a closer
+      // takes the `]` after it. Either way the text is no link text.
+      if (findClosingBracket(text, '[]') !== -1) return true;
     }
 
     // Any reference that resolves counts, even one whose text holds a link:

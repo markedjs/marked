@@ -100,6 +100,22 @@ _See ![icon_ [inner][]][icon] here._
 
 *a [`[`code`]` b*][outer] c*
 
+*a [\![x](/in) b*][outer] c*
+
+*a [\![x](/in) `[inner]` b*][outer] c*
+
+*a [\![x](/in "[inner]") b*][outer] c*
+
+*a [\![x](/in "`") ``[inner]`` ` b*][outer] c*
+
+*a [\\![x](/in) `[inner]` b*][outer] c*
+
+*a [`[`\``]` b*][outer] c*
+
+*a [`[inner]\`` b*][outer] c*
+
+*a [b* [`]`\` b*][outer] c*
+
 *See [missing*][] here.*
 
 [guide*]: /guide
