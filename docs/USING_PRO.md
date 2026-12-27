@@ -317,7 +317,7 @@ Hooks are methods that hook into some part of marked. The following hooks are av
 | `preprocess(markdown: string): string` | Process markdown before sending it to marked. |
 | `postprocess(html: string): string` | Process html after marked has finished parsing. |
 | `processAllTokens(tokens: Token[]): Token[]` | Process all tokens before walk tokens. |
-| `emStrongMask(src: string): string` | Mask part of the content that should not be interpreted as Markdown em/strong delimiters. |
+| `emStrongMask(src: string): string` | Mask part of the content that should not be interpreted as Markdown em/strong delimiters. This hook must return a string synchronously even when `async: true`. |
 | `provideLexer(block?: boolean): (src: string, options?: MarkedOptions) => Token[]` | Provide the function that tokenizes Markdown. |
 | `provideParser(block?: boolean): (tokens: Token[], options?: MarkedOptions) => ParserOutput` | Provide the function that parses tokens. |
 

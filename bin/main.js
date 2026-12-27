@@ -7,7 +7,7 @@
  */
 
 import { promises } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
@@ -203,7 +203,8 @@ export async function main(nodeProcess) {
     }
 
     function resolveFile(file) {
-      return resolve(file.replace(/^~/, homedir));
+      const homeRelative = file === '~' || file.startsWith('~/') || file.startsWith('~' + sep);
+      return resolve(homeRelative ? homedir() + file.slice(1) : file);
     }
 
     function fileExists(file) {
@@ -236,13 +237,13 @@ export async function main(nodeProcess) {
       }
     }
 
+    if (config && !await fileExists(config)) {
+      throw Error(`Cannot load config file '${config}'`);
+    }
+
     const data = await getData();
 
     if (config) {
-      if (!await fileExists(config)) {
-        throw Error(`Cannot load config file '${config}'`);
-      }
-
       await runConfig(config);
     } else {
       const defaultConfig = [

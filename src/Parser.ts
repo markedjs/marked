@@ -42,13 +42,13 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
    */
   parse(tokens: Token[]): ParserOutput {
     this.renderer.parser = this;
+    const rendererExt = this.options.extensions?.renderers;
     let out = '';
 
     for (let i = 0; i < tokens.length; i++) {
       const anyToken = tokens[i];
 
       // Run any renderer extensions
-      const rendererExt = this.options.extensions?.renderers;
       if (rendererExt && Object.hasOwn(rendererExt, anyToken.type) && rendererExt[anyToken.type]) {
         const genericToken = anyToken as Tokens.Generic;
         const ret = rendererExt[genericToken.type].call({ parser: this }, genericToken);
@@ -130,13 +130,13 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
    */
   parseInline(tokens: Token[], renderer: _Renderer<ParserOutput, RendererOutput> | _TextRenderer<RendererOutput> = this.renderer): ParserOutput {
     renderer.parser = this;
+    const rendererExt = this.options.extensions?.renderers;
     let out = '';
 
     for (let i = 0; i < tokens.length; i++) {
       const anyToken = tokens[i];
 
       // Run any renderer extensions
-      const rendererExt = this.options.extensions?.renderers;
       if (rendererExt && Object.hasOwn(rendererExt, anyToken.type) && rendererExt[anyToken.type]) {
         const ret = rendererExt[anyToken.type].call({ parser: this }, anyToken);
         if (ret !== false || !['escape', 'html', 'link', 'image', 'checkbox', 'strong', 'em', 'codespan', 'br', 'del', 'text'].includes(anyToken.type)) {
