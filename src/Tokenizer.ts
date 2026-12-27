@@ -210,6 +210,22 @@ function trackFence(fence: string, line: string, { other }: Rules) {
   return other.blockquoteFenceOpen.exec(line)?.[1] ?? '';
 }
 
+// Whether the last block of a list item, or of the last item of a list ending it, is a code fence that is never closed
+function endsInOpenFence(tokens: Token[], other: Rules['other']): boolean {
+  let last = tokens.at(-1);
+  // The blank lines after a nested list are not part of its raw
+  if (last?.type === 'space') last = tokens.at(-2);
+  if (last?.type === 'list') {
+    return endsInOpenFence((last as Tokens.List).items.at(-1)?.tokens ?? [], other);
+  }
+  if (last?.type !== 'code') return false;
+  const open = other.blockquoteFenceOpen.exec(firstLine(last.raw))?.[1];
+  if (!open) return false;
+  const raw = trimTrailingSpaceTabNewline(last.raw);
+  const lastLine = raw.lastIndexOf('\n') + 1;
+  return !lastLine || !closesFence(raw.slice(lastLine), open, other);
+}
+
 // List item contents are lexed with leading tabs expanded to spaces, which
 // shrinks a tab that is fenced code content to the spaces past the item
 // indent. The item's raw source keeps continuation lines verbatim, line for
@@ -736,7 +752,6 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         : pedantic ? '[*+-]' : '\\' + bull);
       const { lineColumn, top, ahead: outerAhead } = state as LookaheadState;
       const itemIndents: _Lexer['state']['lineColumn'][] = [];
-      let endsWithBlankLine = false;
       // Fenced code tabs can be restored from each item's raw source (see
       // restoreFenceTabs), but never over a custom fences tokenizer or
       // block extension, whose code text is its own. Only the item indents
@@ -1046,12 +1061,6 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         // Slice the consumed part of the item, preserving its original tabs.
         const raw = itemSrc.slice(0, itemSrc.length - src.length);
 
-        if (!list.loose) {
-          // If the previous item ended with a blank line, the list is loose
-          list.loose = endsWithBlankLine;
-          endsWithBlankLine = other.doubleBlankLine.test(raw);
-        }
-
         // The last item can lose trailing whitespace before child tokenization.
         // Resolve offsets against its final text, including repeated identical rows.
         if (lazyRows || endedByRow || (tables && hasTabbedTable(itemContents, other))) {
@@ -1114,6 +1123,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         }
 
         if (!list.loose) {
+          // A blank line after an item makes the list loose, unless it is code of a fence the item leaves open.
+          // The last item was trimmed above, so it never ends with one
+          list.loose = other.doubleBlankLine.test(item.raw) && !endsInOpenFence(item.tokens, other);
           for (const token of item.tokens) {
             if (token.type === 'space' && other.anyLine.test(token.raw)) {
               list.loose = true;
