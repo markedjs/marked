@@ -178,6 +178,46 @@ describe('Lexer', () => {
         ],
       });
     });
+
+    it('keeps literal ampersands in fence info without numeric references', () => {
+      for (const [info, expected] of [
+        ['js\\!&#foo', 'js!&#foo'],
+        ['js\\!a&b&#foo', 'js!a&b&#foo'],
+        ['js\\&#foo', 'js&#foo'],
+      ]) {
+        assert.strictEqual(Lexer.lex(`~~~${info}`)[0].lang, expected, info);
+      }
+    });
+
+    it('prevents decoding numeric references formed by unescaping fence info', () => {
+      for (const [info, expected] of [
+        ['js&\\#32;pretty', 'js&amp;#32;pretty'],
+        ['js\\&\\#32;pretty', 'js&amp;#32;pretty'],
+        ['js&\\#x20;pretty', 'js&amp;#x20;pretty'],
+        ['js&#32\\;pretty', 'js&amp;#32;pretty'],
+      ]) {
+        assert.strictEqual(Lexer.lex(`~~~${info}`)[0].lang, expected, info);
+      }
+    });
+
+    it('honors replaced and in-place anyPunctuation overrides in fence info', () => {
+      const md = '~~~js\\a&#32;meta\\!';
+      const custom = /\\(a)/g;
+      const expected = 'jsa&#32;meta\\!';
+      const replaced = new Lexer({ gfm: false });
+      replaced.tokenizer.rules.inline = { ...replaced.tokenizer.rules.inline, anyPunctuation: custom };
+      assert.strictEqual(replaced.lex(md)[0].lang, expected);
+
+      const mutated = new Lexer({ gfm: false });
+      const { inline } = mutated.tokenizer.rules;
+      const original = inline.anyPunctuation;
+      try {
+        inline.anyPunctuation = custom;
+        assert.strictEqual(mutated.lex(md)[0].lang, expected);
+      } finally {
+        inline.anyPunctuation = original;
+      }
+    });
   });
 
   describe('headings', () => {

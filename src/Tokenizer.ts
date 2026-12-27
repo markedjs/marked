@@ -26,7 +26,7 @@ import type { Links, Tokens, Token } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
 // Snapshot the built-in regex instances so in-place mutations of `rules.inline`
-// in CommonMark mode (which aliases `inline.normal`) bypass the closer guards.
+// in CommonMark mode (which aliases `inline.normal`) bypass the closer and unescape fast paths.
 export const defaultInlineTag = inline.normal.tag;
 export const defaultInlineAutolink = inline.normal.autolink;
 export const defaultInlineCode = inline.normal.code;
@@ -122,6 +122,23 @@ function outputLink<ParserOutput = string, RendererOutput = string>(cap: string[
     text,
     tokens,
   };
+}
+
+function decodeFenceInfo(lang: string, numericCharacterReference: RegExp) {
+  if (!numericCharacterReference.test(lang)) {
+    const unescaped = lang.replace(defaultInlineAnyPunctuation, '$1');
+    // Unescaping can form a reference that must stay literal, e.g. &\#32;.
+    if (!lang.includes('\\') || !numericCharacterReference.test(unescaped)) {
+      return unescaped;
+    }
+  }
+
+  // Decode both forms once. An escaped '&' cannot open a reference,
+  // and a backslash from a reference cannot escape the next character.
+  if (lang.includes('\\')) {
+    lang = lang.replace(defaultInlineAnyPunctuation, (_, ch: string) => `&#${ch.charCodeAt(0)};`);
+  }
+  return decodeNumericCharacterReferences(lang);
 }
 
 function indentCodeCompensation(raw: string, text: string, rules: Rules, canExpandTabs: boolean) {
@@ -417,13 +434,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         while (start < end && (lang[start] === ' ' || lang[start] === '\t')) start++;
         while (end > start && (lang[end - 1] === ' ' || lang[end - 1] === '\t')) end--;
         lang = lang.slice(start, end);
-        if (lang.includes('&#') && this.rules.inline.anyPunctuation === defaultInlineAnyPunctuation) {
-          // Decode both forms once. An escaped '&' cannot open a reference,
-          // and a backslash from a reference cannot escape the next character.
-          if (lang.includes('\\')) {
-            lang = lang.replace(defaultInlineAnyPunctuation, (_, ch: string) => `&#${ch.charCodeAt(0)};`);
-          }
-          lang = decodeNumericCharacterReferences(lang);
+        if (lang.includes('&') && this.rules.inline.anyPunctuation === defaultInlineAnyPunctuation) {
+          lang = decodeFenceInfo(lang, this.rules.other.numericCharacterReference);
         } else {
           lang = lang.replace(this.rules.inline.anyPunctuation, '$1');
         }
