@@ -796,6 +796,20 @@ describe('demo', () => {
       assert.deepEqual({ ...readmeDefaults.defaults }, {});
     });
 
+    it('returns an empty preview without contacting GitHub when all text is deleted', async() => {
+      let requests = 0;
+      const worker = loadWorker(async() => {
+        requests++;
+        throw new Error('Offline');
+      });
+
+      for (const version of ['gfm-comment', 'gfm-readme']) {
+        const result = await worker.send({ id: 1, task: 'parse', version, markdown: '' });
+        assert.equal(result.parsed, '');
+      }
+      assert.equal(requests, 0);
+    });
+
     it('sends the right mode and keeps separate caches for gfm-comment and gfm-readme', async() => {
       const calls = [];
       const worker = loadWorker(async(url, init) => {
