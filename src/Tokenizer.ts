@@ -1436,7 +1436,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const runPrevChar = [...maskedSrc.slice(Math.max(0, runStart - 2), runStart)].at(-1) ?? '';
     // The other delimiter character counts as punctuation here (`_**a*`, `*_#_`)
     const runPrevPunct = runPrevChar === '*' || runPrevChar === '_' || this.rules.inline.punctuation.test(runPrevChar);
-    if (runStart < srcStart) {
+    // The lexer leaves prevChar unchanged after a literal `_`
+    if (runStart < srcStart || (delimChar === '*' && runPrevChar === '_' && !this.options.pedantic)) {
       prevChar = runPrevChar;
     }
     const prevPunct = runStart < srcStart
