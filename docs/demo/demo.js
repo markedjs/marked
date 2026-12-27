@@ -559,6 +559,7 @@ async function messageWorker(message) {
     try {
       worker = new Worker('worker.js');
     } catch(err) {
+      scrollBeforeWarning = undefined;
       showWorkerError('Failed to start the Worker. Try opening the demo in its own tab.');
       throw err;
     }
