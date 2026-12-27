@@ -50,6 +50,10 @@ export function decodeNumericCharacterReferences(text: string) {
 }
 
 export function cleanUrl(href: string) {
+  // encodeURI keeps these characters, and the %25 it makes from % is decoded back.
+  if (other.unchangedUrl.test(href)) {
+    return href;
+  }
   try {
     href = encodeURI(href).replace(other.percentDecode, '%');
   } catch {
@@ -59,13 +63,18 @@ export function cleanUrl(href: string) {
 }
 
 function splitEscapedCells(tableRow: string) {
-  // Only pipes preceded by an even number of backslashes separate cells.
-  const row = tableRow.replace(other.findPipe, (match, offset, str) => {
-    let start = offset;
-    while (str[start - 1] === '\\') start--;
-    return (offset - start) % 2 ? '|' : ' |';
-  });
-  return row.split(other.splitPipe);
+  const cells: string[] = [];
+  let start = 0;
+  for (let i = tableRow.indexOf('|'); i !== -1; i = tableRow.indexOf('|', i + 1)) {
+    // An odd run of backslashes escapes the pipe.
+    let j = i;
+    while (j > start && tableRow[j - 1] === '\\') j--;
+    if ((i - j) % 2) continue;
+    cells.push(tableRow.slice(start, i));
+    start = i + 1;
+  }
+  cells.push(tableRow.slice(start));
+  return cells;
 }
 
 export function splitCells(tableRow: string, count?: number) {

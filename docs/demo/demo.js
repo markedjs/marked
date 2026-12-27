@@ -23,6 +23,7 @@ let lastInput = null;
 let inputDirty = true;
 let activeDefaultsId = 0;
 let $activeOutputElem = null;
+let scrollBeforeWarning;
 let latestVersion = 'master';
 let releaseListStatus = '';
 const search = searchToObject();
@@ -322,6 +323,7 @@ function handleVersionChange() {
 }
 
 function handleClearClick() {
+  scrollBeforeWarning = undefined;
   $markdownElem.value = '';
   $markedVerElem.value = latestVersion;
   clearTimeout(debounceInputDirty);
@@ -336,6 +338,7 @@ function handleInputChange() {
 }
 
 function handleOutputChange() {
+  scrollBeforeWarning = undefined;
   $activeOutputElem = handleChange($panes, $outputTypeElem.value);
   updateLink();
 }
@@ -406,33 +409,27 @@ function searchToObject() {
   return obj;
 }
 
-function getScrollSize() {
-  if (!$activeOutputElem) {
-    return 0;
-  }
-
-  const e = $activeOutputElem;
-
-  return e.scrollHeight - e.clientHeight;
+function getScrollElement() {
+  // The preview scrolls inside the iframe.
+  return $activeOutputElem?.id === 'preview'
+    ? $previewIframe.contentDocument?.body
+    : $activeOutputElem;
 }
 
 function getScrollPercent() {
-  if (!$activeOutputElem) {
-    return 1;
-  }
-
-  const size = getScrollSize();
-
-  if (size <= 0) {
+  const elem = getScrollElement();
+  if (!elem) {
     return 0;
   }
 
-  return $activeOutputElem.scrollTop / size;
+  const size = elem.scrollHeight - elem.clientHeight;
+  return size > 0 ? elem.scrollTop / size : 0;
 }
 
 function setScrollPercent(percent) {
-  if ($activeOutputElem) {
-    $activeOutputElem.scrollTop = percent * getScrollSize();
+  const elem = getScrollElement();
+  if (elem) {
+    elem.scrollTop = percent * (elem.scrollHeight - elem.clientHeight);
   }
 }
 
@@ -562,6 +559,7 @@ async function messageWorker(message) {
     try {
       worker = new Worker('worker.js');
     } catch(err) {
+      scrollBeforeWarning = undefined;
       showWorkerError('Failed to start the Worker. Try opening the demo in its own tab.');
       throw err;
     }
@@ -596,7 +594,8 @@ async function messageWorker(message) {
             $htmlElem.classList.remove('error');
             $lexerElem.classList.remove('error');
           }
-          const scrollPercent = getScrollPercent();
+          const scrollPercent = scrollBeforeWarning ?? getScrollPercent();
+          scrollBeforeWarning = undefined;
           setParsed(e.data.parsed, e.data.lexed, e.data.error);
           setScrollPercent(scrollPercent);
           setResponseTime(e.data.time);
@@ -617,6 +616,7 @@ async function messageWorker(message) {
       }
       const error = (err?.message || 'There was an error in the Worker').replace(/^Uncaught Error: /, '');
       stopWorker(new Error(error));
+      scrollBeforeWarning = undefined;
       showWorkerError(error);
     };
   }
@@ -641,6 +641,8 @@ async function messageWorker(message) {
 function workerTimeout(seconds) {
   markedWorker.timeout = setTimeout(() => {
     seconds++;
+    // The first warning replaces the output and scrolls it to the top.
+    scrollBeforeWarning ??= getScrollPercent();
     showWorkerError(
       'Marked has taken longer than '
         + seconds
