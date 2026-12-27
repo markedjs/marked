@@ -1784,6 +1784,19 @@ br
       assert.strictEqual(await marked.parseInline('before'), 'BEFORE');
     });
 
+    it('should keep results separate when a callback starts another walk', () => {
+      let inner;
+      const outer = marked.walkTokens(marked.lexer('**outer**'), (token) => {
+        if (token.type === 'strong') {
+          inner = marked.walkTokens(marked.lexer('# inner'), child => child.type);
+        }
+        return token.type;
+      });
+
+      assert.deepStrictEqual(outer, ['paragraph', 'strong', 'text']);
+      assert.deepStrictEqual(inner, ['heading', 'text']);
+    });
+
     it('should copy returned arrays by index like concat', async() => {
       const tokens = marked.lexer('before');
       const pending = timeout().then(() => {
