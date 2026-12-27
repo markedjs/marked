@@ -209,7 +209,7 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
     const parsedText = autolink
       ? escapeHtmlEntities(text, true)
       : this.parser.parseInline(tokens) as string;
-    const cleanHref = cleanUrl(href);
+    const cleanHref = cleanUrl(href, !this.options.gfm && !this.options.pedantic);
     if (cleanHref === null) {
       return parsedText as RendererOutput;
     }
@@ -226,7 +226,7 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
     if (tokens) {
       text = this.parser.parseInline(imageTextTokens(tokens), this.parser.textRenderer) as string;
     }
-    const cleanHref = cleanUrl(href);
+    const cleanHref = cleanUrl(href, !this.options.gfm && !this.options.pedantic);
     if (cleanHref === null) {
       return escapeHtmlEntities(text) as RendererOutput;
     }

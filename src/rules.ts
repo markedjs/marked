@@ -122,6 +122,7 @@ const _other = {
   caret,
   percentDecode: /%25/g,
   unchangedUrl: /^[\w\-.!~*'();/?:@&=+$,#%]*$/,
+  percentDecodeHex: /%25(?=[0-9a-fA-F]{2})/g,
   // Custom table tokenizers can still use these rules to split table rows.
   findPipe: /\|/g,
   splitPipe: / \|/,

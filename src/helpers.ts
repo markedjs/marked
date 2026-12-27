@@ -49,13 +49,18 @@ export function decodeNumericCharacterReferences(text: string) {
   });
 }
 
-export function cleanUrl(href: string) {
-  // encodeURI keeps these characters, and the %25 it makes from % is decoded back.
-  if (other.unchangedUrl.test(href)) {
+export function cleanUrl(href: string, encodeBarePercent = false) {
+  // encodeURI keeps these characters, and the %25 it makes from % is decoded back
+  // unless bare % characters must stay encoded (CommonMark).
+  if ((!encodeBarePercent || !href.includes('%')) && other.unchangedUrl.test(href)) {
     return href;
   }
   try {
-    href = encodeURI(href).replace(/%25([0-9a-fA-F]{2})/g, '%$1');
+    const hasPercent = href.includes('%');
+    href = encodeURI(href);
+    if (hasPercent) {
+      href = href.replace(encodeBarePercent ? other.percentDecodeHex : other.percentDecode, '%');
+    }
   } catch {
     return null;
   }
