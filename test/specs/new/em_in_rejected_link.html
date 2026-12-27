@@ -9,3 +9,19 @@
 <p><em>foo <a href="/url">ref*</a>(bar baz) qux</em></p>
 <p><em>foo <a href="/url">bar [baz*](qux quux)</a> foo</em></p>
 <p><em>foo <a href="/url">a [b](c d) [e*](f g)</a> bar</em></p>
+<p><em>x <a href="/u">a <code>code</code> [e*](f g)</a> y</em></p>
+<p><em>x <a href="/u">a <b>b</b> [e*](f g)</a> y</em></p>
+<p><em>x <a href="/u">a <img src="/i" alt="img"> [e*](f g)</a> y</em></p>
+<p><em>x <img src="/u" alt="a b [e*](f g)"> y</em></p>
+<p><del>x <a href="/u">a <code>code</code> [e~~](f g)</a> y</del></p>
+<p><em>x <a href="/u">a <code>]</code> [e*](f g)</a> y</em></p>
+<p><em>x <a href="/u">a [b] [e*](f g)</a> y</em></p>
+<p><em>x <a href="/u">a [b [c]] [e*](f g)</a> y</em></p>
+<p><em>x <a href="/u">a [b [e*](f g)] c</a> y</em></p>
+<p><em>x <img src="/u" alt="a r [e*](f g)"> y</em></p>
+<p><em>x <a href="/u">a <img src="/u2" alt="r"> [e*](f g)</a> y</em></p>
+<p><a href="foo(bar(baz))">a</a> [<strong>Required</strong>](must be set)</p>
+<p><a href="foo(bar">a</a> [<strong>Required</strong>](must be set)</p>
+<p><a href="/url" title="a(b">a</a> [<strong>Required</strong>](must be set)</p>
+<p><em>x <a href="/url" title="a(b">a</a> [c</em>](d e) y*</p>
+<p><em>x <a href="/url" title="( [c*](d e)">a</a> y</em></p>

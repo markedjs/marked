@@ -2724,6 +2724,45 @@ paragraph
     });
   });
 
+  describe('link masking', () => {
+    it('masks brackets that only a custom link tokenizer or blockSkip accepts', () => {
+      const customLink = new Lexer({ gfm: false, pedantic: false });
+      customLink.tokenizer.link = src => {
+        const cap = /^\[([^\]]*)\]\(([^)]*)\)/.exec(src);
+        return cap ? { type: 'link', raw: cap[0], href: cap[2], title: null, text: cap[1], tokens: [] } : undefined;
+      };
+      const [linkEm] = customLink.inlineTokens('*a [b](my *file.md) c*');
+      assert.strictEqual(linkEm.type, 'em');
+      assert.strictEqual(linkEm.raw, '*a [b](my *file.md) c*');
+
+      const customMask = new Lexer({ gfm: false, pedantic: false });
+      customMask.tokenizer.rules.inline = {
+        ...customMask.tokenizer.rules.inline,
+        blockSkip: /\[\[[^\]]*\]\]/g,
+      };
+      const [maskEm] = customMask.inlineTokens('*a [[b*]] c*');
+      assert.strictEqual(maskEm.type, 'em');
+      assert.strictEqual(maskEm.raw, '*a [[b*]] c*');
+    });
+
+    it('masks labels that only a custom reflink tokenizer accepts', () => {
+      const lexer = new Lexer({ gfm: false, pedantic: false });
+      lexer.tokenizer.reflink = src => {
+        const cap = /^\[(custom[^\]]*)\]/.exec(src);
+        return cap ? { type: 'link', raw: cap[0], href: '/custom', title: null, text: cap[1], tokens: [] } : undefined;
+      };
+      const [em] = lexer.inlineTokens('*a [custom*](bar baz) b*');
+      assert.strictEqual(em.type, 'em');
+      assert.strictEqual(em.raw, '*a [custom*](bar baz) b*');
+    });
+
+    // Markdown.pl makes this a link, which marked does not support yet.
+    it('keeps link destinations with a newline masked in pedantic mode', () => {
+      const tokens = new Lexer({ gfm: false, pedantic: true }).inlineTokens('[*foo*](bar\nbaz)');
+      assert.ok(tokens.every(token => token.type === 'text'));
+    });
+  });
+
   describe('inline tag closer hints', () => {
     it('isolates closer hints across sequential, nested, and direct tokenizer calls', () => {
       const tokenizer = new Tokenizer();
@@ -2832,26 +2871,6 @@ paragraph
       } finally {
         mutated.tokenizer.rules.inline.blockSkip = originalBlockSkip;
       }
-    });
-
-    it('masks brackets that only a custom link tokenizer or blockSkip accepts', () => {
-      const customLink = new Lexer({ gfm: false, pedantic: false });
-      customLink.tokenizer.link = src => {
-        const cap = /^\[([^\]]*)\]\(([^)]*)\)/.exec(src);
-        return cap ? { type: 'link', raw: cap[0], href: cap[2], title: null, text: cap[1], tokens: [] } : undefined;
-      };
-      const [linkEm] = customLink.inlineTokens('*a [b](my *file.md) c*');
-      assert.strictEqual(linkEm.type, 'em');
-      assert.strictEqual(linkEm.raw, '*a [b](my *file.md) c*');
-
-      const customMask = new Lexer({ gfm: false, pedantic: false });
-      customMask.tokenizer.rules.inline = {
-        ...customMask.tokenizer.rules.inline,
-        blockSkip: /\[\[[^\]]*\]\]/g,
-      };
-      const [maskEm] = customMask.inlineTokens('*a [[b*]] c*');
-      assert.strictEqual(maskEm.type, 'em');
-      assert.strictEqual(maskEm.raw, '*a [[b*]] c*');
     });
 
     it('does not bypass custom rules.inline.anyPunctuationOutsideCode overrides including in-place mutations', () => {

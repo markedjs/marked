@@ -20,4 +20,38 @@ f[0](**x** or _y_)
 
 *foo [a [b](c d) [e*](f g)](/url) bar*
 
+*x [a `code` [e*](f g)](/u) y*
+
+*x [a <b>b</b> [e*](f g)](/u) y*
+
+*x [a ![img](/i) [e*](f g)](/u) y*
+
+*x ![a [b](c) [e*](f g)](/u) y*
+
+~~x [a `code` [e~~](f g)](/u) y~~
+
+*x [a `]` [e*](f g)](/u) y*
+
+*x [a [b] [e*](f g)](/u) y*
+
+*x [a [b [c]] [e*](f g)](/u) y*
+
+*x [a [b [e*](f g)] c](/u) y*
+
+*x ![a [r] [e*](f g)](/u) y*
+
+*x [a ![r] [e*](f g)](/u) y*
+
+[a](foo(bar(baz))) [**Required**](must be set)
+
+[a](<foo(bar>) [**Required**](must be set)
+
+[a](/url "a(b") [**Required**](must be set)
+
+*x [a](/url "a(b") [c*](d e) y*
+
+*x [a](/url "( [c*](d e)") y*
+
 [ref*]: /url
+
+[r]: /u2
