@@ -323,6 +323,33 @@ lheading 2
       });
     });
 
+    it('should keep Unicode whitespace around heading text and its hashes', () => {
+      expectTokens({
+        md: '### \u3000foo #\u3000',
+        tokens: [{
+          type: 'heading',
+          raw: '### \u3000foo #\u3000',
+          depth: 3,
+          text: '\u3000foo #\u3000',
+          tokens: [{ type: 'text', raw: '\u3000foo #\u3000', text: '\u3000foo #\u3000', escaped: false }],
+        }],
+      });
+    });
+
+    it('should trim Unicode whitespace in pedantic headings', () => {
+      expectTokens({
+        md: '### #\u00a0',
+        options: { pedantic: true },
+        tokens: [{
+          type: 'heading',
+          raw: '### #\u00a0',
+          depth: 3,
+          text: '',
+          tokens: [],
+        }],
+      });
+    });
+
     it('should not strip trailing hashes without preceding space', () => {
       expectTokens({
         md: '## heading##',
