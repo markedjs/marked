@@ -569,6 +569,7 @@ describe('demo', () => {
       elements['#outputType'].change();
       const parsed = 'b'.repeat(900);
       worker.reply({ parsed });
+      assert.deepEqual(panes.filter(pane => pane.style.display === ''), [html]);
       assert.equal(elements['#html'].value, parsed);
       assert.equal(html.scrollTop, 0);
     });
