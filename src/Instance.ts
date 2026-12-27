@@ -427,7 +427,9 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
   #onError(silent: boolean, async: boolean) {
     return (error: unknown): string | Promise<string> => {
       const e = error instanceof Error ? error : new Error(String(error));
-      const message = e.message + '\nPlease report this to https://github.com/markedjs/marked.';
+      const reportMessage = '\nPlease report this to https://github.com/markedjs/marked.';
+      const originalMessage = String(e.message);
+      const message = originalMessage.endsWith(reportMessage) ? originalMessage : originalMessage + reportMessage;
 
       if (silent) {
         const msg = '<p>An error occurred:</p><pre>'
