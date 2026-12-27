@@ -44,7 +44,7 @@ try {
 
 // A delimiter row starting with a single dash and whitespace is a list item.
 const gfmTableDelimiter = /(?!-[ \t])(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?/;
-const gfmTableHeader = edit(/^ *([^\n ].*)\n {0,3}(delimiter)/)
+const gfmTableHeader = edit(/^ *([^\n ][^\n]*)\n {0,3}(delimiter)/)
   .replace('delimiter', gfmTableDelimiter)
   .getRegex();
 
@@ -52,6 +52,7 @@ const gfmTaskMarker = /\[[\t\fxX\p{Z}]\]/u;
 
 const _other = {
   codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm,
+  codeTrailingBlankLine: /\n[ \t]+$/,
   listInterruptsParagraph: /^ {0,3}(?:[*+-]|0{0,8}1[.)])[ \t]+[^ \t\n]/,
   indentCodeCompensation: /^( {1,3})(?:`{3}|~{3})/,
   beginningSpace: /^[ \t]{1,3}/,
@@ -82,6 +83,8 @@ const _other = {
   blockquoteFenceClose: /^ {0,3}(`{3,}|~{3,})[ \t]*$/,
   blockquoteListItemStart: /^ {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)/,
   nestedBlockMarker: /^ {0,3}(?:(?:[*+-]|\d{1,9}[.)])(?: |$)|> ?)/,
+  // matches every line of only list item and blockquote markers, and some paragraph text like `1.2.`
+  onlyMarkers: /^[-*+>\d.) \t]*[-*+>.)][ \t]*$/,
   listSetextUnderline: /^ {0,3}(?:=+|-+)[ \t]*$/,
   setextContinuationIndent: /\n[ \t]+/g,
   listReplaceNesting: /^ {1,4}(?=( {4})*[^ ])/g,
@@ -118,6 +121,8 @@ const _other = {
   escapeReplaceNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g,
   caret,
   percentDecode: /%25/g,
+  unchangedUrl: /^[\w\-.!~*'();/?:@&=+$,#%]*$/,
+  // Custom table tokenizers can still use these rules to split table rows.
   findPipe: /\|/g,
   splitPipe: / \|/,
   slashPipe: /\\\|/g,
@@ -140,8 +145,12 @@ const _other = {
   blockquoteBeginRegex: cachedIndentRegex((indent: number) => new RegExp(`^ {0,${indent}}>`)),
   // list item and blockquote markers that open nested blocks at the start of a line, as in `- > # heading`
   nestedContainerMarkers: /^(?: {0,3}(?:(?:[*+-]|\d{1,9}[.)])[ \t]+|>[ \t]?))+/,
+  // a list item marker and the space after it, at the start of a list item's content
+  nestedListMarkerSpace: /^([*+-]|\d{1,9}[.)])[ \t]+/,
   // text that might start a block other than a paragraph (or a table) once its indentation is removed
   listTextInterrupt: /^(?:[><]|#{1,6}(?:[ \t]|$)|```|~~~|(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)|(?:=+|-+)[ \t]*$|(?:[-*_][ \t]*){3,}$)|\|/,
+  // an ordered list item with text, which interrupts a paragraph only if it starts at 1
+  orderedListText: /^ {0,3}\d{1,9}[.)][ \t]+[^ \t\n]/,
 };
 
 /**
@@ -197,7 +206,8 @@ export const other = {
 const _paragraph = /^([^\n]+(?:\n(?!hr|heading|lheading|blockquote|fences|list|html|table|[ \t]+\n)[^\n]+)*)/;
 const blockText = /^[^\n]+/;
 const _blockLabel = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\\n]|\n(?![ \t]*\n))+/;
-const def = edit(/^ {0,3}\[(label)\]:[ \t]*(?:\n[ \t]*)?([^<\s][^\s]*|<(?:\\.|[^\n<>\\])*>)(?:(?:[ \t]+(?:\n[ \t]*)?|[ \t]*\n[ \t]*)(title))?[ \t]*(?:\n+|$)/)
+// CommonMark allows non-ASCII whitespace in bare reference destinations.
+const def = edit(/^ {0,3}\[(label)\]:[ \t]*(?:\n[ \t]*)?([^<\x00-\x20\x7f][^\x00-\x20\x7f]*|<(?:\\.|[^\n<>\\])*>)(?:(?:[ \t]+(?:\n[ \t]*)?|[ \t]*\n[ \t]*)(title))?[ \t]*(?:\n+|$)/)
   .replace('label', _blockLabel)
   // An escaped delimiter is part of the title, so a backslash must consume the
   // next character. An optional closer (`\"?`) lets that character backtrack
@@ -299,7 +309,7 @@ const _htmlTagLine = edit(/ {0,3}<(?:(?!(?:script|pre|style|textarea)(?![a-z0-9-
   .replace('attribute', _attribute)
   .getRegex();
 
-const gfmTable = edit(/^header(?:\n((?:(?![ \t]*\n|hr|heading|blockquote|code|fences|list|html|tagLine).*(?:\n|$))*)\n*|$)/, 'i')
+const gfmTable = edit(/^header(?:\n((?:(?![ \t]*\n|hr|heading|blockquote|code|fences|list|html|tagLine)[^\n]*(?:\n|$))*)\n*|$)/, 'i')
   .replace('header', gfmTableHeader)
   .replace('hr', hr)
   .replace('heading', headingInterrupt)
@@ -359,7 +369,7 @@ const blockPedantic: Record<BlockKeys, RegExp> = {
 
 const escape = /^\\([!"#$%&'()*+,\-./:;<=>?@\[\]\\^_`{|}~])/;
 const inlineCode = /^(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/;
-const br = /^( {2,}|\\)\n(?!\s*$)[ \t]*/;
+const br = /^( {2,}|\\)\n(?![ \t\n]*$)[ \t]*/;
 const inlineText = /^(`+|[^`])(?:(?= {2,}\n)|[\s\S]*?(?:(?=[\\<!\[`*_]|\b_|$)|[^ ](?= {2,}\n)))/;
 
 // list of unicode punctuation marks, plus any missing characters from CommonMark spec
@@ -699,7 +709,6 @@ function gfmText(withEmails: boolean) {
 
 function breaksText(text: RegExp) {
   return edit(text)
-    .replace('\\b_', '\\b_| {2,}\\n')
     .replace(/\{2,\}/g, '*')
     .getRegex();
 }

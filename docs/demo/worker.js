@@ -199,6 +199,9 @@ function loadVersion(ver) {
     const cache = new Map();
     versionCache[ver] = {
       parse: async(markdown) => {
+        if (markdown === '') {
+          return '';
+        }
         if (cache.has(markdown)) {
           return cache.get(markdown);
         }
