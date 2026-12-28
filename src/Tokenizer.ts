@@ -185,9 +185,12 @@ function firstLine(src: string) {
 }
 
 // A pipe cannot interrupt a paragraph when the delimiter is lazy.
-function isListText(text: string, other: Rules['other'], lazyTable?: boolean) {
+function isListText(text: string, { block, other }: Rules, lazyTable?: boolean) {
   const interrupt = other.listTextInterrupt.exec(text);
-  return !interrupt || (lazyTable && interrupt[0] === '|');
+  return !interrupt
+    || (lazyTable && interrupt[0] === '|')
+    // An autolink or inline HTML starts a paragraph, not an html block
+    || (interrupt[0] === '<' && !block.html.test(text));
 }
 
 // The code fence left open after a line of a list item: '' if none, or '?' once the item
@@ -869,7 +872,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   // Indented code, plain text and an ordered list not starting at 1 cannot interrupt a paragraph
                   if (textCol >= 0) {
                     const baseIndent = textListIndent >= 0 ? textListIndent : textCol;
-                    if (addedIndent >= baseIndent + 4 || isListText(addedText, other, tableContinuation)
+                    if (addedIndent >= baseIndent + 4 || isListText(addedText, this.rules, tableContinuation)
                       || (tableContinuation && other.blockquoteListItemStart.test(addedText) && !other.listInterruptsParagraph.test(addedText))
                       // Outside a block quote that holds the paragraph such a list does start
                       || (addedIndent >= textCol && textListIndent === textCol && isOrderedText(addedText, other))
@@ -886,7 +889,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     continue;
                   }
                   const text = nested.slice(blockIndent);
-                  if (blockIndent < 4 && isListText(text, other, tableContinuation)) {
+                  if (blockIndent < 4 && isListText(text, this.rules, tableContinuation)) {
                     textCol = expanded.length - text.length;
                     // A quote ends at a blank line. Only the enclosing list persists.
                     const quote = expanded.indexOf('>');
@@ -1009,7 +1012,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 // made more than the item indent wider than in the source.
                 // Without GFM, indented code in a block quote can end the text before a later line, so plain text
                 // there, which cannot start a block, loses its indent instead
-                continuation = !gfm && textCol > textListIndent && isListText(nextLineText, other)
+                continuation = !gfm && textCol > textListIndent && isListText(nextLineText, this.rules)
                   ? nextLineText
                   : ' '.repeat(Math.max(textListIndent + 4, textCol > textListIndent ? nextLineIndent : 0)) + nextLineText;
               } else {
@@ -1029,7 +1032,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   }
                 }
                 // The nested tokenizers may be unsure after such a line, so do not pad the ones after it
-                if (!isListText(nextLineText, other)) textListIndent = -1;
+                if (!isListText(nextLineText, this.rules)) textListIndent = -1;
               }
               itemContents += '\n' + continuation;
               textChecked = itemContents.length + 1;
