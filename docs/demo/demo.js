@@ -330,6 +330,7 @@ function handleClearClick() {
   inputDirty = false;
   lastInput = undefined;
   $versionStatusElem.textContent = releaseListStatus;
+  updateLink();
   setDefaultOptions();
 }
 
