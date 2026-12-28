@@ -687,14 +687,13 @@ console.log(marked.parse('A Description List:\n'
 
 Marked will return a promise if the `async` option is true. The `async` option will tell marked to await any `walkTokens` functions before parsing the tokens and returning an HTML string.
 
-Simple Example:
+This example marks links as invalid if the request fails or the server returns an HTTP error. Since `fetch()` resolves even for a 404, check `response.ok` as well.
 
 ```js
 const walkTokens = async (token) => {
   if (token.type === 'link') {
-    try {
-      await fetch(token.href);
-    } catch (ex) {
+    const response = await fetch(token.href).catch(() => null);
+    if (!response?.ok) {
       token.title = 'invalid';
     }
   }
@@ -705,7 +704,7 @@ marked.use({ walkTokens, async: true });
 const markdown = `
 [valid link](https://example.com)
 
-[invalid link](https://invalidurl.com)
+[invalid link](https://example.invalid)
 `;
 
 const html = await marked.parse(markdown);

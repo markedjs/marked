@@ -1,4 +1,4 @@
-import { _Tokenizer, defaultInlineAnyPunctuationOutsideCode, defaultInlineAutolink, defaultInlineTag, tokenizeText } from './Tokenizer.ts';
+import { _Tokenizer, defaultBlockLexer, defaultBlockTokenizer, defaultInlineAnyPunctuationOutsideCode, defaultInlineAutolink, defaultInlineTag, tokenizeText } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import { other, block, inline, getEmailRules } from './rules.ts';
 import {
@@ -11,6 +11,7 @@ import {
   findCodeCloser,
   hasPossibleTagCloser,
   normalizeLabel,
+  rtrim,
 } from './helpers.ts';
 import type { CodeCloserHintFrame, TagCloserHintFrame } from './helpers.ts';
 import type { Links, Token, TokensList, Tokens } from './Tokens.ts';
@@ -53,19 +54,7 @@ const defaultInlinePedantic = { ...inline.pedantic };
 const defaultInlineBlockSkip = inline.normal.blockSkip;
 const defaultInlineReflinkSearch = inline.normal.reflinkSearch;
 const defaultTokenizer = {
-  space: _Tokenizer.prototype.space,
-  code: _Tokenizer.prototype.code,
-  fences: _Tokenizer.prototype.fences,
-  heading: _Tokenizer.prototype.heading,
-  hr: _Tokenizer.prototype.hr,
-  blockquote: _Tokenizer.prototype.blockquote,
-  list: _Tokenizer.prototype.list,
-  html: _Tokenizer.prototype.html,
-  def: _Tokenizer.prototype.def,
-  table: _Tokenizer.prototype.table,
-  lheading: _Tokenizer.prototype.lheading,
-  paragraph: _Tokenizer.prototype.paragraph,
-  text: _Tokenizer.prototype.text,
+  ...defaultBlockTokenizer,
   emStrong: _Tokenizer.prototype.emStrong,
   del: _Tokenizer.prototype.del,
   escape: _Tokenizer.prototype.escape,
@@ -217,6 +206,40 @@ function splitReflink(match: RegExpExecArray, rule: RegExp): [text: string, labe
   return [raw.slice(textStart, Math.max(textStart, labelStart - 2)), raw.slice(labelStart, -1)];
 }
 
+const activeLexers = new WeakSet<object>();
+
+function lexTokens<ParserOutput, RendererOutput>(src: string, inline: false, options?: MarkedOptions<ParserOutput, RendererOutput>): TokensList;
+function lexTokens<ParserOutput, RendererOutput>(src: string, inline: true, options?: MarkedOptions<ParserOutput, RendererOutput>): Token[];
+function lexTokens<ParserOutput, RendererOutput>(src: string, inline: boolean, options?: MarkedOptions<ParserOutput, RendererOutput>): TokensList | Token[] {
+  const opt = options || _defaults;
+  const tokenizer = opt.tokenizer;
+  if (inline && src.includes('\r')) {
+    src = src.replace(other.carriageReturn, '\n');
+  }
+  if (!tokenizer && !opt.extensions && !opt.hooks?.emStrongMask) {
+    const lexer = new _Lexer<ParserOutput, RendererOutput>(options);
+    return inline ? lexer.inlineTokens(src) : lexer.lex(src);
+  }
+
+  const previousLexer = tokenizer?.lexer;
+  const previousOptions = tokenizer?.options;
+  const previousRules = tokenizer?.rules;
+  const lexer = new _Lexer<ParserOutput, RendererOutput>(options);
+
+  activeLexers.add(lexer);
+  try {
+    return inline ? lexer.inlineTokens(src) : lexer.lex(src);
+  } finally {
+    activeLexers.delete(lexer);
+    // A nested lex can reuse the tokenizer while its caller is still lexing.
+    if (tokenizer && previousLexer && previousOptions && previousRules && activeLexers.has(previousLexer)) {
+      tokenizer.lexer = previousLexer;
+      tokenizer.options = previousOptions;
+      tokenizer.rules = previousRules;
+    }
+  }
+}
+
 /**
  * Block Lexer
  */
@@ -332,19 +355,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * Static Lex Method
    */
   static lex<ParserOutput = string, RendererOutput = string>(src: string, options?: MarkedOptions<ParserOutput, RendererOutput>) {
-    const lexer = new _Lexer<ParserOutput, RendererOutput>(options);
-    return lexer.lex(src);
+    return lexTokens(src, false, options);
   }
 
   /**
    * Static Lex Inline Method
    */
   static lexInline<ParserOutput = string, RendererOutput = string>(src: string, options?: MarkedOptions<ParserOutput, RendererOutput>) {
-    const lexer = new _Lexer<ParserOutput, RendererOutput>(options);
-    if (src.includes('\r')) {
-      src = src.replace(other.carriageReturn, '\n');
-    }
-    return lexer.inlineTokens(src);
+    return lexTokens(src, true, options);
   }
 
   /**
@@ -488,7 +506,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         // An indented code block cannot interrupt a paragraph.
         if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
           this.#appendRaw(lastToken, token.raw);
-          lastToken.text += '\n' + token.text;
+          // The code text keeps the newline that ends its last line; paragraph text does not
+          lastToken.text += '\n' + rtrim(token.text, '\n').replace(other.leadingSpaceTabGlobal, '');
           this.inlineQueue.at(-1)!.src = lastToken.text;
           if (lheadingBlocked && token.raw.includes('\n') && other.lheadingContInterrupt.test(token.raw)) {
             lheadingBlocked = false;
@@ -554,7 +573,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         const lastToken = tokens.at(-1);
         if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
           this.#appendRaw(lastToken, token.raw);
-          lastToken.text += '\n' + token.raw;
+          lastToken.text += '\n' + token.raw.replace(other.leadingSpaceTabGlobal, '');
           this.inlineQueue.at(-1)!.src = lastToken.text;
           if (lheadingBlocked && token.raw.includes('\n') && other.lheadingContInterrupt.test(token.raw)) {
             lheadingBlocked = false;
@@ -947,7 +966,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if ((!useDefaultInline || c === CHAR_LBRACKET || c === CHAR_EXCLAMATION) && (token = tokenizer.reflink(src, this.tokens.links))) {
         src = src.substring(token.raw.length);
         const lastToken = tokens.at(-1);
-        if (token.type === 'text' && lastToken?.type === 'text') {
+        if (token.type === 'text' && lastToken?.type === 'text' && Boolean(lastToken.escaped) === Boolean(token.escaped)) {
           lastToken.raw += token.raw;
           lastToken.text += token.text;
         } else {
@@ -966,17 +985,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         const firstChar = c === CHAR_ASTERISK ? '*' : '_';
         const pos = maskedSrc.length - src.length;
         const lastCloser = cachedLastPossibleEmStrongCloserIndex(tokenizer, maskedSrc, firstChar);
-        if (lastCloser <= pos) {
-          // No closer lies ahead, so the whole run is literal text.
-          let runEnd = 1;
-          while (runEnd < src.length && src.charCodeAt(runEnd) === c) runEnd++;
-          this.#pushLiteralText(tokens, src.substring(0, runEnd));
-          src = src.substring(runEnd);
-          prevChar = firstChar;
-          keepPrevChar = true;
-          continue;
-        } else if (pos >= surplusCheckedUntil) {
-          // A delimiter run with a closer somewhere ahead. A run of `runEnd`
+        if (lastCloser <= pos || pos >= surplusCheckedUntil) {
+          // When a delimiter run has a closer somewhere ahead, its `runEnd`
           // openers can be paired by at most the closing delimiters that follow
           // it; closers bind to the rightmost openers first, so when the run is
           // longer than that, its leftmost surplus delimiters cannot match and
@@ -993,10 +1003,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           // keeps more delimiters, so output is unchanged.
           let emailCoversPos = false;
           if (firstChar === '_' && emails && !this.state.inLink) {
-            // A bare email autolink can begin with `_`, and tokenizer.url
-            // consumes the whole address linearly, so collapsing surplus `_`
-            // here would truncate it. Advance the shared email iterator to the
-            // first match reaching pos and leave such a run to url().
+            // A bare email can start with `_` even when no emphasis closer follows.
+            // Don't truncate it in either fast path; url() consumes it linearly.
             while (email && email.index + email[0].length <= pos) {
               email = emails.next().value;
             }
@@ -1005,6 +1013,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           if (!emailCoversPos) {
             let runEnd = 1;
             while (runEnd < src.length && src.charCodeAt(runEnd) === c) runEnd++;
+            if (lastCloser <= pos) {
+              // No closer lies ahead, so the whole run is literal text.
+              this.#pushLiteralText(tokens, src.substring(0, runEnd));
+              src = src.substring(runEnd);
+              prevChar = firstChar;
+              keepPrevChar = true;
+              continue;
+            }
             surplusCheckedUntil = pos + runEnd;
             // A run of 1 can never surplus, and a run of 2 (`**strong**`)
             // already retries emStrong at most twice, so it is O(1); only runs
@@ -1134,7 +1150,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         }
         keepPrevChar = true;
         const lastToken = tokens.at(-1);
-        if (lastToken?.type === 'text') {
+        if (lastToken?.type === 'text' && Boolean(lastToken.escaped) === Boolean(token.escaped)) {
           lastToken.raw += token.raw;
           lastToken.text += token.text;
         } else {
@@ -1302,3 +1318,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     }
   }
 }
+
+// Tokenizer.ts only imports the type of this class, since this file imports it
+defaultBlockLexer.blockTokens = _Lexer.prototype.blockTokens;
+defaultBlockLexer.inline = _Lexer.prototype.inline;
