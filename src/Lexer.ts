@@ -239,7 +239,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       : lastToken.raw.endsWith('\n');
     lastToken.raw += (endsWithNewline || sameLine ? '' : '\n') + tokenRaw;
     this.#lastRawToken = lastToken;
-    this.#lastRawEndsWithNewline = tokenRaw.length > 0 ? tokenRaw.endsWith('\n') : true;
+    this.#lastRawEndsWithNewline = tokenRaw.length > 0 ? tokenRaw.endsWith('\n') : endsWithNewline || !sameLine;
   }
 
   /**
@@ -558,8 +558,10 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           if (!continuesLine) {
             lastToken.text += '\n';
           } else if (continuesText) {
-            // paragraph() strips leading spaces, but these are inside a line
-            lastToken.text += other.leadingSpaceTab.exec(token.raw)?.[0] ?? '';
+            // These spaces are inside a line, so put back those that paragraph() stripped
+            const leading = other.leadingSpaceTab.exec(token.raw)?.[0] ?? '';
+            const kept = other.leadingSpaceTab.exec(token.text)?.[0].length ?? 0;
+            lastToken.text += leading.substring(0, leading.length - kept);
           }
           lastToken.text += token.text;
           this.inlineQueue.pop();
@@ -572,10 +574,11 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         lastParagraphClipped = cutSrc.length !== src.length;
         src = src.substring(token.raw.length);
         clippedLineLength = -1;
-        if (lastParagraphClipped && !token.raw.endsWith('\n') && !blockRules.newline.test(src)) {
+        // A custom paragraph() can stop before the clip
+        if (lastParagraphClipped && token.raw.length === cutSrc.length && !token.raw.endsWith('\n') && !blockRules.newline.test(src)) {
           clippedLineLength = src.length;
-          // paragraph() strips indentation, so its text is empty or ends with a newline there
-          clippedAfterText = token.text ? !token.text.endsWith('\n') : continuesText;
+          const lineStart = token.raw.lastIndexOf('\n') + 1;
+          clippedAfterText = token.raw.substring(lineStart).replace(other.leadingSpaceTab, '') !== '' || (lineStart === 0 && continuesText);
         }
         lheadingBlocked = false;
         continue;
