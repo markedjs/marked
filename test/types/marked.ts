@@ -363,6 +363,12 @@ marked.use({
     async processAllTokens(tokens) {
       return tokens;
     },
+    provideLexer() {
+      return async (src, options) => Lexer.lex(src, options);
+    },
+    async provideParser() {
+      return async (tokens, options) => Parser.parse(tokens, options);
+    },
     emStrongMask(src) {
       return src.toLowerCase();
     },
@@ -422,6 +428,20 @@ function parserNumber(tokens: Token[], options?: MarkedOptions<number, number>){
     return 1;
 };
 markedNumber.use({ renderer: rendererNumber, hooks: { provideParser() { return parserNumber; } } });
+markedNumber.use({
+  async: true,
+  hooks: {
+    provideParser() {
+      return async (tokens, options) => parserNumber(tokens, options);
+    },
+    // @ts-expect-error A lexer must still return tokens.
+    async provideLexer() {
+      return async () => 'not tokens';
+    },
+  },
+});
+// @ts-expect-error The parser must produce a number, even asynchronously.
+markedNumber.use({ async: true, hooks: { provideParser: () => async () => 'html' } });
 
 const num: number = await markedNumber.parse('');
 console.log(num);

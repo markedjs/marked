@@ -40,6 +40,12 @@ export type HooksObject<ParserOutput = string, RendererOutput = string> = {
     | ReturnType<HooksApi<ParserOutput, RendererOutput>[K]>
     // Inline lexing needs the mask immediately, even when parsing is async.
     | (K extends 'emStrongMask' ? never : Promise<ReturnType<HooksApi<ParserOutput, RendererOutput>[K]>>)
+    // Async parsing awaits both the provider and the function it supplies.
+    | (K extends 'provideLexer' | 'provideParser'
+      ? ReturnType<HooksApi<ParserOutput, RendererOutput>[K]> extends (...args: infer Args) => infer R
+        ? ((...args: Args) => R | Promise<R>) | Promise<(...args: Args) => R | Promise<R>>
+        : never
+      : never)
 };
 
 export type RendererApi<ParserOutput = string, RendererOutput = string> = Omit<_Renderer<ParserOutput, RendererOutput>, 'constructor' | 'options' | 'parser'>;
