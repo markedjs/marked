@@ -511,6 +511,68 @@ describe('marked unit', () => {
       assert.strictEqual(html, '<p>Not Underlined A</p>\n<u>Underlined B</u>\n<p>Not Underlined C\n:Not Underlined D</p>\n');
     });
 
+    it('should not change a line when a block extension starts inside it but does not match', () => {
+      const markdown = 'Note: see https://example.com/a  :b\n   : c\n\n> Note: c\n: d\n\nsee  [x]: /u\n  [x]: /u\n\na      b\n      c\n';
+      const expected = marked.parse(markdown, { breaks: true });
+      const expectedCommonmark = marked.parse(markdown, { gfm: false });
+      marked.use({
+        extensions: [{
+          name: 'decline',
+          level: 'block',
+          start(src) { return src.match(/ ?:| ?\[| {4}\S/)?.index; },
+          tokenizer() { return undefined; },
+        }],
+      });
+
+      const tokens = marked.lexer(markdown);
+      assert.strictEqual(tokens[0].text, 'Note: see https://example.com/a  :b\n: c');
+      assert.strictEqual(tokens.map(token => token.raw).join(''), markdown);
+      assert.strictEqual(marked.parse(markdown, { breaks: true }), expected);
+      assert.strictEqual(marked.parse(markdown, { gfm: false }), expectedCommonmark);
+
+      // an overridden tokenizer turns off the first-character checks
+      marked.use({ tokenizer: { heading() { return false; } } });
+      assert.strictEqual(marked.parse(markdown, { breaks: true }), expected);
+      assert.strictEqual(marked.parse(markdown, { gfm: false }), expectedCommonmark);
+    });
+
+    it('should not start a block inside a line when a block extension does not match there', () => {
+      marked.use({
+        extensions: [{
+          name: 'hash',
+          level: 'block',
+          start(src) { return src.indexOf('#'); },
+          tokenizer() { return undefined; },
+        }],
+      });
+
+      assert.strictEqual(marked.parse('Issue # 5\n# Heading'), '<p>Issue # 5</p>\n<h1>Heading</h1>\n');
+      // three header cells and two delimiter cells are not a table
+      assert.strictEqual(marked.parse('a | b # c | d\n-|-'), '<p>a | b # c | d\n-|-</p>\n');
+      // nor a Setext heading
+      assert.strictEqual(marked.parse('text\nIssue # 5\n---', { pedantic: true }), '<p>text\nIssue # 5</p>\n<hr>\n');
+      // a block can still start after indentation
+      assert.match(marked.parse('text\n # Heading'), /<h1>Heading<\/h1>/);
+
+      // the same with an overridden tokenizer
+      marked.use({ tokenizer: { code() { return false; } } });
+      assert.strictEqual(marked.parse('Issue # 5\n# Heading'), '<p>Issue # 5</p>\n<h1>Heading</h1>\n');
+      assert.match(marked.parse('text\n # Heading'), /<h1>Heading<\/h1>/);
+    });
+
+    it('should not start a block inside a line when a block extension starts at each space', () => {
+      marked.use({
+        extensions: [{
+          name: 'space',
+          level: 'block',
+          start(src) { return src.indexOf(' '); },
+          tokenizer() { return undefined; },
+        }],
+      });
+
+      assert.strictEqual(marked.parse('Issue  # 5'), '<p>Issue  # 5</p>\n');
+    });
+
     it('should not return list if no items', () => {
       const noHr = {
         tokenizer: {
