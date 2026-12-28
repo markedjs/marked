@@ -8,6 +8,6 @@ baz
 to the clipboard
 2. next
 
-+ <div>
++ <div>x</div>
       bar
 baz
