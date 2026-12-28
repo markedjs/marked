@@ -310,7 +310,8 @@ const _htmlTagLine = edit(/ {0,3}<(?:(?!(?:script|pre|style|textarea)(?![a-z0-9-
   .replace('attribute', _attribute)
   .getRegex();
 
-const gfmTable = edit(/^header(?:\n((?:(?![ \t]*\n|hr|heading|blockquote|code|fences|list|html|tagLine)[^\n]*(?:\n|$))*)\n*|$)/, 'i')
+// A line with only a pipe has no cells, so it ends the table like a blank line.
+const gfmTable = edit(/^header(?:\n((?:(?![ \t]*(?:\n|\|[ \t]*(?:\n|$))|hr|heading|blockquote|code|fences|list|html|tagLine)[^\n]*(?:\n|$))*)\n*|$)/, 'i')
   .replace('header', gfmTableHeader)
   .replace('hr', hr)
   .replace('heading', headingInterrupt)
