@@ -420,8 +420,11 @@ const emStrongLDelimPedantic = edit(emStrongLDelimPedanticCore, 'u')
   .replace(/punct/g, _punctuation)
   .getRegex();
 
+// Skip a `*` inside `__...__` (`*foo __bar *baz bim__ bam*`), unless it can
+// only close and so ends the em first (`*foo__bar* baz__`, `*a __b* c__`).
+// The class is spelled out so GFM keeps treating `~` as punctuation here.
 const emStrongRDelimAstCore =
-  '^[^_*]*?__[^_*]*?\\*[^_*]*?(?=__)' // Skip orphan inside strong
+  '^[^_*]*?__(?![^_*]*?[^\\s\\p{P}\\p{S}]\\*(?![^\\s\\p{P}\\p{S}]))[^_*]*?\\*[^_*]*?(?=__)' // Skip orphan inside strong
 + '|[^*]+(?=[^*])' // Consume to delim
 + '|(?!\\*)punct(\\*+)(?=[\\s]|$)' // (1) #*** can only be a Right Delimiter
 + '|notPunctSpace(\\*+)(?!\\*)(?=punctSpace|$)' // (2) a***#, a*** can only be a Right Delimiter
