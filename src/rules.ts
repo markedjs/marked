@@ -526,9 +526,12 @@ const _inlineLabelBrackets = /\[(?:\\[\s\S]|[^\[\]\\])*\]/;
 // CommonMark lets the brackets in a link label nest to any depth, which a regex
 // cannot follow, so it stops at a fixed one. Two levels is what the spec suite
 // asks for: a third and a fourth flip no further example.
-// A label up to its closing bracket where the first double backtick code span
-// has backticks inside it. Those backticks do not close the span.
-const _inlineLabelCode = /(?:[^`\[\]\\<]|<\s|\\[\s\S]|\[[^`\[\]\\<]*\]\([^`\[\]\\<()]*\)|`[^`\[\]]+`(?!`))*``(?!`)[^`\[\]]*(?:`[^`\[\]]+)+``(?!`)[^`\[\]\\<]*(?=\][^`\[\](]*[(\[])/;
+// A label with a double backtick code span that has backticks inside it. Those
+// backticks do not close the span. HTML tags are left to the pattern below.
+const _inlineLabelText = /(?:[^`\[\]\\<]|<(?![a-zA-Z\/!?])|\\[\s\S]|`[^`\[\]]+`(?!`)|``[^`\[\]]+``(?!`)|\[[^`\[\]\\<]*\](?:\([^`\[\]\\<()]*\)|(?!\()))*/;
+const _inlineLabelCode = edit(/text``(?!`)[^`\[\]]*(?:`[^`\[\]]+)+``(?!`)text(?=\][^`\[\](]*[(\[])/)
+  .replace(/text/g, _inlineLabelText)
+  .getRegex();
 const _inlineLabel = edit(/(?:code|(?!code)(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|`+(?!`)[^`]*?`+(?!`)|``+(?=\])|[^\[\]\\`])*?)/)
   .replace(/code/g, _inlineLabelCode)
   .replace('brackets', _inlineLabelBrackets)
