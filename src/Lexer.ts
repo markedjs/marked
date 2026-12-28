@@ -1,4 +1,4 @@
-import { _Tokenizer, defaultInlineAutolink, defaultInlineTag, hasDefaultInlineTokenizers, tokenizeText } from './Tokenizer.ts';
+import { _Tokenizer, defaultInlineAutolink, defaultInlineTag, tokenizeText } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import { other, block, inline, getEmailRules } from './rules.ts';
 import {
@@ -517,7 +517,17 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // Collapsing an unmatched delimiter run skips the later tokenizers at its
     // first character and every inline tokenizer at the rest, so only take the
     // fast paths when no extension or override could match inside the run.
-    const canSkipUnmatchedDelimiters = hasDelimiter && hasDefaultInlineTokenizers(this.options, this.tokenizer);
+    const canSkipUnmatchedDelimiters = hasDelimiter && hasDefaultDelimiterTokenizers
+      && !this.options.extensions?.inline?.length
+      && this.tokenizer.escape === _Tokenizer.prototype.escape
+      && this.tokenizer.tag === _Tokenizer.prototype.tag
+      && this.tokenizer.link === _Tokenizer.prototype.link
+      && this.tokenizer.reflink === _Tokenizer.prototype.reflink
+      && this.tokenizer.codespan === _Tokenizer.prototype.codespan
+      && this.tokenizer.br === _Tokenizer.prototype.br
+      && this.tokenizer.autolink === _Tokenizer.prototype.autolink
+      && this.tokenizer.url === _Tokenizer.prototype.url
+      && this.tokenizer.inlineText === _Tokenizer.prototype.inlineText;
 
     // Share closer scans across openers in this pass and pop the frame on exit
     // so source strings are not retained (#4099).

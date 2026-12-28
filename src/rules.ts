@@ -526,7 +526,10 @@ const _inlineLabelBrackets = /\[(?:\\[\s\S]|[^\[\]\\])*\]/;
 // CommonMark lets the brackets in a link label nest to any depth, which a regex
 // cannot follow, so it stops at a fixed one. Two levels is what the spec suite
 // asks for: a third and a fourth flip no further example.
-const _inlineLabel = edit(/(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|`+(?!`)[^`]*?`+(?!`)|``+(?=\])|[^\[\]\\`])*?/)
+// A backtick inside a double backtick code span does not close it.
+const _inlineLabelCode = /``(?!`)[^`\[\]()<>]*`[^`\[\]()<>]*``(?!`)(?=[^`\[\]\\]*\])/;
+const _inlineLabel = edit(/(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|code|(?!code)`+(?!`)[^`]*?`+(?!`)|``+(?=\])|[^\[\]\\`])*?/)
+  .replace(/code/g, _inlineLabelCode)
   .replace('brackets', _inlineLabelBrackets)
   .getRegex();
 
@@ -551,21 +554,11 @@ const _bareHref = edit(/(?!<)(?:char|p3)+/)
   .replace('p3', _bareHrefParens3)
   .getRegex();
 
-// Everything after the link text: `](href "title")`.
-const _linkTail = edit(/\]\([ \t\n]*(href)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(title))?[ \t\n]*\)/)
+const link = edit(/^!?\[(label)\]\([ \t\n]*(href)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(title))?[ \t\n]*\)/)
+  .replace('label', _inlineLabel)
   .replace('href', edit(/<(?:\\.|[^\n<>\\])*>|bareHref|(?=\))/).replace('bareHref', _bareHref).getRegex())
   // Same as the definition title: the escaped character is not the closer.
   .replace('title', /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\)/)
-  .getRegex();
-
-const link = edit(/^!?\[(label)tail/)
-  .replace('label', _inlineLabel)
-  .replace('tail', _linkTail)
-  .getRegex();
-
-// The link tail on its own, matched where a scan of the link text ends it.
-const linkTail = edit(/^tail/)
-  .replace('tail', _linkTail)
   .getRegex();
 
 const reflink = edit(/^!?\[(label)\]\[(ref)\]/)
@@ -632,7 +625,6 @@ const inlineNormal = {
   emStrongRDelimUnd,
   escape,
   link,
-  linkTail,
   nolink,
   punctuation,
   reflink,

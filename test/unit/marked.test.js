@@ -527,42 +527,6 @@ describe('marked unit', () => {
       assert.strictEqual(html, '<p>Not Underlined <u>Underlined</u> Not Underlined</p>\n');
     });
 
-    it('should keep a link whose text has backticks inside an inline extension', () => {
-      const math = {
-        name: 'math',
-        level: 'inline',
-        start(src) { return src.indexOf('$'); },
-        tokenizer(src) {
-          const match = /^\$([^$]+)\$/.exec(src);
-          if (match) {
-            return { type: 'math', raw: match[0], text: match[1] };
-          }
-        },
-        renderer(token) {
-          return `<i>${token.text}</i>`;
-        },
-      };
-      marked.use({ extensions: [math] });
-      const html = marked.parse('[$`a``$ `]`](/u)');
-      assert.strictEqual(html, '<p><a href="/u"><i>`a``</i> <code>]</code></a></p>\n');
-    });
-
-    it('should keep a link whose text has backticks inside a custom codespan', () => {
-      marked.use({
-        tokenizer: {
-          codespan(src) {
-            const match = /^\$([^$]+)\$/.exec(src);
-            if (match) {
-              return { type: 'codespan', raw: match[0], text: match[1] };
-            }
-            return false;
-          },
-        },
-      });
-      const html = marked.parse('[$`a``$ `]`](/u)');
-      assert.strictEqual(html, '<p><a href="/u"><code>`a``</code> <code>]</code></a></p>\n');
-    });
-
     it('should ignore em termination characters when emStrongMask hook is in place', () => {
       const underline = {
         name: 'underline',

@@ -220,65 +220,6 @@ function skipNestedMarkers(line: string, hr: RegExp, rules: Rules) {
   return block;
 }
 
-// Whether no extension or tokenizer override can read inline text its own way.
-export function hasDefaultInlineTokenizers<ParserOutput, RendererOutput>(options: MarkedOptions<ParserOutput, RendererOutput>, tokenizer: _Tokenizer<ParserOutput, RendererOutput>) {
-  return !options.extensions?.inline?.length
-    && tokenizer.escape === _Tokenizer.prototype.escape
-    && tokenizer.tag === _Tokenizer.prototype.tag
-    && tokenizer.link === _Tokenizer.prototype.link
-    && tokenizer.reflink === _Tokenizer.prototype.reflink
-    && tokenizer.emStrong === _Tokenizer.prototype.emStrong
-    && tokenizer.codespan === _Tokenizer.prototype.codespan
-    && tokenizer.br === _Tokenizer.prototype.br
-    && tokenizer.del === _Tokenizer.prototype.del
-    && tokenizer.autolink === _Tokenizer.prototype.autolink
-    && tokenizer.url === _Tokenizer.prototype.url
-    && tokenizer.inlineText === _Tokenizer.prototype.inlineText;
-}
-
-/**
- * The label regex can pair backtick runs of different lengths, so let the code
- * spans inside the match decide where the link text ends. Returns the match
- * with that `]`, undefined when it is no link, or `cap` as it is when the match
- * alone can't tell: a backtick run may close after it, and html, autolinks and
- * the tail of a nested link can hold literal backticks and brackets.
- */
-function fixLinkTextEnd(src: string, cap: string[], start: number, rules: Rules): string[] | undefined {
-  const match = cap[0];
-  const regexEnd = start + cap[1].length;
-  let depth = 0;
-  let closed = false;
-  for (let i = start; i < match.length; i++) {
-    if (closed && i >= regexEnd) {
-      // Drop it when the regex's `]` is code or closes a later `[`. Otherwise
-      // that `]` may belong to a bracket around this one.
-      return i > regexEnd || depth > 0 ? undefined : cap;
-    }
-    const char = match[i];
-    if (char === '\\') {
-      i++;
-    } else if (char === '`') {
-      const code = rules.inline.code.exec(match.slice(i));
-      if (!code) return cap;
-      i += code[0].length - 1;
-    } else if (char === '<') {
-      return cap;
-    } else if (char === '[') {
-      depth++;
-    } else if (char === ']' && depth > 0) {
-      if (match[i + 1] === '(' || match[i + 1] === '[') return cap;
-      depth--;
-    } else if (char === ']' && !closed) {
-      if (i === regexEnd) return cap;
-      const tail = rules.inline.linkTail.exec(src.slice(i));
-      if (tail) return [src.slice(0, i) + tail[0], src.slice(start, i), tail[1], tail[2]];
-      if (i > regexEnd) return cap;
-      closed = true;
-    }
-  }
-  return cap;
-}
-
 function isLabelEndInsideToken(src: string, label: string, labelStart: number, rules: Rules, tokenizer: object) {
   if (!label.includes('<')) {
     return false;
@@ -1252,13 +1193,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     }
     const first = src.charCodeAt(0);
     if (first !== 91 && first !== 33) return; // [ or !
-    let cap: string[] | null | undefined = this.rules.inline.link.exec(src);
+    const cap = this.rules.inline.link.exec(src);
     if (cap) {
       const labelStart = cap[0].charAt(0) === '!' ? 2 : 1;
-      if (!this.options.pedantic && cap[1].includes('`') && hasDefaultInlineTokenizers(this.options, this)) {
-        cap = fixLinkTextEnd(src, cap, labelStart, this.rules);
-        if (!cap) return;
-      }
       if (!this.options.pedantic && isLabelEndInsideToken(src, cap[1], labelStart, this.rules, this)) {
         return;
       }
