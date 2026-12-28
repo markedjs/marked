@@ -306,6 +306,23 @@ describe('demo', () => {
       assert.equal(requests[2].options.gfm, true);
     });
 
+    it('clears the permalink even if the Worker fails to load defaults', async() => {
+      let url;
+      const { elements, workers: [worker], poll } = await loadDemo({
+        replaceState(state, title, href) { url = href; },
+      });
+      worker.reply({ parsed: 'Hello' });
+
+      elements['#clear'].click();
+      assert.equal(worker.request.task, 'defaults');
+      worker.onerror(new Error('Cannot load that version of marked'));
+      await nextTurn();
+      poll();
+
+      assert.equal(elements['#permalink'].href, '?text=&options=%7B%7D&version=master');
+      assert.equal(url, elements['#permalink'].href);
+    });
+
     it('keeps options edited while Clear is loading defaults', async() => {
       const { elements, workers: [worker], poll } = await loadDemo();
       worker.reply({ parsed: 'Initial preview' });
