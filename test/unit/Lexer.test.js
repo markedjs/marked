@@ -2534,6 +2534,20 @@ paragraph
       });
 
       describe('reflink', () => {
+        it('skips enumerating definitions when masking text without an opening bracket', (t) => {
+          const lexer = new Lexer();
+          const ownKeys = t.mock.fn(Reflect.ownKeys);
+          lexer.tokens.links = new Proxy({ 'a*b': { href: '/url', title: null } }, { ownKeys });
+
+          lexer.inlineTokens('*text*');
+          assert.strictEqual(ownKeys.mock.callCount(), 0);
+
+          // The asterisk in a reference label must still be masked.
+          const [em] = lexer.inlineTokens('*[link][a*b]*');
+          assert.strictEqual(em.type, 'em');
+          assert.strictEqual(em.tokens[0].type, 'link');
+        });
+
         it('reflink', () => {
           expectInlineTokens({
             md: '[link][]',

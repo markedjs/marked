@@ -1078,8 +1078,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // String with links masked to avoid interference with em and strong
     let maskedSrc = src;
 
-    // Mask out reflinks
-    if (hasLinks(this.tokens.links) && src.includes('[')) {
+    // Check for a possible reflink before enumerating the document's definitions.
+    if (src.includes('[') && hasLinks(this.tokens.links)) {
       const reflinkSearch = this.tokenizer.rules.inline.reflinkSearch;
       const maskReflinks = (str: string): string => {
         let masked = '';
