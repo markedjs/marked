@@ -305,9 +305,10 @@ function handleIframeLoad() {
 let debounceInputDirty;
 function handleInput() {
   clearTimeout(debounceInputDirty);
-  if (gfmVersions.has($markedVerElem.value)) {
-    // GFM api limits requests to 60 per hour so we
-    // are debouncing here to limit unnecessary requests
+  if (checkChangeTimeout !== null && gfmVersions.has($markedVerElem.value)) {
+    // A previous debounce may have fired since the last poll. Wait for
+    // the latest edit before spending a GitHub API request.
+    inputDirty = false;
     debounceInputDirty = setTimeout(() => {
       inputDirty = true;
     }, 500);
