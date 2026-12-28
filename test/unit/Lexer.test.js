@@ -3432,5 +3432,20 @@ paragraph
       );
       assert.strictEqual(customTokenizer.calls, 1);
     });
+
+    it('caps blockTokens recursion depth for deeply nested blockquotes and lists', () => {
+      const bqTokens = new Lexer().lex('> '.repeat(3000) + 'x\n');
+      assert.strictEqual(bqTokens[0].type, 'blockquote');
+
+      const listTokens = new Lexer().lex('- '.repeat(3000) + 'x\n');
+      assert.strictEqual(listTokens[0].type, 'list');
+
+      // Below cap renders normally
+      const html = new Marked().parse('> '.repeat(10) + 'x\n');
+      assert.strictEqual(
+        html,
+        '<blockquote>\n'.repeat(10) + '<p>x</p>\n' + '</blockquote>\n'.repeat(10),
+      );
+    });
   });
 });
