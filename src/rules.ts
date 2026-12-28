@@ -535,7 +535,7 @@ const _inlineLabel = edit(/(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|`+(?
 const _codeLabel = /(?:[^`\[\]\\<]|<(?![a-zA-Z\/!?])|\\[\s\S]|`[^`\[\]]+`(?!`)|``(?!`)[^`\[\]]*(?:`[^`\[\]]+)*``(?!`))*/;
 // Other link text uses the looser `_inlineLabel`. When a `code` label is followed by text
 // and then a `[`, there is no link, so `_inlineLabel` must not look for a later `]`.
-const _linkLabel = edit(/(?:code|(?!code\][^`\[\](]+\[)label)/)
+const _linkLabel = edit(/(?:code|(?!code\][^`\[\]]+\[)label)/)
   .replace(/code/g, _codeLabel)
   .replace('label', _inlineLabel)
   .getRegex();
