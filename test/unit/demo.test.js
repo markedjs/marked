@@ -747,6 +747,27 @@ describe('demo', () => {
     });
 
     for (const version of ['gfm-comment', 'gfm-readme']) {
+      it(`restarts the ${version} debounce when an edit arrives before the next poll`, async() => {
+        const requests = [];
+        const { elements, workers: [worker], timeouts, poll } = await loadDemo({
+          search: `?text=Hello&options={}&version=${version}`,
+          onPost: w => requests.push(w.request.markdown),
+        });
+        worker.reply({ parsed: '<p>Hello</p>' });
+
+        elements['#markdown'].value = 'First';
+        elements['#markdown'].input();
+        timeouts.findLast(t => t.delay === 500).callback();
+        elements['#markdown'].value = 'Second';
+        elements['#markdown'].input();
+        poll();
+        assert.deepEqual(requests, ['Hello']);
+
+        timeouts.findLast(t => t.delay === 500).callback();
+        poll();
+        assert.deepEqual(requests, ['Hello', 'Second']);
+      });
+
       it(`debounces edits for ${version} and cancels debounce when switching to master`, async() => {
         const requests = [];
         const { elements, workers: [worker], timeouts, poll } = await loadDemo({
