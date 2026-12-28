@@ -1,6 +1,6 @@
 import { _Renderer } from './Renderer.ts';
 import { _TextRenderer } from './TextRenderer.ts';
-import { _defaults } from './defaults.ts';
+import { _defaults, getWritableOptions } from './defaults.ts';
 import type { MarkedToken, Token, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
@@ -36,7 +36,7 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
   renderer: _Renderer<ParserOutput, RendererOutput>;
   textRenderer: _TextRenderer<RendererOutput>;
   constructor(options?: MarkedOptions<ParserOutput, RendererOutput>) {
-    this.options = options || _defaults;
+    this.options = getWritableOptions(options);
     this.options.renderer = this.options.renderer || new _Renderer<ParserOutput, RendererOutput>();
     this.renderer = this.options.renderer;
     this.renderer.options = this.options;

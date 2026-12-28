@@ -23,3 +23,9 @@ export let _defaults: MarkedOptions<any, any> = _getDefaults();
 export function changeDefaults<ParserOutput = string, RendererOutput = string>(newDefaults: MarkedOptions<ParserOutput, RendererOutput>) {
   _defaults = newDefaults;
 }
+
+// The lexer and parser attach their tokenizer and renderer to these options.
+export function getWritableOptions<ParserOutput, RendererOutput>(options?: MarkedOptions<ParserOutput, RendererOutput>): MarkedOptions<ParserOutput, RendererOutput> {
+  const opts = options || _defaults;
+  return Object.isExtensible(opts) ? opts : { ...opts };
+}

@@ -1,5 +1,5 @@
 import { _Tokenizer, defaultBlockLexer, defaultBlockTokenizer, defaultInlineAnyPunctuationOutsideCode, defaultInlineAutolink, defaultInlineTag, tokenizeText } from './Tokenizer.ts';
-import { _defaults } from './defaults.ts';
+import { _defaults, getWritableOptions } from './defaults.ts';
 import { other, block, inline, getEmailRules } from './rules.ts';
 import {
   beginInlineCloserScan,
@@ -191,7 +191,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // TokensList cannot be created in one go
     this.tokens = [] as unknown as TokensList;
     this.tokens.links = Object.create(null);
-    this.options = options || _defaults;
+    this.options = getWritableOptions(options);
     this.options.tokenizer = this.options.tokenizer || new _Tokenizer<ParserOutput, RendererOutput>();
     this.tokenizer = this.options.tokenizer;
     this.tokenizer.options = this.options;
