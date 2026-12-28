@@ -533,9 +533,10 @@ const _inlineLabel = edit(/(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|`+(?
 // Text, escapes and code spans with one or two backticks. A code span ends at a run
 // of as many backticks as it starts with.
 const _codeLabel = /(?:[^`\[\]\\<]|<(?![a-zA-Z\/!?])|\\[\s\S]|`[^`\[\]]+`(?!`)|``(?!`)[^`\[\]]*(?:`[^`\[\]]+)*``(?!`))*/;
-// Other link text uses the looser `_inlineLabel`. When a `code` label is followed by text
-// and then a `[`, there is no link, so `_inlineLabel` must not look for a later `]`.
-const _linkLabel = edit(/(?:code|(?!code\][^`\[\]]+\[)label)/)
+// Other link text uses the looser `_inlineLabel`. When a `code` label is followed by text,
+// there is no link, so `_inlineLabel` must not look for a later `]`. A backtick or `[` may
+// still belong to an extension's token.
+const _linkLabel = edit(/(?:code|(?!code\][^`\[])label)/)
   .replace(/code/g, _codeLabel)
   .replace('label', _inlineLabel)
   .getRegex();
