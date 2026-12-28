@@ -190,24 +190,30 @@ function isListText(text: string, other: Rules['other'], lazyTable?: boolean) {
   return !interrupt || (lazyTable && interrupt[0] === '|');
 }
 
-// The code fence left open after a line of a list item: '' if none, or '?' once the item
-// holds a nested container or HTML, where a fence-like line may not be a fence
+// The code fence left open after a line of a list item: '' if none, '>' once the item holds a nested container,
+// or '?' if unsure, after HTML or a fence that may be in that container, as a fence-like line may not open a fence
 function trackFence(fence: string, line: string, { other }: Rules) {
   if (fence === '?') {
     return fence;
   }
-  if (fence) {
+  if (fence && fence !== '>') {
     return closesFence(line, fence, other) ? '' : fence;
   }
   let i = 0;
   while (i < 3 && line[i] === ' ') {
     i++;
   }
-  if (line[i] === '<' || line[i] === '>' || other.blockquoteListItemStart.test(line)) {
+  if (line[i] === '<') {
     return '?';
   }
-  if (line[i] !== '`' && line[i] !== '~') return '';
-  return other.blockquoteFenceOpen.exec(line)?.[1] ?? '';
+  if (!fence && (line[i] === '>' || other.blockquoteListItemStart.test(line))) {
+    return '>';
+  }
+  if (line[i] !== '`' && line[i] !== '~') return fence;
+  const open = other.blockquoteFenceOpen.exec(line)?.[1];
+  if (!open) return fence;
+  // Nested list items only hold lines indented 2+ columns, and block quotes only hold a fence after their marker
+  return fence && i > 1 ? '?' : open;
 }
 
 // List item contents are lexed with leading tabs expanded to spaces, which
@@ -921,7 +927,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     textCol = -2;
                   }
                 }
-                if (nestedFence || (fence && fence !== '?')) {
+                if (nestedFence || fence.length > 2) {
                   break;
                 }
                 // A line of only markers can end in an empty list item, which leaves no paragraph open.
