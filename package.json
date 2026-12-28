@@ -52,7 +52,7 @@
     "@arethetypeswrong/cli": "^0.18.6",
     "@markedjs/eslint-config": "^1.0.14",
     "@markedjs/testutils": "18.2.0-0",
-    "@semantic-release/commit-analyzer": "^13.0.1",
+    "@semantic-release/commit-analyzer": "^14.0.0",
     "@semantic-release/git": "^12.0.0",
     "@semantic-release/github": "^13.0.2",
     "@semantic-release/npm": "^14.0.0",
