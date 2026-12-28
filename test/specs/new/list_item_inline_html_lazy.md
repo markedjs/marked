@@ -11,3 +11,13 @@ to the clipboard
 + <div>x</div>
       bar
 baz
+
+- <span>
+      bar</span>
+baz
+
+- Key | Action
+  --- | ---
+  <kbd>Ctrl</kbd> | Copy
+      code
+outside

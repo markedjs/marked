@@ -190,7 +190,7 @@ function isListText(text: string, { block, other }: Rules, lazyTable?: boolean) 
   return !interrupt
     || (lazyTable && interrupt[0] === '|')
     // An autolink or inline HTML starts a paragraph, not an html block
-    || (interrupt[0] === '<' && !block.html.test(text));
+    || (interrupt[0] === '<' && (lazyTable || !text.includes('|')) && !block.html.test(text));
 }
 
 // The code fence left open after a line of a list item: '' if none, or '?' once the item
@@ -1032,7 +1032,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   }
                 }
                 // The nested tokenizers may be unsure after such a line, so do not pad the ones after it
-                if (!isListText(nextLineText, this.rules)) textListIndent = -1;
+                if (textCol >= 0 && textListIndent >= 0 && !isListText(nextLineText, this.rules)) textListIndent = -1;
               }
               itemContents += '\n' + continuation;
               textChecked = itemContents.length + 1;
