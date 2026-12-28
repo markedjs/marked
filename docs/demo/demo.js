@@ -282,8 +282,8 @@ function setInitialOutputType() {
 }
 
 function handleIframeLoad() {
-  lastInput = null;
-  inputDirty = true;
+  // The Worker may have replied before the iframe was ready.
+  setPreview($htmlElem.value, $previewElem.classList.contains('error'));
 
   // Apply current theme to the iframe
   try {
@@ -516,7 +516,7 @@ function setResponseTime(ms) {
   );
 }
 
-function setParsed(parsed, lexed, isError = false) {
+function setPreview(parsed, isError) {
   try {
     const body = $previewIframe.contentDocument.body;
     if (isError) {
@@ -525,6 +525,10 @@ function setParsed(parsed, lexed, isError = false) {
       body.innerHTML = parsed;
     }
   } catch {}
+}
+
+function setParsed(parsed, lexed, isError = false) {
+  setPreview(parsed, isError);
   $htmlElem.value = parsed;
   $lexerElem.value = lexed;
 }

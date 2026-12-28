@@ -177,6 +177,42 @@ describe('demo', () => {
       assert.equal(requests.length, 2);
     });
 
+    it('keeps an in-flight parse when the preview iframe loads', async() => {
+      const { elements, workers, poll } = await loadDemo();
+      const body = {};
+      const iframe = elements['#preview iframe'];
+      iframe.contentDocument = { body };
+      iframe.load();
+      poll();
+
+      assert.equal(workers.length, 1);
+      workers[0].reply({ parsed: '<p>Hello</p>' });
+      assert.equal(body.innerHTML, '<p>Hello</p>');
+    });
+
+    it('restores the preview on iframe load without sending a pending GFM edit early', async() => {
+      const requests = [];
+      const { elements, workers: [worker], timeouts, poll } = await loadDemo({
+        search: '?text=Hello&version=gfm-readme&options={}',
+        onPost: w => requests.push(w.request.markdown),
+      });
+      worker.reply({ parsed: '<p>Hello</p>' });
+      elements['#markdown'].value = 'Edited';
+      elements['#markdown'].input();
+
+      const body = {};
+      const iframe = elements['#preview iframe'];
+      iframe.contentDocument = { body };
+      iframe.load();
+      poll();
+      assert.deepEqual(requests, ['Hello']);
+      assert.equal(body.innerHTML, '<p>Hello</p>');
+
+      timeouts.findLast(t => t.delay === 500).callback();
+      poll();
+      assert.deepEqual(requests, ['Hello', 'Edited']);
+    });
+
     it('supersedes an in-flight parse and ignores messages from the old Worker', async() => {
       const { elements, workers, poll } = await loadDemo();
       const first = workers[0];
@@ -423,6 +459,11 @@ describe('demo', () => {
       assert.equal(body.innerHTML, '');
 
       workers[0].onerror(new Error('Unexpected <token>'));
+      assert.equal(body.textContent, 'Unexpected <token>');
+      assert.equal(body.innerHTML, '');
+
+      body.textContent = '';
+      elements['#preview iframe'].load();
       assert.equal(body.textContent, 'Unexpected <token>');
       assert.equal(body.innerHTML, '');
 
