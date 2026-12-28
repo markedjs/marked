@@ -323,6 +323,33 @@ lheading 2
       });
     });
 
+    it('should keep Unicode whitespace around heading text and its hashes', () => {
+      expectTokens({
+        md: '### \u3000foo #\u3000',
+        tokens: [{
+          type: 'heading',
+          raw: '### \u3000foo #\u3000',
+          depth: 3,
+          text: '\u3000foo #\u3000',
+          tokens: [{ type: 'text', raw: '\u3000foo #\u3000', text: '\u3000foo #\u3000', escaped: false }],
+        }],
+      });
+    });
+
+    it('should trim Unicode whitespace in pedantic headings', () => {
+      expectTokens({
+        md: '### #\u00a0',
+        options: { pedantic: true },
+        tokens: [{
+          type: 'heading',
+          raw: '### #\u00a0',
+          depth: 3,
+          text: '',
+          tokens: [],
+        }],
+      });
+    });
+
     it('should not strip trailing hashes without preceding space', () => {
       expectTokens({
         md: '## heading##',
@@ -781,6 +808,46 @@ a | b
       assert.strictEqual(heading.type, 'heading');
     });
 
+    it('distinguishes original paragraph spaces from tab padding in a quoted list', () => {
+      for (const [padding, text] of [['  ', '  next'], ['\t', 'next']]) {
+        const [quote] = Lexer.lex(`> \t- Example\n>\n> \t  ${padding}next\n`);
+        const paragraph = quote.tokens[0].items[0].tokens.at(-1);
+        assert.strictEqual(paragraph.raw, '  next');
+        assert.strictEqual(paragraph.text, text);
+      }
+    });
+
+    it('only measures columns near each replayed container', () => {
+      for (const marker of ['>', '-']) {
+        const markdown = `> ${marker} Question\nmore context\n> # Reply\n`.repeat(16) + '> \tDone\n';
+        let visits = 0;
+        const lexer = new Lexer();
+        lexer.state.lineColumn = () => {
+          visits++;
+          return 0;
+        };
+        const [quote] = lexer.lex(markdown);
+        // Count work instead of timing a parse on a particular machine.
+        assert.strictEqual(quote.tokens.length, 33);
+        assert.ok(visits > 0 && visits <= 4 * quote.tokens.length, marker);
+      }
+    });
+
+    it('passes the entire replay to a custom blockquote tokenizer', () => {
+      const tail = 'x'.repeat(100);
+      const replays = [];
+      const marked = new Marked({
+        tokenizer: {
+          blockquote(src) {
+            if (src.startsWith('> a\n')) replays.push(src);
+            return false;
+          },
+        },
+      });
+      marked.parse('> > a\nb\n> # h\n> ' + tail + '\n> end\n');
+      assert.deepStrictEqual(replays, ['> a\nb\n# h\n' + tail + '\nend']);
+    });
+
     it('passes the entire replay to a custom list tokenizer', () => {
       const tail = 'x'.repeat(100);
       const replays = [];
@@ -794,6 +861,28 @@ a | b
       });
       marked.parse('> \t- a\nb\n> \t# h\n> ' + tail + '\n> end\n');
       assert.deepStrictEqual(replays, ['  - a\nb\n  # h\n' + tail + '\nend']);
+    });
+
+    it('keeps quote boundaries when a custom tokenizer handles indented code', () => {
+      const seen = [];
+      const marked = new Marked({
+        tokenizer: {
+          code(src) {
+            if (!src.startsWith('    code')) return false;
+            seen.push(src);
+            return { type: 'hr', raw: '    code' };
+          },
+        },
+      });
+      const [quote, outside] = marked.lexer('> \t- a\nb\n> \t  # h\n> \t      code\n\tfoo\n');
+      assert.deepStrictEqual(seen, ['    code']);
+      assert.strictEqual(quote.tokens[0].items[0].tokens.at(-1).type, 'hr');
+      assert.strictEqual(outside.type, 'code');
+
+      // A paragraph after a closed fence can still accept a lazy line.
+      const tokens = marked.lexer('> \t- a\nb\n> \t  ~~~\n> \t  ~~~\n> \t  text\n> \t      indented\n\tfoo\n');
+      assert.strictEqual(tokens.length, 1);
+      assert.ok(tokens[0].raw.endsWith('\tfoo\n'));
     });
 
     it('ignores enclosing columns when calling blockTokens directly in pedantic mode', () => {
@@ -2284,7 +2373,7 @@ paragraph
             raw: '<div>\n  html\n</div>',
             pre: false,
             block: true,
-            text: '<div>\n  html\n</div>',
+            text: '<div>\n  html\n</div>\n',
           },
           {
             type: 'space',
@@ -2442,6 +2531,17 @@ paragraph
           tokens: [
             { type: 'html', raw: '<code>', inLink: false, inRawBlock: true, block: false, text: '<code>' },
             { type: 'text', raw: 'a_b*c~d > 1', text: 'a_b*c~d > 1', escaped: true },
+            { type: 'html', raw: '</code>', inLink: false, inRawBlock: false, block: false, text: '</code>' },
+          ],
+        });
+      });
+
+      it('unresolved reflink inside inline raw html stays one escaped text token', () => {
+        expectInlineTokens({
+          md: '<code>[0] < 1 && ![x] > 2</code>',
+          tokens: [
+            { type: 'html', raw: '<code>', inLink: false, inRawBlock: true, block: false, text: '<code>' },
+            { type: 'text', raw: '[0] < 1 && ![x] > 2', text: '[0] < 1 && ![x] > 2', escaped: true },
             { type: 'html', raw: '</code>', inLink: false, inRawBlock: false, block: false, text: '</code>' },
           ],
         });
@@ -2869,6 +2969,29 @@ paragraph
           });
         });
 
+        it('url email with escaped local-part character', () => {
+          expectInlineTokens({
+            md: 'john\\_doe@example.com',
+            options: { gfm: true },
+            tokens: [
+              {
+                type: 'link',
+                raw: 'john\\_doe@example.com',
+                text: 'john_doe@example.com',
+                href: 'mailto:john_doe@example.com',
+                autolink: true,
+                tokens: [
+                  {
+                    type: 'text',
+                    raw: 'john_doe@example.com',
+                    text: 'john_doe@example.com',
+                  },
+                ],
+              },
+            ],
+          });
+        });
+
         it('url email protocols', () => {
           expectInlineTokens({
             md: 'Contact mailto:foo@bar.baz and (xmpp:bar@baz.qux/resource).',
@@ -3276,6 +3399,140 @@ paragraph
       } finally {
         lexer.tokenizer.rules.inline.emStrongLDelim = originalEmStrongLDelim;
       }
+    });
+  });
+
+  describe('nested parses', () => {
+    for (const fail of [false, true]) {
+      it('restores block tokenizer context after a nested parse ' + (fail ? 'throws' : 'returns'), () => {
+        const instance = new Marked({
+          tokenizer: {
+            heading(src) {
+              if (!/^# ([^\n]+)/.test(src)) {
+                return false;
+              }
+              const lexer = this.lexer;
+              const options = this.options;
+              const rules = this.rules;
+              if (fail) {
+                assert.throws(() => instance.parseInline('`inner`', { gfm: false }), /inner lex failed/);
+              } else {
+                assert.strictEqual(instance.parseInline('~~inner~~', { gfm: false }), '~~inner~~');
+              }
+              assert.strictEqual(this.lexer, lexer);
+              assert.strictEqual(this.options, options);
+              assert.strictEqual(this.rules, rules);
+              assert.strictEqual(this.options.gfm, true);
+              return false;
+            },
+            codespan(src) {
+              if (src.startsWith('`inner`')) {
+                assert.strictEqual(this.options.gfm, false);
+                if (fail) {
+                  throw new Error('inner lex failed');
+                }
+              }
+              return false;
+            },
+          },
+        });
+
+        assert.strictEqual(
+          instance.parse('# title\n\n~~after~~', { gfm: true }),
+          '<h1>title</h1>\n<p><del>after</del></p>\n',
+        );
+      });
+
+      it('restores inline tokenizer context after a nested parse ' + (fail ? 'throws' : 'returns'), () => {
+        const instance = new Marked({
+          tokenizer: {
+            codespan(src) {
+              if (!src.startsWith('`trigger`')) {
+                return false;
+              }
+              const lexer = this.lexer;
+              const options = this.options;
+              const rules = this.rules;
+              if (fail) {
+                assert.throws(() => instance.parse('# inner', { gfm: false, pedantic: true }), /inner block failed/);
+              } else {
+                assert.strictEqual(instance.parse('~~inner~~', { gfm: false, pedantic: true }), '<p>~~inner~~</p>\n');
+              }
+              assert.strictEqual(this.lexer, lexer);
+              assert.strictEqual(this.options, options);
+              assert.strictEqual(this.rules, rules);
+              assert.strictEqual(this.options.gfm, true);
+              assert.strictEqual(this.options.pedantic, false);
+              return false;
+            },
+            heading(src) {
+              if (src.startsWith('# inner')) {
+                assert.strictEqual(this.options.pedantic, true);
+                if (fail) {
+                  throw new Error('inner block failed');
+                }
+              }
+              return false;
+            },
+          },
+        });
+
+        assert.strictEqual(
+          instance.parseInline('`trigger` ~~after~~', { gfm: true, pedantic: false }),
+          '<code>trigger</code> <del>after</del>',
+        );
+      });
+    }
+
+    it('restores lazily created default tokenizer during nested instance.lexer() calls', () => {
+      const instance = new Marked({
+        extensions: [{
+          name: 'trigger',
+          level: 'block',
+          tokenizer(src) {
+            if (src.startsWith('!\n')) {
+              assert.strictEqual(instance.parseInline('~~inner~~', { gfm: false }), '~~inner~~');
+              return { type: 'trigger', raw: '!\n' };
+            }
+          },
+          renderer() {
+            return '';
+          },
+        }],
+      });
+
+      const tokens = instance.lexer('!\n\n~~after~~');
+      const paragraph = tokens.find(t => t.type === 'paragraph');
+      assert.ok(paragraph);
+      assert.strictEqual(paragraph.tokens.length, 1);
+      assert.strictEqual(paragraph.tokens[0].type, 'del');
+    });
+
+    it('preserves custom Tokenizer subclass identity and private state across nested parses', () => {
+      class CustomTokenizer extends Tokenizer {
+        #calls = 0;
+
+        heading(src) {
+          if (src.startsWith('# outer')) {
+            this.#calls++;
+            assert.strictEqual(instance.parseInline('~~inner~~', { gfm: false }), '~~inner~~');
+            assert.strictEqual(this, customTokenizer);
+          }
+          return super.heading(src);
+        }
+
+        get calls() {
+          return this.#calls;
+        }
+      }
+
+      const customTokenizer = new CustomTokenizer();
+      const instance = new Marked().setOptions({ tokenizer: customTokenizer });
+      assert.strictEqual(
+        instance.parse('# outer\n\n~~after~~', { gfm: true }),
+        '<h1>outer</h1>\n<p><del>after</del></p>\n',
+      );
+      assert.strictEqual(customTokenizer.calls, 1);
     });
   });
 });

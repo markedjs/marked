@@ -67,3 +67,14 @@ b
 >   - text
 >   ===
 	foo
+
+> 	- a
+b
+> 	-     code
+    foo
+bar
+
+> 	- a
+b
+> 	- -     code
+	foo

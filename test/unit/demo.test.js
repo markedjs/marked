@@ -177,6 +177,42 @@ describe('demo', () => {
       assert.equal(requests.length, 2);
     });
 
+    it('keeps an in-flight parse when the preview iframe loads', async() => {
+      const { elements, workers, poll } = await loadDemo();
+      const body = {};
+      const iframe = elements['#preview iframe'];
+      iframe.contentDocument = { body };
+      iframe.load();
+      poll();
+
+      assert.equal(workers.length, 1);
+      workers[0].reply({ parsed: '<p>Hello</p>' });
+      assert.equal(body.innerHTML, '<p>Hello</p>');
+    });
+
+    it('restores the preview on iframe load without sending a pending GFM edit early', async() => {
+      const requests = [];
+      const { elements, workers: [worker], timeouts, poll } = await loadDemo({
+        search: '?text=Hello&version=gfm-readme&options={}',
+        onPost: w => requests.push(w.request.markdown),
+      });
+      worker.reply({ parsed: '<p>Hello</p>' });
+      elements['#markdown'].value = 'Edited';
+      elements['#markdown'].input();
+
+      const body = {};
+      const iframe = elements['#preview iframe'];
+      iframe.contentDocument = { body };
+      iframe.load();
+      poll();
+      assert.deepEqual(requests, ['Hello']);
+      assert.equal(body.innerHTML, '<p>Hello</p>');
+
+      timeouts.findLast(t => t.delay === 500).callback();
+      poll();
+      assert.deepEqual(requests, ['Hello', 'Edited']);
+    });
+
     it('supersedes an in-flight parse and ignores messages from the old Worker', async() => {
       const { elements, workers, poll } = await loadDemo();
       const first = workers[0];
@@ -306,6 +342,23 @@ describe('demo', () => {
       assert.equal(requests[2].options.gfm, true);
     });
 
+    it('clears the permalink even if the Worker fails to load defaults', async() => {
+      let url;
+      const { elements, workers: [worker], poll } = await loadDemo({
+        replaceState(state, title, href) { url = href; },
+      });
+      worker.reply({ parsed: 'Hello' });
+
+      elements['#clear'].click();
+      assert.equal(worker.request.task, 'defaults');
+      worker.onerror(new Error('Cannot load that version of marked'));
+      await nextTurn();
+      poll();
+
+      assert.equal(elements['#permalink'].href, '?text=&options=%7B%7D&version=master');
+      assert.equal(url, elements['#permalink'].href);
+    });
+
     it('keeps options edited while Clear is loading defaults', async() => {
       const { elements, workers: [worker], poll } = await loadDemo();
       worker.reply({ parsed: 'Initial preview' });
@@ -406,6 +459,11 @@ describe('demo', () => {
       assert.equal(body.innerHTML, '');
 
       workers[0].onerror(new Error('Unexpected <token>'));
+      assert.equal(body.textContent, 'Unexpected <token>');
+      assert.equal(body.innerHTML, '');
+
+      body.textContent = '';
+      elements['#preview iframe'].load();
       assert.equal(body.textContent, 'Unexpected <token>');
       assert.equal(body.innerHTML, '');
 
@@ -747,6 +805,27 @@ describe('demo', () => {
     });
 
     for (const version of ['gfm-comment', 'gfm-readme']) {
+      it(`restarts the ${version} debounce when an edit arrives before the next poll`, async() => {
+        const requests = [];
+        const { elements, workers: [worker], timeouts, poll } = await loadDemo({
+          search: `?text=Hello&options={}&version=${version}`,
+          onPost: w => requests.push(w.request.markdown),
+        });
+        worker.reply({ parsed: '<p>Hello</p>' });
+
+        elements['#markdown'].value = 'First';
+        elements['#markdown'].input();
+        timeouts.findLast(t => t.delay === 500).callback();
+        elements['#markdown'].value = 'Second';
+        elements['#markdown'].input();
+        poll();
+        assert.deepEqual(requests, ['Hello']);
+
+        timeouts.findLast(t => t.delay === 500).callback();
+        poll();
+        assert.deepEqual(requests, ['Hello', 'Second']);
+      });
+
       it(`debounces edits for ${version} and cancels debounce when switching to master`, async() => {
         const requests = [];
         const { elements, workers: [worker], timeouts, poll } = await loadDemo({
@@ -794,6 +873,20 @@ describe('demo', () => {
 
       const readmeDefaults = await worker.send({ id: 2, task: 'defaults', version: 'gfm-readme' });
       assert.deepEqual({ ...readmeDefaults.defaults }, {});
+    });
+
+    it('returns an empty preview without contacting GitHub when all text is deleted', async() => {
+      let requests = 0;
+      const worker = loadWorker(async() => {
+        requests++;
+        throw new Error('Offline');
+      });
+
+      for (const version of ['gfm-comment', 'gfm-readme']) {
+        const result = await worker.send({ id: 1, task: 'parse', version, markdown: '' });
+        assert.equal(result.parsed, '');
+      }
+      assert.equal(requests, 0);
     });
 
     it('sends the right mode and keeps separate caches for gfm-comment and gfm-readme', async() => {

@@ -50,6 +50,10 @@ export function decodeNumericCharacterReferences(text: string) {
 }
 
 export function cleanUrl(href: string) {
+  // encodeURI keeps these characters, and the %25 it makes from % is decoded back.
+  if (other.unchangedUrl.test(href)) {
+    return href;
+  }
   try {
     href = encodeURI(href).replace(other.percentDecode, '%');
   } catch {
@@ -613,14 +617,13 @@ export function findCodeCloser(src: string, pos: number, length: number): number
 // that many columns. Tabs straddling the limit leave their remaining spaces.
 export function expandTabs(line: string, indent = 0, limit?: number) {
   if (!line.includes('\t')) return line;
-  let i = 0;
   let col = indent;
   let expanded = '';
-  for (const char of line) {
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i];
     if (limit !== undefined && (col - indent >= limit || (char !== ' ' && char !== '\t'))) {
       return expanded + line.slice(i);
     }
-    i++;
     if (char === '\t') {
       const added = 4 - (col % 4);
       expanded += ' '.repeat(added);
