@@ -526,12 +526,18 @@ const _inlineLabelBrackets = /\[(?:\\[\s\S]|[^\[\]\\])*\]/;
 // CommonMark lets the brackets in a link label nest to any depth, which a regex
 // cannot follow, so it stops at a fixed one. Two levels is what the spec suite
 // asks for: a third and a fourth flip no further example.
-// A label of text, simple tags, brackets and code spans with one or two backticks.
-// A backtick inside a double backtick code span does not close it.
-const _inlineLabelCode = /(?:[^`\[\]\\<]|<(?![a-zA-Z\/!?])|<\/?[a-zA-Z](?:[^`\[\]\\<>"']|"[^"`\[\]\\]*")*>|\\[\s\S]|`[^`\[\]]+`(?!`)|``(?!`)[^`\[\]]*(?:`[^`\[\]]+)*``(?!`)|\[[^`\[\]\\<]*\](?:\([^`\[\]\\<()]*\)|(?!\()))*(?=\][^`\[\](]*[(\[])/;
-const _inlineLabel = edit(/(?:code|(?!code)(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|`+(?!`)[^`]*?`+(?!`)|``+(?=\])|[^\[\]\\`])*?)/)
-  .replace(/code/g, _inlineLabelCode)
+const _inlineLabel = edit(/(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|`+(?!`)[^`]*?`+(?!`)|``+(?=\])|[^\[\]\\`])*?/)
   .replace('brackets', _inlineLabelBrackets)
+  .getRegex();
+
+// Text, escapes and code spans with one or two backticks. A code span ends at a run
+// of as many backticks as it starts with.
+const _codeLabel = /(?:[^`\[\]\\<]|<(?![a-zA-Z\/!?])|\\[\s\S]|`[^`\[\]]+`(?!`)|``(?!`)[^`\[\]]*(?:`[^`\[\]]+)*``(?!`))*/;
+// Other link text uses the looser `_inlineLabel`. When a `code` label is followed by text
+// and then a `[`, there is no link, so `_inlineLabel` must not look for a later `]`.
+const _linkLabel = edit(/(?:code|(?!code\][^`\[\](]+\[)label)/)
+  .replace(/code/g, _codeLabel)
+  .replace('label', _inlineLabel)
   .getRegex();
 
 // Bare link destinations allow balanced parentheses (CommonMark asks for at
@@ -556,14 +562,14 @@ const _bareHref = edit(/(?!<)(?:char|p3)+/)
   .getRegex();
 
 const link = edit(/^!?\[(label)\]\([ \t\n]*(href)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(title))?[ \t\n]*\)/)
-  .replace('label', _inlineLabel)
+  .replace('label', _linkLabel)
   .replace('href', edit(/<(?:\\.|[^\n<>\\])*>|bareHref|(?=\))/).replace('bareHref', _bareHref).getRegex())
   // Same as the definition title: the escaped character is not the closer.
   .replace('title', /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\)/)
   .getRegex();
 
 const reflink = edit(/^!?\[(label)\]\[(ref)\]/)
-  .replace('label', _inlineLabel)
+  .replace('label', _linkLabel)
   .replace('ref', _blockLabel)
   .getRegex();
 
