@@ -20,7 +20,7 @@ import {
   findCodeCloser,
   hasPossibleTagCloser,
 } from './helpers.ts';
-import { getParagraphRule, inline, type Rules } from './rules.ts';
+import { block, getParagraphRule, inline, type Rules } from './rules.ts';
 import type { _Lexer } from './Lexer.ts';
 import type { Links, Tokens, Token } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
@@ -31,6 +31,7 @@ export const defaultInlineTag = inline.normal.tag;
 export const defaultInlineAutolink = inline.normal.autolink;
 export const defaultInlineCode = inline.normal.code;
 export const defaultInlineAnyPunctuationOutsideCode = inline.normal.anyPunctuationOutsideCode;
+const defaultBlockFences = block.normal.fences;
 
 /**
  * Advance past a code span starting at `pos` (where `src[pos] === '`'`), or past
@@ -210,15 +211,18 @@ function trackFence(fence: string, line: string, { other }: Rules) {
   return other.blockquoteFenceOpen.exec(line)?.[1] ?? '';
 }
 
-// Whether the last block of a list item, or of the last item of a list ending it, is a code fence that is never closed
-function endsInOpenFence(tokens: Token[], other: Rules['other']): boolean {
-  let last = tokens.at(-1);
-  // The blank lines after a nested list are not part of its raw
-  if (last?.type === 'space') last = tokens.at(-2);
-  if (last?.type === 'list') {
-    return endsInOpenFence((last as Tokens.List).items.at(-1)?.tokens ?? [], other);
+// The last block of a list item. The blank lines after a nested list are a token of their own
+function lastBlock(tokens: Token[] | undefined): Token | undefined {
+  const last = tokens?.at(-1);
+  return last?.type === 'space' ? tokens?.at(-2) : last;
+}
+
+// Whether a block is a code fence that is never closed, or a list whose last item ends in one
+function endsInOpenFence(last: Token | undefined, other: Rules['other']): boolean {
+  while (last?.type === 'list') {
+    last = lastBlock((last as Tokens.List).items?.at(-1)?.tokens);
   }
-  if (last?.type !== 'code') return false;
+  if (last?.type !== 'code' || last.codeBlockStyle === 'indented') return false;
   const open = other.blockquoteFenceOpen.exec(firstLine(last.raw))?.[1];
   if (!open) return false;
   const raw = trimTrailingSpaceTabNewline(last.raw);
@@ -761,6 +765,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         && this.fences === _Tokenizer.prototype.fences
         && !this.options.extensions?.block?.length;
       const fenceTabIndents: number[] = [];
+      // A custom fences rule or tokenizer decides for itself where its code ends
+      const canCheckOpenFence = !pedantic
+        && this.fences === defaultBlockTokenizer.fences
+        && block.fences === defaultBlockFences;
       // Check if current bullet point can start a new List Item
       while (src && (cap = itemRegex.exec(src)) && !block.hr.test(src)) {
         let itemContents = '';
@@ -1123,15 +1131,13 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         }
 
         if (!list.loose) {
-          // A blank line after an item makes the list loose, unless it is code of a fence the item leaves open.
-          // The last item was trimmed above, so it never ends with one
-          list.loose = other.doubleBlankLine.test(item.raw) && !endsInOpenFence(item.tokens, other);
-          for (const token of item.tokens) {
-            if (token.type === 'space' && other.anyLine.test(token.raw)) {
-              list.loose = true;
-              break;
-            }
-          }
+          // Blank lines between items or between the blocks of an item make the list loose, unless they are code of
+          // a fence left open before them. The last item was trimmed above, so it never ends with a blank line
+          const { tokens } = item;
+          list.loose = (i < list.items.length - 1 && other.doubleBlankLine.test(item.raw)
+              && !(canCheckOpenFence && endsInOpenFence(lastBlock(tokens), other)))
+            || tokens.some((token, j) => token.type === 'space' && other.anyLine.test(token.raw)
+              && !(canCheckOpenFence && tokens[j - 1]?.type === 'list' && endsInOpenFence(tokens[j - 1], other)));
         }
       }
 

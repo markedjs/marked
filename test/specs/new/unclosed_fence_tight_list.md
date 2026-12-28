@@ -36,3 +36,46 @@
   > quoted
 
 - loose
+
+***
+
+- a
+- - ```
+    two blank lines
+
+
+- b
+
+***
+
+- - ```
+    sibling text
+
+  b
+- c
+
+***
+
+- - ```
+    sibling list
+
+  * b
+- c
+
+***
+
+- - - ```
+      deeper
+
+
+    b
+- c
+
+***
+
+- - ```
+    closed
+    ```
+
+  loose
+- c

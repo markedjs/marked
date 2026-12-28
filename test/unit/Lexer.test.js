@@ -512,6 +512,43 @@ lheading 2
       assert.strictEqual(table.header[0].text, '<div>');
     });
 
+    it('should not take code from a custom fences tokenizer for an unclosed fence', () => {
+      const marked = new Marked({
+        tokenizer: {
+          fences(src) {
+            const cap = /^```js\n([\s\S]*?)\nend(?:\n|$)/.exec(src);
+            return cap ? { type: 'code', raw: cap[0], lang: 'js', text: cap[1] } : false;
+          },
+        },
+      });
+      const src = '- ```js\n  x\n  end\n\n- b';
+      assert.strictEqual(marked.lexer(src)[0].loose, true);
+      assert.strictEqual(new Marked().lexer(src)[0].loose, false);
+    });
+
+    it('should not take code from a custom fences rule for an unclosed fence', () => {
+      const lexer = new Lexer();
+      lexer.tokenizer.rules.block = {
+        ...lexer.tokenizer.rules.block,
+        fences: /^(```)([^\n]*)\n([\s\S]*?)\nend(?:\n|$)/,
+      };
+      assert.strictEqual(lexer.lex('- ```js\n  x\n  end\n\n- b')[0].loose, true);
+    });
+
+    it('should accept a list token without items at the end of a list item', () => {
+      const marked = new Marked({
+        extensions: [{
+          name: 'list',
+          level: 'block',
+          tokenizer(src) {
+            const cap = /^@list(?:\n+|$)/.exec(src);
+            if (cap) return { type: 'list', raw: cap[0] };
+          },
+        }],
+      });
+      assert.strictEqual(marked.lexer('- @list\n\n- b')[0].loose, true);
+    });
+
     it('should expose alignment rules to custom table tokenizers', () => {
       let align;
       const marked = new Marked({
