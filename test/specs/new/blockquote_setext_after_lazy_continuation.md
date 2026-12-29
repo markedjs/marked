@@ -1,5 +1,4 @@
 ---
-gfm: false
 renderExact: true
 ---
 > *First
@@ -16,3 +15,19 @@ two
 > Plain
 text
 > # Heading
+
+> foo
+bar | baz
+> --- | ---
+> ===
+
+> foo
+bar
+> a | b
+> --- | ---
+> ===
+
+> foo
+bar | baz
+--- | ---
+> ===

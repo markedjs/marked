@@ -454,8 +454,18 @@ function tableColumns(header: RegExpExecArray | null, rules: Rules) {
   if (headers.length === aligns.length) return [headers, aligns];
 }
 
-// CommonMark and GFM share these rules. A custom rule must still see each chunk.
-const { lheading: defaultLheading, lheadingAfterDef: defaultLheadingAfterDef } = block.normal;
+// A lexer can replace individual rules in place, so compare against snapshots.
+const defaultBlockNormal = { ...block.normal };
+const defaultBlockGfm = { ...block.gfm };
+
+function hasDefaultBlockRules(rules: Rules['block'], gfm?: boolean) {
+  const defaults = gfm ? defaultBlockGfm : defaultBlockNormal;
+  for (const name in defaults) {
+    const key = name as keyof typeof defaults;
+    if (rules[key] !== defaults[key]) return false;
+  }
+  return true;
+}
 
 // A lazy delimiter is part of the heading. Only a real table interrupts it.
 function setextTableStop<P, R>(tokenizer: _Tokenizer<P, R>, src: string, text: string) {
@@ -471,14 +481,13 @@ function setextTableStop<P, R>(tokenizer: _Tokenizer<P, R>, src: string, text: s
   }
 }
 
-function setextHeading<P, R>(tokenizer: _Tokenizer<P, R>, cap: RegExpExecArray, text: string, previous?: Tokens.Paragraph): Tokens.Heading {
-  const raw = rtrim(cap[0], '\n');
+function setextHeading<P, R>(tokenizer: _Tokenizer<P, R>, raw: string, underline: string, text: string, previous?: Tokens.Paragraph): Tokens.Heading {
   // Reuse the pending paragraph so inline markup can span the chunk boundary.
   if (previous) tokenizer.lexer.inlineQueue.at(-1)!.src = text;
   return {
     type: 'heading',
     raw: previous ? previous.raw + '\n' + raw : raw,
-    depth: cap[2].charAt(0) === '=' ? 1 : 2,
+    depth: underline.charAt(0) === '=' ? 1 : 2,
     text,
     tokens: previous?.tokens ?? tokenizer.lexer.inline(text),
   };
@@ -659,7 +668,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 columns?.set(end, col + Number(space));
               }
               if (space) line = line.slice(1);
-              if (lineStart && j && other.listSetextUnderline.test(line)) underline = true;
+              if (lineStart && j && !underline && other.listSetextUnderline.test(line)) underline = true;
             } else if (!replay && j && other.listSetextUnderline.test(line)) {
               line = '    ' + line.trimStart();
             } else if (replay?.type === 'list' && tables && other.tableDelimiterRow.test(line)) {
@@ -705,15 +714,14 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           // A quoted Setext underline can finish a paragraph that started
           // before this chunk's lazy continuation.
           const previous = underline && !pedantic ? tokens.at(-1) : undefined;
-          if (previous?.type === 'paragraph' && this.rules.block.lheading === defaultLheading
-            && this.rules.block.lheadingAfterDef === defaultLheadingAfterDef && hasDefaultBlocks(this)) {
+          if (previous?.type === 'paragraph' && hasDefaultBlocks(this) && hasDefaultBlockRules(this.rules.block, this.options.gfm)) {
             // Like a continuation after a definition, this line can be indented.
-            const match = defaultLheadingAfterDef.exec(currentText);
+            const match = this.rules.block.lheadingAfterDef.exec(currentText);
             if (match && !setextTableStop(this, currentText, match[1])) {
               const text = trimTrailingSpaceTabNewline(previous.text + '\n' + match[1]).replace(other.setextContinuationIndent, '\n');
-              const heading = setextHeading(this, match, text, previous as Tokens.Paragraph);
-              tokens[tokens.length - 1] = heading;
-              currentText = currentText.slice(heading.raw.length - previous.raw.length - 1);
+              const raw = rtrim(match[0], '\n');
+              tokens[tokens.length - 1] = setextHeading(this, raw, match[2], text, previous as Tokens.Paragraph);
+              currentText = currentText.slice(raw.length);
             }
           }
           this.lexer.blockTokens(currentText, tokens, true);
@@ -1340,7 +1348,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         // Continuation lines have the same indentation rules as paragraphs.
         text = text.replace(other.setextContinuationIndent, '\n');
       }
-      return setextHeading(this, cap, text);
+      return setextHeading(this, rtrim(cap[0], '\n'), cap[2], text);
     }
   }
 
