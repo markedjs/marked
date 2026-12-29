@@ -863,6 +863,32 @@ a | b
       assert.deepStrictEqual(replays, ['  - a\nb\n  # h\n' + tail + '\nend']);
     });
 
+    it('keeps unquoted code outside replayed lists with a custom tokenizer', () => {
+      const seen = [];
+      const marked = new Marked({
+        tokenizer: {
+          hr(src) {
+            if (src.startsWith('a\nb\n')) seen.push(src);
+            return false;
+          },
+        },
+      });
+      for (const ending of ['===', '<div>\n> \t  body</div>', '| x |\n> \t  | - |']) {
+        const [quote, outside] = marked.lexer(`> \t- a\nb\n> \t  ${ending}\n\tfoo\n`);
+        assert.strictEqual(quote.type, 'blockquote');
+        assert.strictEqual(outside?.type, 'code');
+        assert.strictEqual(outside.raw, '\tfoo\n');
+      }
+      assert.deepStrictEqual(seen, ['a\nb\n===', 'a\nb\n<div>\nbody</div>', 'a\nb\n| x |\n| - |']);
+    });
+
+    it('keeps a lazy line when a tokenizer disables Setext headings', () => {
+      const marked = new Marked({ tokenizer: { lheading: () => undefined } });
+      const tokens = marked.lexer('> \t- a\nb\n> \t  ===\nnext\n');
+      assert.strictEqual(tokens.length, 1);
+      assert.strictEqual(tokens[0].tokens[0].items[0].tokens[0].text, 'a\nb\n===\nnext');
+    });
+
     it('keeps quote boundaries when a custom tokenizer handles indented code', () => {
       const seen = [];
       const marked = new Marked({

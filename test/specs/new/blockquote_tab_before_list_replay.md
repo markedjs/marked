@@ -39,3 +39,21 @@ b
  > 	 <pre>
  >   		- 	bar
  >   	</pre>
+
+> 	- a
+b
+> 	- > 	code
+foo
+
+> 	- a
+b
+> 	- - 	code
+	foo
+
+>	> a
+b
+>	  > c
+
+> > - a
+b
+>	  > c

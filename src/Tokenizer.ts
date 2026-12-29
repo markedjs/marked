@@ -197,16 +197,16 @@ function mapLines(lines: string[], origins: number[], rows: Map<number, Row>, ru
       // tokenizer and keep expanding indentation in the meantime.
       if (!literal && column > 0) text = expandTabs(line, column, 4);
     } else if (column > 0 && itemIndent >= 0) {
-      const limit = indent || 4;
+      const limit = fence ? 4 : indent || 4;
       text = expandTabs(line, column, limit);
       const spaces = text.search(other.nonSpaceChar);
       if (fence) {
         if (closesFence(text, fence, other)) {
           fence = '';
           indent = 0;
-        } else if (!indent) {
-          // Expansion was only needed to recognize a closing fence.
-          text = line;
+        } else {
+          // A closer can have up to three spaces. In code, keep tabs past the opening indent.
+          text = indent ? expandTabs(line, column, indent) : line;
         }
       } else if (spaces >= 0 && spaces < limit) {
         indent = 0;
@@ -681,7 +681,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const { state } = this.lexer;
       const { other } = this.rules;
       const { top, lineColumn, inBlockquote, lastToken } = state;
-      const columns = !pedantic && cap[0].includes('\t') ? new Map<number, Row>() : undefined;
+      // Stripping an outer marker can consume the last tab in a nested quote.
+      const columns = !pedantic && ((inBlockquote && lineColumn) || cap[0].includes('\t'))
+        ? new Map<number, Row>()
+        : undefined;
       // Advance in the stripped text independently from the raw source.
       // Only a prefix and the block replaying it share their column map.
       let end = 0;
@@ -733,7 +736,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               if (origins) {
                 const col = (lineColumn?.(src.length - source) ?? 0) + width;
                 // Only consume the tab straddling the optional space after '>'.
-                if (line[0] === '\t' && replay?.type !== 'blockquote') {
+                if (line[0] === '\t') {
                   line = expandTabs(line, col, 1);
                 }
                 origins[j] = col + Number(space);
@@ -809,7 +812,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           const type = tokens[index]?.type;
           if (quoteEnd.has(type)) break;
           // A lazy line only continues a paragraph, so a list whose last block is not a paragraph ends the blockquote.
-          if (type === 'list' && !pedantic && !endsInParagraph((tokens[index] as Tokens.List).items.at(-1)?.tokens)) break;
+          if (type === 'list' && !pedantic && !endsInParagraph(tokens)) break;
           if (type === 'blockquote' || type === 'list') {
             replay = tokens[index] as Tokens.Blockquote | Tokens.List;
             tokens.length = index;
@@ -1076,10 +1079,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 // Keep trailing tabs until we know whether that line belongs to the item.
                 // Lex the item so far to find out, unless that was done for too much text already.
                 // Only one lookahead is nested in another, so that deep lists don't use up the rest
-                const replayed = unquoted && itemContents.includes('\n');
+                const replayed = unquoted && (itemContents.includes('\n') || line.includes('\t'));
                 const probe = (replayed || other.onlyMarkers.test(line)) && (outerAhead
                   ? outerAhead.depth < 2 && this.lexer
-                  : lookaheadLexer(this, replayed && canDedent && textCol < 0 && line.startsWith('    ')));
+                  : lookaheadLexer(this, replayed));
                 if (probe) {
                   const text = replayed ? itemContents : trimTrailingSpaceTabNewline(itemContents);
                   // Each item has its own share, so no other item can use it up. It is enough to lex the
@@ -2039,14 +2042,21 @@ export const defaultBlockTokenizer = {
 // Filled in by Lexer.ts, which imports this file
 export const defaultBlockLexer: Partial<Pick<_Lexer, 'blockTokens' | 'inline'> & { Lexer: typeof _Lexer }> = {};
 
-// A custom tokenizer must only see the final item. Check ambiguous indentation
+// A custom tokenizer must only see the final item. Check block boundaries
 // in a replayed quote with the built-in block rules, without running callbacks.
-function lookaheadLexer<P, R>(tokenizer: _Tokenizer<P, R>, ambiguous: boolean) {
+function lookaheadLexer<P, R>(tokenizer: _Tokenizer<P, R>, replayed: boolean) {
   if (hasDefaultBlocks(tokenizer)) return tokenizer.lexer;
-  if (!ambiguous) return;
+  if (!replayed) return;
   const lexer = new defaultBlockLexer.Lexer!<P, R>({ gfm: tokenizer.options.gfm });
   lexer.state.inBlockquote = true;
-  if (hasDefaultBlocks(lexer.tokenizer)) return lexer;
+  if (!hasDefaultBlocks(lexer.tokenizer)) return;
+
+  // Keep an overridden rule from closing the item during lookahead.
+  // The extension may leave the underline, tag or table as paragraph text.
+  for (const name of ['lheading', 'html', 'table'] as const) {
+    if (tokenizer[name] !== defaultBlockTokenizer[name]) lexer.tokenizer[name] = () => undefined;
+  }
+  return lexer;
 }
 
 // Custom block handling must not see text that is only lexed ahead
