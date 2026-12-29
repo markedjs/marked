@@ -3022,6 +3022,28 @@ paragraph
               text: '(',
               escaped: false,
             });
+            assert.deepEqual(tokenizer.inlineText('john\\_doe@notadomain'), {
+              type: 'text',
+              raw: 'john',
+              text: 'john',
+              escaped: false,
+            });
+          }
+
+          const longFallback = `${'a'.repeat(20000)}\\_b@notadomain`;
+          const longBracketed = `[${'a\\_'.repeat(10000)}](u)`;
+          for (const override of [{ url: () => false }, { inlineText: () => false }]) {
+            for (const breaks of [false, true]) {
+              const marked = new Marked({ gfm: true, breaks, tokenizer: override });
+              assert.strictEqual(
+                marked.parseInline(longFallback),
+                `${'a'.repeat(20000)}_b@notadomain`,
+              );
+              assert.strictEqual(
+                marked.parseInline(longBracketed),
+                `<a href="u">${'a_'.repeat(10000)}</a>`,
+              );
+            }
           }
         });
       });
