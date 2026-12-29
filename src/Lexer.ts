@@ -66,14 +66,6 @@ const defaultTokenizer = {
   inlineText: _Tokenizer.prototype.inlineText,
 };
 
-function hasLinks(links: Links | undefined): boolean {
-  if (!links) return false;
-  for (const key in links) {
-    if (Object.hasOwn(links, key)) return true;
-  }
-  return false;
-}
-
 /**
  * Mask escapes outside code spans and backticks inside them, like replacing
  * `anyPunctuationOutsideCode`, but look for the closer of each backtick run
@@ -186,6 +178,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    */
   #lastRawToken?: Token;
   #lastRawEndsWithNewline = false;
+
+  /** The link definitions last seen not to be empty. See #hasLinks. */
+  #nonEmptyLinks?: Links;
 
   constructor(options?: MarkedOptions<ParserOutput, RendererOutput>) {
     // TokensList cannot be created in one go
@@ -601,6 +596,25 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   inline(src: string, tokens: Token[] = []) {
     this.inlineQueue.push({ src, tokens });
     return tokens;
+  }
+
+  /**
+   * Are there any link definitions? `for...in` lists every key before its first
+   * iteration, so repeating it for each inline run is quadratic in documents
+   * with many definitions. Only a found definition is remembered, as more can
+   * be added later. If all are removed, masking reflinks changes nothing.
+   */
+  #hasLinks(): boolean {
+    const { links } = this.tokens;
+    if (!links) return false;
+    if (links === this.#nonEmptyLinks) return true;
+    for (const key in links) {
+      if (Object.hasOwn(links, key)) {
+        this.#nonEmptyLinks = links;
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -1079,7 +1093,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     let maskedSrc = src;
 
     // Mask out reflinks
-    if (hasLinks(this.tokens.links) && src.includes('[')) {
+    if (this.#hasLinks() && src.includes('[')) {
       const reflinkSearch = this.tokenizer.rules.inline.reflinkSearch;
       const maskReflinks = (str: string): string => {
         let masked = '';
