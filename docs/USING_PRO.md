@@ -719,7 +719,7 @@ const importUrl = {
     level: 'block',
     start(src) { return src.indexOf('\n:'); },
     tokenizer(src) {
-      const rule = /^:(https?:\/\/.+?):/;
+      const rule = /^:(https?:\/\/\S+):(?=\s|$)/;
       const match = rule.exec(src);
       if (match) {
         return {
