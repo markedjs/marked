@@ -432,10 +432,21 @@ function canContinue<P, R>(lexer: _Lexer<P, R>, text: string, ahead: Lookahead, 
   }
 }
 
-// Whether a table row in a list item depends on the source columns of its tabs
-function hasTabbedTable(text: string, other: Rules['other']) {
-  return text.includes('\t') && text.split('\n').some(line =>
-    other.tableDelimiterRow.test(line.trimStart().replace(other.nestedContainerMarkers, '')));
+type ItemColumn = NonNullable<_Lexer['state']['lineColumn']> & { listOnly?: boolean };
+
+// Only child tokenizers know which tabs follow list markers and which are
+// literal code. Keep the fixed list indent out of block quotes: their marker
+// widths can vary by line. Tables still use the full container column map.
+function tabbedItemColumn(text: string, column: number, other: Rules['other'], inBlockquote: boolean, tables?: boolean) {
+  const getColumn: ItemColumn = () => column;
+  if (tables && text.split('\n').some(line =>
+    other.tableDelimiterRow.test(line.trimStart().replace(other.nestedContainerMarkers, '')))) {
+    return getColumn;
+  }
+  if (!inBlockquote) {
+    getColumn.listOnly = true;
+    return getColumn;
+  }
 }
 
 // Block tokenization consumes from the front. Use the remaining length to
@@ -584,7 +595,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const tables = gfm && !pedantic;
       const { state } = this.lexer;
       const { other } = this.rules;
-      const { top, lineColumn, inBlockquote, lastToken } = state;
+      const { top, lineColumn: parentColumn, inBlockquote, lastToken } = state;
+      const lineColumn = (parentColumn as ItemColumn | undefined)?.listOnly ? undefined : parentColumn;
       const tabs = cap[0].includes('\t');
       const columns = lineColumn && tabs ? new Map<number, number>() : undefined;
       // Advance in the stripped text independently from the raw source.
@@ -688,7 +700,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           }
         }
       } finally {
-        state.lineColumn = lineColumn;
+        state.lineColumn = parentColumn;
         state.top = top;
         state.inBlockquote = inBlockquote;
         state.lastToken = lastToken;
@@ -773,9 +785,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         } else if (!blankLine) {
           // Later lines are checked relative to the item content.
           line = line.slice(padding);
-          // the item's column is unknown inside a list item or a block quote
-          if (state.top && !state.inBlockquote && line.includes('\t')) {
-            line = expandNestedListMarkerTabs(line, indent, this.rules);
+          if ((state.top || parentIndent > 0) && !state.inBlockquote && line.includes('\t')) {
+            line = expandNestedListMarkerTabs(line, parentIndent + indent, this.rules);
           }
           itemContents = line;
         }
@@ -935,9 +946,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   const spare = outerAhead ? 0 : spareLookahead.get(inlineQueue) ?? 20000;
                   const ahead = outerAhead ?? { left: share + spare - lexedAhead, depth: 0 };
                   if (text.length <= ahead.left) {
-                    const open = canContinue(this.lexer, text, ahead, lazyRows || tableContinuation || (tables && hasTabbedTable(text, other))
+                    const columns: ItemColumn | undefined = lazyRows || tableContinuation
                       ? remaining => lazyRows?.has(text.length - remaining) ? -1 : parentIndent + indent
-                      : undefined);
+                      : text.includes('\t') ? tabbedItemColumn(text, parentIndent + indent, other, state.inBlockquote, tables) : undefined;
+                    const open = canContinue(this.lexer, text, ahead, columns);
                     if (!outerAhead) {
                       // The spare part is used last
                       lexedAhead = share - Math.max(ahead.left - spare, 0);
@@ -1054,9 +1066,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
         // The last item can lose trailing whitespace before child tokenization.
         // Resolve offsets against its final text, including repeated identical rows.
-        if (lazyRows || endedByRow || (tables && hasTabbedTable(itemContents, other))) {
+        if (lazyRows || endedByRow) {
           const index = list.items.length;
           itemIndents[index] = remaining => lazyRows?.has(list.items[index].text.length - remaining) ? -1 : parentIndent + indent;
+        } else if (!pedantic && itemContents.includes('\t')) {
+          itemIndents[list.items.length] = tabbedItemColumn(itemContents, parentIndent + indent, other, state.inBlockquote, tables);
         }
         list.items.push({
           type: 'list_item',
