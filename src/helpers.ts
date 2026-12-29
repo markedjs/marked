@@ -104,8 +104,12 @@ export function splitCells(tableRow: string, count?: number) {
       continue;
     }
     let end = cell.length;
-    while (!other.tableContent.test(cell[end - 1])) {
-      end--;
+    while (end > start + 1 && !other.tableContent.test(cell[end - 1])) {
+      // Aligned columns can have long runs of the same padding character.
+      const padding = cell[end - 1];
+      do {
+        end--;
+      } while (cell[end - 1] === padding);
     }
     const text = cell.slice(start, end);
     cells[i] = checkEscapes ? text.replace(other.slashPipe, '|') : text;

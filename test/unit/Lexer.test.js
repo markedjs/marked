@@ -494,6 +494,15 @@ lheading 2
   });
 
   describe('table', () => {
+    it('checks a run of identical table padding only once', (t) => {
+      const lexer = new Lexer({ gfm: true });
+      const check = t.mock.method(lexer.tokenizer.rules.other.tableContent, 'test');
+      const [table] = lexer.lex('a|b\n-|-\nvalue\\|unit\u00a0\t' + ' '.repeat(80) + '|end');
+
+      assert.deepStrictEqual(table.rows[0].map(cell => cell.text), ['value|unit\u00a0', 'end']);
+      assert.strictEqual(check.mock.calls.filter(call => call.arguments[0] === ' ').length, 1);
+    });
+
     it('splits cells only after an even number of backslashes', () => {
       for (let count = 0; count <= 8; count++) {
         const slashes = '\\'.repeat(count);
