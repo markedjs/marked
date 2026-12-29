@@ -3725,5 +3725,122 @@ paragraph
       assert.strictEqual(childText.beforeEntity[0].text, 'A');
       assert.strictEqual(childText.afterEntity[0].text, 'A');
     });
+
+    it('preserves full loose paragraph and re-entrant queue entries when paragraph() truncates', () => {
+      let depth = 0;
+      const custom = new Marked({
+        tokenizer: {
+          paragraph(src) {
+            let extra;
+            if (depth === 0) {
+              depth++;
+              try {
+                extra = this.lexer.blockTokens('extra *em*', []);
+              } finally {
+                depth--;
+              }
+            }
+            const cap = this.rules.block.paragraph.exec(src);
+            if (cap) {
+              const token = {
+                type: 'paragraph',
+                raw: cap[0],
+                text: cap[1],
+                tokens: this.lexer.inline(cap[1]),
+                custom: true,
+              };
+              if (extra) {
+                token.extra = extra;
+              }
+              return token;
+            }
+          },
+        },
+      });
+
+      const tokens = custom.lexer('- foo\n      # heading\n\n- bar');
+      const firstPara = tokens[0].items[0].tokens[0];
+      assert.strictEqual(firstPara.custom, true);
+      assert.strictEqual(
+        custom.parser(tokens),
+        '<ul>\n<li><p>foo\n# heading</p>\n</li>\n<li><p>bar</p>\n</li>\n</ul>\n',
+      );
+      assert.deepStrictEqual(firstPara.extra[0].tokens.map(t => t.type), ['text', 'em']);
+    });
+
+    it('preserves re-entrant queue entries in loose task-list checkbox fallback', () => {
+      // Subcase A: paragraph() omits `tokens` on the fallback paragraph.
+      let depthA = 0;
+      const noTokens = new Marked({
+        tokenizer: {
+          paragraph(src) {
+            if (depthA === 0 && src === '[x] ') {
+              depthA++;
+              let extra;
+              try {
+                extra = this.lexer.blockTokens('extra *em*', []);
+              } finally {
+                depthA--;
+              }
+              return { type: 'paragraph', raw: src, text: src, extra };
+            }
+            if (depthA > 0) {
+              return Tokenizer.prototype.paragraph.call(this, src);
+            }
+            return { type: 'paragraph', raw: src, text: src };
+          },
+        },
+      });
+      const tokensA = noTokens.lexer('- [x] item\n\n- other');
+      const cbParaA = tokensA[0].items[0].tokens[0];
+      assert.strictEqual(cbParaA.type, 'paragraph');
+      assert.strictEqual(cbParaA.raw, '[x] ');
+      assert.deepStrictEqual(cbParaA.tokens, [
+        { type: 'checkbox', raw: '[x] ', checked: true },
+      ]);
+      assert.deepStrictEqual(cbParaA.extra[0].tokens.map(t => t.type), ['text', 'em']);
+
+      // Subcase B: text() omits `tokens` and fallback paragraph() queues `paragraphToken.tokens`.
+      let depthB = 0;
+      const queuedFallback = new Marked({
+        tokenizer: {
+          text(src) {
+            const token = Tokenizer.prototype.text.call(this, src);
+            if (token) {
+              delete token.tokens;
+            }
+            return token;
+          },
+          paragraph(src) {
+            if (depthB === 0 && src === '[x] ') {
+              depthB++;
+              let extra;
+              try {
+                extra = this.lexer.blockTokens('extra *em*', []);
+              } finally {
+                depthB--;
+              }
+              const token = Tokenizer.prototype.paragraph.call(this, src);
+              if (token) {
+                token.extra = extra;
+              }
+              return token;
+            }
+            if (depthB > 0) {
+              return Tokenizer.prototype.paragraph.call(this, src);
+            }
+            return { type: 'paragraph', raw: src, text: src };
+          },
+        },
+      });
+      const tokensB = queuedFallback.lexer('- [x] item\n\n- other');
+      const cbParaB = tokensB[0].items[0].tokens[0];
+      assert.strictEqual(cbParaB.type, 'paragraph');
+      assert.strictEqual(cbParaB.raw, '[x] ');
+      assert.deepStrictEqual(cbParaB.tokens, [
+        { type: 'checkbox', raw: '[x] ', checked: true },
+      ]);
+      assert.deepStrictEqual(cbParaB.extra[0].tokens.map(t => t.type), ['text', 'em']);
+    });
   });
 });

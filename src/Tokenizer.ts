@@ -558,6 +558,26 @@ function callLiteralParagraph<P, R>(tokenizer: _Tokenizer<P, R>, text: string): 
   }
 }
 
+function discardQueuedInlineTokens(
+  inlineQueue: { src: string; tokens: Token[] }[],
+  fromIndex: number,
+  targetTokens: Token[] | undefined,
+): void {
+  if (!targetTokens) {
+    return;
+  }
+  if (inlineQueue.length === fromIndex + 1 && inlineQueue[fromIndex].tokens === targetTokens) {
+    inlineQueue.length = fromIndex;
+    return;
+  }
+  for (let q = fromIndex; q < inlineQueue.length; q++) {
+    if (inlineQueue[q].tokens === targetTokens) {
+      inlineQueue[q].src = '';
+      break;
+    }
+  }
+}
+
 function tokenizeLooseParagraph<P, R>(
   tokenizer: _Tokenizer<P, R>,
   itemTokens: Token[],
@@ -580,7 +600,7 @@ function tokenizeLooseParagraph<P, R>(
       && inlineQueue[prevQueueLen].src === text
       && paragraphToken.tokens.length === 0;
     if (truncated || queuedDefault) {
-      inlineQueue.length = prevQueueLen;
+      discardQueuedInlineTokens(inlineQueue, prevQueueLen, paragraphToken.tokens);
       paragraphToken.raw = raw;
       paragraphToken.text = text;
       paragraphToken.tokens = existingTokens;
@@ -1317,7 +1337,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
             } else {
               const prevQueueLen = inlineQueue.length;
               const paragraphToken = callLiteralParagraph(this, checkboxToken.raw);
-              inlineQueue.length = prevQueueLen;
+              discardQueuedInlineTokens(inlineQueue, prevQueueLen, paragraphToken?.tokens);
               if (paragraphToken) {
                 paragraphToken.tokens = [checkboxToken];
                 item.tokens.unshift(paragraphToken);

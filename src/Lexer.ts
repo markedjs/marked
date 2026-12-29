@@ -661,16 +661,16 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    */
   inlineTokens(src: string, tokens: Token[] = []): Token[] {
     const tokenizer = this.tokenizer;
-    const suspendedLiteral = suspendLiteralInlineText(tokenizer);
-    tokenizer.lexer = this;
-    // One paren scan per inline run, shared with Tokenizer.link: without a
-    // ')' ahead the link regex cannot match, and skipping it avoids its
-    // quadratic backtracking over unterminated-link inputs like
-    // `'[a](b'.repeat(n)`. Extension tokenizers can pass generated text to
-    // nested runs, so each run must check its own source.
     const prevLinkParenPossible = this.state.linkParenPossible;
-    this.state.linkParenPossible = src.includes(')');
+    const suspendedLiteral = suspendLiteralInlineText(tokenizer);
     try {
+      tokenizer.lexer = this;
+      // One paren scan per inline run, shared with Tokenizer.link: without a
+      // ')' ahead the link regex cannot match, and skipping it avoids its
+      // quadratic backtracking over unterminated-link inputs like
+      // `'[a](b'.repeat(n)`. Extension tokenizers can pass generated text to
+      // nested runs, so each run must check its own source.
+      this.state.linkParenPossible = src.includes(')');
       return this.#inlineTokensInner(src, tokens);
     } finally {
       if (suspendedLiteral) {
