@@ -409,7 +409,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           this.#appendRaw(lastToken, token.raw);
           // The code text keeps the newline that ends its last line; paragraph text does not
           lastToken.text += '\n' + rtrim(token.text, '\n').replace(other.leadingSpaceTabGlobal, '');
-          this.inlineQueue.at(-1)!.src = lastToken.text;
+          this.#syncQueuedInline(lastToken);
           if (lheadingBlocked && token.raw.includes('\n') && other.lheadingContInterrupt.test(token.raw)) {
             lheadingBlocked = false;
           }
@@ -475,7 +475,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
           this.#appendRaw(lastToken, token.raw);
           lastToken.text += '\n' + token.raw.replace(other.leadingSpaceTabGlobal, '');
-          this.inlineQueue.at(-1)!.src = lastToken.text;
+          this.#syncQueuedInline(lastToken);
           if (lheadingBlocked && token.raw.includes('\n') && other.lheadingContInterrupt.test(token.raw)) {
             lheadingBlocked = false;
           }
@@ -547,8 +547,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         if ((lastParagraphClipped || (lastToken === lastParagraph && mergeAdjacentParagraphs)) && lastToken?.type === 'paragraph') {
           this.#appendRaw(lastToken, token.raw);
           lastToken.text += '\n' + token.text;
-          this.inlineQueue.pop();
-          this.inlineQueue.at(-1)!.src = lastToken.text;
+          this.#syncQueuedInline(lastToken, token);
           lastParagraph = lastToken;
         } else {
           tokens.push(token);
@@ -577,8 +576,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         if (lastToken?.type === 'text') {
           this.#appendRaw(lastToken, token.raw);
           lastToken.text += '\n' + token.text;
-          this.inlineQueue.pop();
-          this.inlineQueue.at(-1)!.src = lastToken.text;
+          this.#syncQueuedInline(lastToken, token);
         } else {
           tokens.push(token);
         }
@@ -601,6 +599,16 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   inline(src: string, tokens: Token[] = []) {
     this.inlineQueue.push({ src, tokens });
     return tokens;
+  }
+
+  #syncQueuedInline(token: Token, poppedToken?: Token) {
+    if (poppedToken && 'tokens' in poppedToken && poppedToken.tokens && this.inlineQueue.at(-1)?.tokens === poppedToken.tokens) {
+      this.inlineQueue.pop();
+    }
+    const queued = this.inlineQueue.at(-1);
+    if (queued && 'tokens' in token && token.tokens && queued.tokens === token.tokens && 'text' in token && typeof token.text === 'string') {
+      queued.src = token.text;
+    }
   }
 
   /**
