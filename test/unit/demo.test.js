@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { describe, it } from 'node:test';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
+import { marked } from '../../lib/marked.esm.js';
 
 const demo = await readFile(new URL('../../docs/demo/demo.js', import.meta.url), 'utf8');
 const demoHtml = await readFile(new URL('../../docs/demo/index.html', import.meta.url), 'utf8');
@@ -115,6 +116,45 @@ describe('demo', () => {
       assert.equal(second.version, 'second');
       await assert.rejects(context.fetchMarked('missing.js')(), /missing.js/);
       await assert.rejects(context.fetchMarked('empty.js')(), /empty.js/);
+    });
+
+    it('ignores hooks and inherited option keys in mergeOptions', async() => {
+      let pending;
+      const context = {
+        testMarked: marked,
+        fetch: async() => new Response('globalThis.marked = testMarked;'),
+        postMessage(data) {
+          pending?.(data);
+        },
+        console,
+      };
+      runInNewContext(demoWorker, context);
+      const send = (data) => new Promise(resolve => {
+        pending = resolve;
+        context.onmessage({ data });
+      });
+
+      const res = await send({
+        id: 1,
+        task: 'parse',
+        version: 'local-marked',
+        markdown: '*foo*\nbar',
+        options: {
+          hooks: { emStrongMask: 123 },
+          breaks: true,
+        },
+      });
+      assert.equal(res.parsed, '<p><em>foo</em><br>bar</p>\n');
+
+      const inheritedOptions = Object.assign(Object.create({ breaks: true }), {});
+      const inheritedRes = await send({
+        id: 2,
+        task: 'parse',
+        version: 'local-marked',
+        markdown: 'foo\nbar',
+        options: inheritedOptions,
+      });
+      assert.equal(inheritedRes.parsed, '<p>foo\nbar</p>\n');
     });
 
     it('shows a startup error when the selected demo version fails to load', async() => {
