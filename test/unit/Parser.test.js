@@ -33,6 +33,23 @@ describe('Parser', () => {
     );
   });
 
+  for (const method of ['parse', 'parseInline']) {
+    it(`uses the active parser's options with a shared renderer in ${method}`, () => {
+      const renderer = new Renderer();
+      const inline = method === 'parseInline';
+      renderer[inline ? 'text' : 'paragraph'] = function({ text }) {
+        return this.options.gfm ? text.toUpperCase() : text;
+      };
+      const first = new Parser({ renderer, gfm: true });
+      const second = new Parser({ renderer, gfm: false });
+      const tokens = inline ? Lexer.lexInline('Example') : Lexer.lex('Example');
+
+      assert.strictEqual(first[method](tokens), 'EXAMPLE');
+      assert.strictEqual(second[method](tokens), 'Example');
+      assert.strictEqual(first[method](tokens), 'EXAMPLE');
+    });
+  }
+
   it('keeps custom image text rendering and the original tokens', () => {
     const parser = new Parser();
     parser.textRenderer.strong = () => 'custom';
