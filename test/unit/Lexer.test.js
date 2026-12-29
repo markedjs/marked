@@ -2986,6 +2986,44 @@ paragraph
             ],
           });
         });
+
+        it('stops inlineText before escaped-local-part emails when tokenizer.url or inlineText is overridden', () => {
+          for (const override of [{ url: () => false }, { inlineText: () => false }]) {
+            for (const breaks of [false, true]) {
+              const marked = new Marked({ gfm: true, breaks, tokenizer: override });
+              for (const ch of ['_', '.', '-', '+']) {
+                assert.strictEqual(
+                  marked.parseInline(`Email john\\${ch}doe@example.com today.`),
+                  `Email <a href="mailto:john${ch}doe@example.com">john${ch}doe@example.com</a> today.`,
+                );
+              }
+              assert.strictEqual(
+                marked.parseInline('(john\\_doe@example.com)'),
+                '(<a href="mailto:john_doe@example.com">john_doe@example.com</a>)',
+              );
+              assert.strictEqual(
+                marked.parseInline('Plain john\\_doe today.'),
+                'Plain john_doe today.',
+              );
+            }
+          }
+
+          for (const breaks of [false, true]) {
+            const { tokenizer } = new Lexer({ gfm: true, breaks });
+            assert.deepEqual(tokenizer.inlineText('Email john\\_doe@example.com today.'), {
+              type: 'text',
+              raw: 'Email ',
+              text: 'Email ',
+              escaped: false,
+            });
+            assert.deepEqual(tokenizer.inlineText('(john\\_doe@example.com)'), {
+              type: 'text',
+              raw: '(',
+              text: '(',
+              escaped: false,
+            });
+          }
+        });
       });
 
       it('text', () => {
