@@ -6,7 +6,7 @@ Marked uses [semantic-release](https://github.com/semantic-release/semantic-rele
 
 **Master is always shippable:** We try to merge PRs into `master` in such a way that `master` can always be released. This allows smoother flow between new features, bug fixes, and so on.
 
-**Releasing via the `release` branch:** `semantic-release` only publishes a new version from the `release` branch. To trigger a release, merge `master` into `release` using a regular merge (or fast-forward) rather than "Squash and merge", so `semantic-release` can analyze every conventional commit since the last release. After `semantic-release` publishes the release, the GitHub Actions workflow automatically merges `release` back into `master` so `package.json` and `package-lock.json` stay in sync.
+**Releasing via the `release` branch:** `semantic-release` only publishes a new version from the `release` branch. To trigger a release, run the **Release** GitHub Actions workflow (`.github/workflows/release.yml`) via `workflow_dispatch` in the Actions tab or with `gh workflow run release.yml`. That workflow fast-forwards `release` to `master` and dispatches the `Tests` / `Release` workflow on `release` (`.github/workflows/tests.yml`) so `semantic-release` can analyze every conventional commit since the last release while keeping npm Trusted Publishing on `tests.yml`. Do **not** use "Squash and merge" or "Rebase and merge" on `master` → `release` PRs, since rewriting commit SHAs causes `master` and `release` to diverge. After `semantic-release` publishes the release, the GitHub Actions workflow automatically merges `release` back into `master` so `package.json` and `package-lock.json` stay in sync.
 
 ## Versioning
 

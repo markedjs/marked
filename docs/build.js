@@ -92,13 +92,13 @@ async function build(currentDir, tmpl, testResultsTable) {
     if (stats.isDirectory()) {
       await build(filename, tmpl);
     } else {
-      let html = await readFile(filename, 'utf8');
+      let content = await readFile(filename);
       const parsed = parse(filename);
       if (parsed.ext === '.md' && isUppercase(parsed.name)) {
         const mdHtml = markedInstance.parse(
-          html.replace('<!--{{test-results-table}}-->', testResultsTable),
+          content.toString('utf8').replace('<!--{{test-results-table}}-->', testResultsTable),
         );
-        html = tmpl
+        content = tmpl
           .replace('<!--{{title}}-->', getTitle(parsed.name))
           .replace('<!--{{content}}-->', mdHtml);
         parsed.ext = '.html';
@@ -109,7 +109,7 @@ async function build(currentDir, tmpl, testResultsTable) {
       const outfile = format(parsed);
       await mkdir(dirname(outfile), { recursive: true });
       console.log('Writing file ' + outfile);
-      await writeFile(outfile, html, { mode });
+      await writeFile(outfile, content, { mode });
     }
   }
 }
