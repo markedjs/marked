@@ -338,6 +338,25 @@ describe('bin/marked', () => {
       }
     });
 
+    for (const code of ['EPIPE', 'ENOSPC']) {
+      it(`exits with the original failure status when stderr reports ${code}`, async() => {
+        const mocks = createMocks();
+        mocks.process.argv = ['node', 'marked', '--input'];
+        mocks.process.stderr = new Writable({
+          write(chunk, encoding, callback) {
+            mocks.stderr += chunk;
+            callback(Object.assign(new Error('write failed'), { code }));
+          },
+        });
+
+        await main(mocks.process);
+
+        assert.strictEqual(mocks.stderr, "marked: option '--input' requires an argument");
+        assert.strictEqual(mocks.stdout, '');
+        assert.strictEqual(mocks.code, 1);
+      });
+    }
+
     it('writes all output before exiting when stdout is piped', async() => {
       const dir = await mkdtemp(resolve(tmpdir(), 'marked-stdout-'));
       try {

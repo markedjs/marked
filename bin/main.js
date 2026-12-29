@@ -283,7 +283,10 @@ export async function main(nodeProcess) {
    * Helpers
    */
   function writeStdout(text) {
-    const { stdout } = nodeProcess;
+    return writeOutput(nodeProcess.stdout, text + '\n');
+  }
+
+  function writeOutput(stream, text) {
     return new Promise((resolve, reject) => {
       function onWriteError(err) {
         if (err.code === 'EPIPE') {
@@ -294,12 +297,12 @@ export async function main(nodeProcess) {
       }
 
       // A failed write calls the callback and also emits an 'error' event.
-      stdout.once('error', onWriteError);
-      stdout.write(text + '\n', (err) => {
+      stream.once?.('error', onWriteError);
+      stream.write(text, (err) => {
         if (err) {
           onWriteError(err);
         } else {
-          stdout.off('error', onWriteError);
+          stream.off?.('error', onWriteError);
           resolve();
         }
       });
@@ -345,9 +348,11 @@ export async function main(nodeProcess) {
     const message = err?.code === 'ENOENT'
       ? 'marked: ' + err.path + ': No such file or directory'
       : String(err?.message ?? err ?? 'marked: command failed without an error message');
-    await new Promise(resolve => {
-      nodeProcess.stderr.write(message, resolve);
-    });
+    try {
+      await writeOutput(nodeProcess.stderr, message);
+    } catch {
+      // If stderr itself fails, preserve the original command failure.
+    }
     return nodeProcess.exit(1);
   }
 }
