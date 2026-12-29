@@ -3,21 +3,26 @@ import {
   cleanUrl,
   escapeHtmlEntities,
 } from './helpers.ts';
+import { _TextRenderer } from './TextRenderer.ts';
 import { other } from './rules.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 import type { Token, Tokens } from './Tokens.ts';
 import type { _Parser } from './Parser.ts';
 
+const defaultText = _TextRenderer.prototype.text;
+
 // Literal code, escaped punctuation and autolinks must survive the later
 // alt-attribute escaping. Copy tokens so rendering the image cannot change
 // the token tree.
-function imageTextTokens(tokens: Token[], literal = false): Token[] {
+function imageTextTokens(tokens: Token[], escapeText: boolean, literal = false): Token[] {
   let copy: Token[] | undefined;
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
     let next: Token = token;
-    if (token.type === 'codespan' || token.type === 'escape' || (literal && token.type === 'text')) {
-      const text = escapeHtmlEntities(token.text, true);
+    // Escape stray ampersands before flattening can turn separate tokens into an entity.
+    const encode = token.type === 'codespan' || token.type === 'escape' || (literal && token.type === 'text');
+    if (encode || (escapeText && token.type === 'text' && token.text.includes('&'))) {
+      const text = escapeHtmlEntities(token.text, encode);
       if (text !== token.text) {
         next = { ...token, text };
       }
@@ -27,7 +32,7 @@ function imageTextTokens(tokens: Token[], literal = false): Token[] {
       const nextChildren = children
         ? (children.length === 1 && children[0].type === 'text' && children[0].text === token.text
           ? (text !== token.text ? [{ ...children[0], text }] : children)
-          : imageTextTokens(children, true))
+          : imageTextTokens(children, escapeText, true))
         : children;
       if (text !== token.text || nextChildren !== children) {
         next = nextChildren !== children
@@ -35,7 +40,7 @@ function imageTextTokens(tokens: Token[], literal = false): Token[] {
           : { ...token, text };
       }
     } else if ('tokens' in token && token.tokens) {
-      const nextChildren = imageTextTokens(token.tokens, literal);
+      const nextChildren = imageTextTokens(token.tokens, escapeText, literal);
       if (nextChildren !== token.tokens) {
         next = { ...token, tokens: nextChildren };
       }
@@ -224,7 +229,9 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
 
   image({ href, title, text, tokens }: Tokens.Image): RendererOutput {
     if (tokens) {
-      text = this.parser.parseInline(imageTextTokens(tokens), this.parser.textRenderer) as string;
+      const { textRenderer } = this.parser;
+      const escapeText = !this.options.pedantic && textRenderer.text === defaultText && !this.options.extensions?.renderers?.text;
+      text = this.parser.parseInline(imageTextTokens(tokens, escapeText), textRenderer) as string;
     }
     const cleanHref = cleanUrl(href);
     if (cleanHref === null) {
