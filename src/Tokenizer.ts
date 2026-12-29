@@ -20,7 +20,7 @@ import {
   findCodeCloser,
   hasPossibleTagCloser,
 } from './helpers.ts';
-import { getParagraphRule, inline, type Rules } from './rules.ts';
+import { block, getParagraphRule, inline, type Rules } from './rules.ts';
 import type { _Lexer } from './Lexer.ts';
 import type { Links, Tokens, Token } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
@@ -454,6 +454,36 @@ function tableColumns(header: RegExpExecArray | null, rules: Rules) {
   if (headers.length === aligns.length) return [headers, aligns];
 }
 
+// CommonMark and GFM share these rules. A custom rule must still see each chunk.
+const { lheading: defaultLheading, lheadingAfterDef: defaultLheadingAfterDef } = block.normal;
+
+// A lazy delimiter is part of the heading. Only a real table interrupts it.
+function setextTableStop<P, R>(tokenizer: _Tokenizer<P, R>, src: string, text: string) {
+  const { other } = tokenizer.rules;
+  if (!tokenizer.options.gfm || tokenizer.options.pedantic || !other.tableDelimiter.test(text)) return;
+
+  for (let start = 0, end; (end = text.indexOf('\n', start)) >= 0; start = end + 1) {
+    const header = other.tableHeader.exec(text.slice(start));
+    if (header && !isLazyDelimiter(src.slice(start), tokenizer.lexer?.state)) {
+      if (tableColumns(header, tokenizer.rules)) return src.length - start;
+      break;
+    }
+  }
+}
+
+function setextHeading<P, R>(tokenizer: _Tokenizer<P, R>, cap: RegExpExecArray, text: string, previous?: Tokens.Paragraph): Tokens.Heading {
+  const raw = rtrim(cap[0], '\n');
+  // Reuse the pending paragraph so inline markup can span the chunk boundary.
+  if (previous) tokenizer.lexer.inlineQueue.at(-1)!.src = text;
+  return {
+    type: 'heading',
+    raw: previous ? previous.raw + '\n' + raw : raw,
+    depth: cap[2].charAt(0) === '=' ? 1 : 2,
+    text,
+    tokens: previous?.tokens ?? tokenizer.lexer.inline(text),
+  };
+}
+
 const quoteEnd = new Set(['code', 'heading', 'hr', 'html', 'table']);
 
 /**
@@ -616,6 +646,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           if (tabs && !replay && top && !inBlockquote) expandBlockquoteTabs(chunk);
           // Parents count original lines, children count stripped lines.
           let source = offset;
+          let underline = false;
           for (let j = 0; j < chunk.length; j++) {
             let line = chunk[j];
             if (line[0] === '>' || other.blockquoteStart.test(line)) {
@@ -628,6 +659,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 columns?.set(end, col + Number(space));
               }
               if (space) line = line.slice(1);
+              if (lineStart && j && other.listSetextUnderline.test(line)) underline = true;
             } else if (!replay && j && other.listSetextUnderline.test(line)) {
               line = '    ' + line.trimStart();
             } else if (replay?.type === 'list' && tables && other.tableDelimiterRow.test(line)) {
@@ -637,7 +669,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
             end += line.length + 1;
             chunk[j] = line;
           }
-          const currentText = chunk.join('\n');
+          let currentText = chunk.join('\n');
 
           if (replay) {
             const prefix = replay.raw + trailing;
@@ -670,6 +702,20 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           textParts.push(currentText);
           state.top = true;
           state.lastToken = lastToken;
+          // A quoted Setext underline can finish a paragraph that started
+          // before this chunk's lazy continuation.
+          const previous = underline && !pedantic ? tokens.at(-1) : undefined;
+          if (previous?.type === 'paragraph' && this.rules.block.lheading === defaultLheading
+            && this.rules.block.lheadingAfterDef === defaultLheadingAfterDef && hasDefaultBlocks(this)) {
+            // Like a continuation after a definition, this line can be indented.
+            const match = defaultLheadingAfterDef.exec(currentText);
+            if (match && !setextTableStop(this, currentText, match[1])) {
+              const text = trimTrailingSpaceTabNewline(previous.text + '\n' + match[1]).replace(other.setextContinuationIndent, '\n');
+              const heading = setextHeading(this, match, text, previous as Tokens.Paragraph);
+              tokens[tokens.length - 1] = heading;
+              currentText = currentText.slice(heading.raw.length - previous.raw.length - 1);
+            }
+          }
           this.lexer.blockTokens(currentText, tokens, true);
           if (i === total) break;
 
@@ -1284,31 +1330,17 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       : block.lheading;
     const cap = rule.exec(src);
     if (cap) {
-      // A lazy delimiter is part of the heading. Only a real table interrupts it.
-      if (this.options.gfm && !this.options.pedantic && other.tableDelimiter.test(cap[1])) {
-        for (let start = 0, end; (end = cap[1].indexOf('\n', start)) >= 0; start = end + 1) {
-          const header = other.tableHeader.exec(cap[1].slice(start));
-          if (header && !isLazyDelimiter(src.slice(start), this.lexer?.state)) {
-            if (tableColumns(header, this.rules)) {
-              if (this.lexer) this.lexer.state.lheadingTableStop = src.length - start;
-              return;
-            }
-            break;
-          }
-        }
+      const stop = setextTableStop(this, src, cap[1]);
+      if (stop) {
+        if (this.lexer) this.lexer.state.lheadingTableStop = stop;
+        return;
       }
       let text = cap[1].trim();
       if (!this.options.pedantic && text.includes('\n')) {
         // Continuation lines have the same indentation rules as paragraphs.
         text = text.replace(other.setextContinuationIndent, '\n');
       }
-      return {
-        type: 'heading',
-        raw: rtrim(cap[0], '\n'),
-        depth: cap[2].charAt(0) === '=' ? 1 : 2,
-        text,
-        tokens: this.lexer.inline(text),
-      };
+      return setextHeading(this, cap, text);
     }
   }
 

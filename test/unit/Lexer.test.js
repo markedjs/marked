@@ -780,6 +780,16 @@ a | b
       });
     });
 
+    it('keeps an unquoted underline literal in a continued Setext heading', () => {
+      const [quote] = Lexer.lex('> Title\n==\n> ---\n> body');
+      const [heading, body] = quote.tokens;
+      assert.strictEqual(heading.type, 'heading');
+      assert.strictEqual(heading.raw, 'Title\n==\n---\n');
+      assert.strictEqual(heading.text, 'Title\n==');
+      assert.strictEqual(heading.depth, 2);
+      assert.strictEqual(body.text, 'body');
+    });
+
     it('keeps indentation on a lazy delimiter in the quote text', () => {
       const [quote] = Lexer.lex('> - a | b\n  -- | -');
       assert.strictEqual(quote.text, '- a | b\n  -- | -');
