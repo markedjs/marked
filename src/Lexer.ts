@@ -79,7 +79,7 @@ const defaultTokenizer = {
   inlineText: _Tokenizer.prototype.inlineText,
 };
 
-/** Bracket state of `#maskBlocks`, only advanced for a rejected `[...](...)`. */
+/** Bracket state of `#maskBlocks`, created for the first rejected `[...](...)`. */
 interface LinkScan {
   pos: number;
   // Start and end of each masked span, and the next one to skip.
@@ -88,17 +88,32 @@ interface LinkScan {
   // Unclosed `[` positions, and the end of the link at each (0: no link, -1: not checked).
   openers: number[];
   ends: number[];
+  // The last link found.
+  linkStart: number;
   linkEnd: number;
 }
 
 /**
  * Whether `start` is inside a link or image. The scan only moves forward and
- * tries the link rule at most twice for each bracket, so repeated calls do not
+ * tries the link rule at most once for each bracket, so repeated calls do not
  * rescan the source.
  */
 function isInsideLink(scan: LinkScan, src: string, originalSrc: string, start: number, link: RegExp): boolean {
   const { spans, openers, ends } = scan;
-  while (scan.pos < start) {
+  while (scan.pos < start && scan.linkEnd <= start) {
+    if (scan.pos < scan.linkEnd) {
+      // Brackets in a link cannot pair with brackets after it.
+      scan.pos = scan.linkEnd;
+      while (openers.length && openers[openers.length - 1] >= scan.linkStart) {
+        openers.pop();
+        ends.pop();
+      }
+      while (spans[scan.nextSpan] < scan.pos) {
+        scan.pos = Math.max(scan.pos, spans[scan.nextSpan + 1]);
+        scan.nextSpan += 2;
+      }
+      continue;
+    }
     if (scan.pos === spans[scan.nextSpan]) {
       scan.pos = spans[scan.nextSpan + 1];
       scan.nextSpan += 2;
@@ -110,13 +125,13 @@ function isInsideLink(scan: LinkScan, src: string, originalSrc: string, start: n
       ends.push(-1);
     } else if (char === CHAR_RBRACKET && openers.length) {
       const opener = openers.pop()!;
-      ends.pop();
       // blockSkip misses some links, like `[a](/url "(")`. Their destination
       // and title can hold brackets too.
-      if (src.charCodeAt(scan.pos + 1) === CHAR_LPAREN) {
+      if (ends.pop()! < 0 && src.charCodeAt(scan.pos + 1) === CHAR_LPAREN) {
         const cap = link.exec(originalSrc.slice(opener));
         if (cap) {
-          scan.linkEnd = Math.max(scan.linkEnd, opener + cap[0].length);
+          scan.linkStart = opener;
+          scan.linkEnd = opener + cap[0].length;
         }
       }
     }
@@ -128,7 +143,10 @@ function isInsideLink(scan: LinkScan, src: string, originalSrc: string, start: n
       const cap = link.exec(originalSrc.slice(openers[i]));
       ends[i] = cap ? openers[i] + cap[0].length : 0;
     }
-    scan.linkEnd = Math.max(scan.linkEnd, ends[i]);
+    if (ends[i] > start) {
+      scan.linkStart = openers[i];
+      scan.linkEnd = ends[i];
+    }
   }
   return scan.linkEnd > start;
 }
@@ -1071,13 +1089,17 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const { blockSkip, tag, autolink, link, nolink } = this.tokenizer.rules.inline;
     const defaultTag = tag === defaultInlineTag;
     const defaultAutolink = autolink === defaultInlineAutolink;
-    // A custom link(), reflink() or blockSkip may accept what the rules do not.
+    // Custom rules, link() or reflink() may accept what the default rules do not.
     const defaultLink = !this.options.pedantic
       && blockSkip === defaultInlineBlockSkip
       && this.tokenizer.link === defaultTokenizer.link
+      && link === defaultInlineNormal.link
+      && nolink === defaultInlineNormal.nolink
       && this.tokenizer.reflink === defaultTokenizer.reflink;
-    const hasRefs = defaultLink && hasLinks(this.tokens.links);
-    const scan: LinkScan = { pos: 0, spans: [], nextSpan: 0, openers: [], ends: [], linkEnd: 0 };
+    const checkLinks = defaultLink && this.state.linkParenPossible && src.includes('](');
+    const hasRefs = checkLinks && hasLinks(this.tokens.links);
+    const spans: number[] | null = checkLinks ? [] : null;
+    let scan: LinkScan | undefined;
     // Masking can hide the closing `>` of an autolink ending in `\>`.
     const hasMasks = tagCloserFrame && src !== originalSrc;
     let masked = '';
@@ -1111,24 +1133,34 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         }
         end = start + html[0].length;
         blockSkip.lastIndex = end;
-      } else if (
-        defaultLink
-        && src.charCodeAt(start) === CHAR_LBRACKET
-        && !link.test(originalSrc.slice(start))
-        // Text inside a real link, like `[foo [bar*](baz qux)](/url)`, stays masked.
-        && !isInsideLink(scan, src, originalSrc, start, link)
-      ) {
-        // The label can still be a shortcut reference. reflinkSearch skips it
-        // because of the `(` after it.
-        const ref = hasRefs && nolink.exec(originalSrc.slice(start));
-        if (!ref || !Object.hasOwn(this.tokens.links, normalizeLabel(ref[1], false))) {
-          blockSkip.lastIndex = start + 1;
-          continue;
+      } else if (spans && src.charCodeAt(start) === CHAR_LBRACKET) {
+        const rest = originalSrc.slice(start);
+        const cap = link.exec(rest);
+        if (cap) {
+          // blockSkip can stop too early or too late at a paren in the
+          // destination or title, as in `[a](/url ")")`. But the `[]` in
+          // `[ref][](/url ")` can belong to a reference instead of a link.
+          if (!hasRefs || cap[1] || src.charCodeAt(start - 1) !== CHAR_RBRACKET) {
+            end = start + cap[0].length;
+            blockSkip.lastIndex = end;
+          }
+        } else {
+          scan ??= { pos: 0, spans, nextSpan: 0, openers: [], ends: [], linkStart: 0, linkEnd: 0 };
+          // Text inside a real link, like `[foo [bar*](baz qux)](/url)`, stays masked.
+          if (!isInsideLink(scan, src, originalSrc, start, link)) {
+            // The label can still be a shortcut reference. reflinkSearch skips
+            // it because of the `(` after it.
+            const ref = hasRefs && nolink.exec(rest);
+            if (!ref || !Object.hasOwn(this.tokens.links, normalizeLabel(ref[1], false))) {
+              blockSkip.lastIndex = start + 1;
+              continue;
+            }
+            end = start + ref[0].length;
+            blockSkip.lastIndex = end;
+          }
         }
-        end = start + ref[0].length;
-        blockSkip.lastIndex = end;
       }
-      scan.spans.push(start, end);
+      spans?.push(start, end);
       masked += src.slice(last, start) + '[' + 'a'.repeat(end - start - 2) + ']';
       last = end;
     }

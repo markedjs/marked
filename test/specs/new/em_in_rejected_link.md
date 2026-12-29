@@ -52,6 +52,33 @@ f[0](**x** or _y_)
 
 *x [a](/url "( [c*](d e)") y*
 
+*x [a](/url "foo ) [c*](d e)") y*
+
+*x [a](/url 'foo ) [c*](d e)') y*
+
+*x ![a](/url "foo ) [c*](d e)") y*
+
+*x [a](/url
+"foo ) [c*](d e)") y*
+
+*x [a](<foo)bar> "[c*](d e)") y*
+
+*x [a](<foo) [c*](d e)>) y*
+
+~~x [a](/url "foo ) [c~~](d e)") y~~
+
+([a](/url "a(b") [**Required**](must be set))
+
+[a](<foo(bar>) [**Required**](must be set))
+
+*x ([a](/url "a(b") [c*](d e)) y*
+
+*x [a](/url "( [") [c*](d e)](/u) y*
+
+*x [a [b*](c d)](/u) [e*](f g) y*
+
+*x [r][](/u ") c* d")
+
 [ref*]: /url
 
 [r]: /u2

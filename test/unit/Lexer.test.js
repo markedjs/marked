@@ -2756,6 +2756,27 @@ paragraph
       assert.strictEqual(em.raw, '*a [custom*](bar baz) b*');
     });
 
+    it('masks brackets as before when the link or nolink rule is customized', () => {
+      const customLink = new Lexer({ gfm: false, pedantic: false });
+      customLink.tokenizer.rules.inline = {
+        ...customLink.tokenizer.rules.inline,
+        link: /^!?\[(only)\]\((this)()\)/,
+      };
+      const [linkEm] = customLink.inlineTokens('*a [b*](/url) c*');
+      assert.strictEqual(linkEm.type, 'em');
+      assert.strictEqual(linkEm.raw, '*a [b*](/url) c*');
+
+      const customNolink = new Lexer({ gfm: false, pedantic: false });
+      customNolink.tokens.links = { '[': { href: '/url', title: null } };
+      customNolink.tokenizer.rules.inline = {
+        ...customNolink.tokenizer.rules.inline,
+        nolink: /^(\[)(?=b\*\])/,
+      };
+      const [nolinkEm] = customNolink.inlineTokens('*a [b*](c d) e*');
+      assert.strictEqual(nolinkEm.type, 'em');
+      assert.strictEqual(nolinkEm.raw, '*a [b*](c d) e*');
+    });
+
     // Markdown.pl makes this a link, which marked does not support yet.
     it('keeps link destinations with a newline masked in pedantic mode', () => {
       const tokens = new Lexer({ gfm: false, pedantic: true }).inlineTokens('[*foo*](bar\nbaz)');
