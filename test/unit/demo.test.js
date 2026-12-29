@@ -433,6 +433,19 @@ describe('demo', () => {
       assert.equal(warnings.size, 0);
     });
 
+    it('retries the same input after a Worker failure on the next edit', async() => {
+      const { elements, workers, poll } = await loadDemo();
+      workers[0].onerror();
+      poll();
+      assert.equal(workers.length, 1);
+
+      elements['#markdown'].input();
+      poll();
+      assert.equal(workers.length, 2);
+      workers[1].reply({ parsed: 'Recovered' });
+      assert.equal(elements['#html'].value, 'Recovered');
+    });
+
     it('recovers from a Worker error after startup when a working version is selected', async() => {
       const { elements, workers, poll } = await loadDemo();
       assert.equal(elements['#main'].style.display, 'block');
@@ -802,6 +815,27 @@ describe('demo', () => {
       assert.equal(elements['#versionStatus'].textContent, '');
       assert.equal(workers[0].request.version, 'gfm-readme');
       assert.match(elements['#permalink'].href, /version=gfm-readme$/);
+    });
+
+    it('retries a failed GFM preview when an edit is undone before the debounce', async() => {
+      const requests = [];
+      const { elements, workers: [worker], timeouts, poll } = await loadDemo({
+        search: '?text=Hello&options={}&version=gfm-readme',
+        onPost: w => requests.push(w.request.markdown),
+      });
+      worker.reply({ error: true, parsed: 'Offline' });
+      poll();
+      assert.deepEqual(requests, ['Hello']);
+
+      elements['#markdown'].value = 'Hello!';
+      elements['#markdown'].input();
+      elements['#markdown'].value = 'Hello';
+      elements['#markdown'].input();
+      timeouts.findLast(t => t.delay === 500).callback();
+      poll();
+      assert.deepEqual(requests, ['Hello', 'Hello']);
+      worker.reply({ parsed: '<p>Hello</p>' });
+      assert.equal(elements['#html'].value, '<p>Hello</p>');
     });
 
     for (const version of ['gfm-comment', 'gfm-readme']) {
