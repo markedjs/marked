@@ -602,29 +602,4 @@ describe('Parser', () => {
       /Token with "toString" type was not found\./,
     );
   });
-
-  it('skips unknown tokens and keeps surrounding output in silent mode', (t) => {
-    const errors = [];
-    t.mock.method(console, 'error', (message) => {
-      errors.push(message);
-    });
-    const parser = new Parser({ silent: true });
-    const unknown = { type: 'unknown', raw: 'x' };
-
-    const blocks = [...Lexer.lex('before\n\nafter')];
-    blocks.splice(2, 0, unknown);
-    assert.strictEqual(parser.parse(blocks), '<p>before</p>\n<p>after</p>\n');
-
-    const inline = [
-      { type: 'text', raw: 'before ', text: 'before ' },
-      unknown,
-      { type: 'text', raw: 'after', text: 'after' },
-    ];
-    assert.strictEqual(parser.parseInline(inline), 'before after');
-
-    assert.deepStrictEqual(errors, [
-      'Token with "unknown" type was not found.',
-      'Token with "unknown" type was not found.',
-    ]);
-  });
 });

@@ -136,7 +136,7 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
           const errMsg = 'Token with "' + token.type + '" type was not found.';
           if (this.options.silent) {
             console.error(errMsg);
-            continue;
+            return '' as ParserOutput;
           } else {
             throw new Error(errMsg);
           }
@@ -218,7 +218,7 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
           const errMsg = 'Token with "' + token.type + '" type was not found.';
           if (this.options.silent) {
             console.error(errMsg);
-            continue;
+            return '' as ParserOutput;
           } else {
             throw new Error(errMsg);
           }
