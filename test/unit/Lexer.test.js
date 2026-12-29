@@ -1931,6 +1931,7 @@ paragraph
                         type: 'text',
                         raw: '[x] title',
                         text: '[x] title',
+                        escaped: false,
                       },
                     ],
                   },
@@ -1970,6 +1971,7 @@ paragraph
                         type: 'text',
                         raw: '[x] title',
                         text: '[x] title',
+                        escaped: false,
                       },
                     ],
                   },
@@ -2590,6 +2592,7 @@ paragraph
                 type: 'text',
                 raw: '[link]',
                 text: '[link]',
+                escaped: false,
               },
             ],
           });
@@ -2792,6 +2795,7 @@ paragraph
                     type: 'text',
                     raw: 'https://example.com',
                     text: 'https://example.com',
+                    escaped: false,
                   },
                 ],
               },
@@ -2815,6 +2819,7 @@ paragraph
                     type: 'text',
                     raw: 'test@example.com',
                     text: 'test@example.com',
+                    escaped: false,
                   },
                 ],
               },
@@ -2837,6 +2842,7 @@ paragraph
                     type: 'text',
                     raw: 'https://example.com',
                     text: 'https://example.com',
+                    escaped: false,
                   },
                 ],
               },
@@ -2860,6 +2866,7 @@ paragraph
                     type: 'text',
                     raw: 'test@example.com',
                     text: 'test@example.com',
+                    escaped: false,
                   },
                 ],
               },
@@ -2883,6 +2890,7 @@ paragraph
                     type: 'text',
                     raw: 'john_doe@example.com',
                     text: 'john_doe@example.com',
+                    escaped: false,
                   },
                 ],
               },
@@ -2912,6 +2920,7 @@ paragraph
                     type: 'text',
                     raw: 'mailto:foo@bar.baz',
                     text: 'mailto:foo@bar.baz',
+                    escaped: false,
                   },
                 ],
               },
@@ -2932,6 +2941,7 @@ paragraph
                     type: 'text',
                     raw: 'xmpp:bar@baz.qux/resource',
                     text: 'xmpp:bar@baz.qux/resource',
+                    escaped: false,
                   },
                 ],
               },
@@ -2961,7 +2971,7 @@ paragraph
                   text,
                   href,
                   autolink: true,
-                  tokens: [{ type: 'text', raw: text, text }],
+                  tokens: [{ type: 'text', raw: text, text, escaped: false }],
                 },
               ],
             });
@@ -2981,7 +2991,7 @@ paragraph
                 text,
                 href: text,
                 autolink: true,
-                tokens: [{ type: 'text', raw: text, text }],
+                tokens: [{ type: 'text', raw: text, text, escaped: false }],
               },
             ],
           });
@@ -3431,6 +3441,129 @@ paragraph
         '<h1>outer</h1>\n<p><del>after</del></p>\n',
       );
       assert.strictEqual(customTokenizer.calls, 1);
+    });
+  });
+
+  describe('tokenizer token ownership', () => {
+    it('returns undefined from reflink when no definition matches', () => {
+      const lexer = new Lexer();
+      assert.strictEqual(lexer.tokenizer.reflink('[link]', {}), undefined);
+      assert.strictEqual(lexer.tokenizer.reflink('![img]', {}), undefined);
+    });
+
+    it('routes all inline text tokens through inlineText overrides', () => {
+      const custom = new Marked({
+        tokenizer: {
+          inlineText(src) {
+            const token = Tokenizer.prototype.inlineText.call(this, src);
+            if (token) {
+              token.custom = true;
+            }
+            return token;
+          },
+        },
+      });
+
+      const tokens = custom.lexer(
+        '[missing] ![missing] <https://example.com/?a=1&b=&#65;> <test@example.com> https://example.com/a_b test@example.com email test@example.com *** ___ ~~~',
+      );
+      const paragraph = tokens[0];
+      assert.strictEqual(paragraph.type, 'paragraph');
+
+      const seenText = [];
+      custom.walkTokens(tokens, (token) => {
+        if (token.type === 'text') {
+          seenText.push(token);
+        }
+      });
+
+      assert.ok(seenText.length > 0);
+      for (const token of seenText) {
+        assert.strictEqual(token.custom, true, `expected custom: true on text token ${JSON.stringify(token)}`);
+      }
+      assert.ok(seenText.some(t => t.raw === 'https://example.com/?a=1&b=&#65;' && t.text === 'https://example.com/?a=1&b=&#65;' && t.escaped === false));
+      assert.ok(seenText.some(t => t.raw === 'test@example.com' && t.escaped === false));
+      assert.ok(seenText.some(t => t.raw === 'https://example.com/a_b' && t.escaped === false));
+      assert.ok(seenText.some(t => t.raw.includes('***') && t.raw.includes('___') && t.raw.includes('~~~')));
+      assert.ok(seenText.some(t => t.raw.includes('email ')));
+    });
+
+    it('keeps autolink/url child text untruncated when inlineText uses rules.inline.text directly', () => {
+      const custom = new Marked({
+        tokenizer: {
+          inlineText(src) {
+            const cap = this.rules.inline.text.exec(src);
+            if (cap) {
+              return { type: 'text', raw: cap[0], text: cap[0], escaped: false, tagged: true };
+            }
+          },
+        },
+      });
+
+      const tokens = custom.lexer('<https://example.com/a_b> john_doe@example.com');
+      const links = tokens[0].tokens.filter(t => t.type === 'link');
+      assert.strictEqual(links.length, 2);
+      assert.deepStrictEqual(links[0].tokens, [
+        { type: 'text', raw: 'https://example.com/a_b', text: 'https://example.com/a_b', escaped: false, tagged: true },
+      ]);
+      assert.deepStrictEqual(links[1].tokens, [
+        { type: 'text', raw: 'john_doe@example.com', text: 'john_doe@example.com', escaped: false, tagged: true },
+      ]);
+    });
+
+    it('keeps autolink child text literal with escaped: false even inside raw HTML', () => {
+      const custom = new Marked({
+        renderer: {
+          link({ href, tokens }) {
+            return `<a href="${href}">${this.parser.parseInline(tokens)}</a>`;
+          },
+        },
+      });
+
+      const html = custom.parseInline('<code><https://example.com/?a=1&b=&#65;></code>');
+      assert.strictEqual(html, '<code><a href="https://example.com/?a=1&b=&#65;">https://example.com/?a=1&amp;b=&#65;</a></code>');
+    });
+
+    it('routes loose list item paragraphs and task checkbox fallback paragraphs through paragraph()', () => {
+      const custom = new Marked({
+        tokenizer: {
+          paragraph(src) {
+            const token = Tokenizer.prototype.paragraph.call(this, src);
+            if (token) {
+              token.custom = true;
+            }
+            return token;
+          },
+        },
+      });
+
+      const tokens = custom.lexer('top\n\n- [x] first\n\n- second\n  # heading\n  ---\n');
+      assert.strictEqual(tokens[0].type, 'paragraph');
+      assert.strictEqual(tokens[0].custom, true);
+
+      const list = tokens.find(t => t.type === 'list');
+      assert.ok(list && list.loose);
+      for (const item of list.items) {
+        const paragraphs = item.tokens.filter(t => t.type === 'paragraph');
+        assert.ok(paragraphs.length > 0);
+        for (const p of paragraphs) {
+          assert.strictEqual(p.custom, true, `expected custom: true on paragraph ${JSON.stringify(p)}`);
+        }
+      }
+
+      // Exercise the loose task list fallback when the paragraph token has no `tokens` array.
+      const noTokens = new Marked({
+        tokenizer: {
+          paragraph(src) {
+            return { type: 'paragraph', raw: src, text: src, fallback: true };
+          },
+        },
+      });
+      const fallbackTokens = noTokens.lexer('- [x] item\n\n- other');
+      const fallbackList = fallbackTokens.find(t => t.type === 'list');
+      assert.strictEqual(fallbackList.items[0].tokens[0].type, 'paragraph');
+      assert.strictEqual(fallbackList.items[0].tokens[0].fallback, true);
+      assert.strictEqual(fallbackList.items[0].tokens[0].tokens[0].type, 'checkbox');
     });
   });
 });

@@ -1,4 +1,4 @@
-import { _Tokenizer, defaultBlockLexer, defaultBlockTokenizer, defaultInlineAnyPunctuationOutsideCode, defaultInlineAutolink, defaultInlineTag, tokenizeText } from './Tokenizer.ts';
+import { _Tokenizer, defaultBlockLexer, defaultBlockTokenizer, defaultInlineAnyPunctuationOutsideCode, defaultInlineAutolink, defaultInlineTag, tokenizeLiteralInlineText } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import { other, block, inline, getEmailRules } from './rules.ts';
 import {
@@ -714,7 +714,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const canSkipUnmatchedDelimiters = hasDelimiter && useDefaultInline
       && !this.options.extensions?.inline?.length
       && tokenizer.url === defaultTokenizer.url
-      && tokenizer.inlineText === defaultTokenizer.inlineText;
+      && tokenizer.inlineText === defaultTokenizer.inlineText
+      && inlineRules.text === defaultInline.text;
 
     // Share closer scans across openers in this pass and pop the frame on exit
     // so source strings are not retained (#4099).
@@ -735,7 +736,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       lastToken.raw += raw;
       lastToken.text += raw;
     } else {
-      tokens.push({ type: 'text', raw, text: raw, escaped: this.state.inRawBlock });
+      tokens.push(...tokenizeLiteralInlineText(this.tokenizer, raw));
     }
   }
 
@@ -816,13 +817,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       // reflink, nolink
       if ((!useDefaultInline || c === CHAR_LBRACKET || c === CHAR_EXCLAMATION) && (token = tokenizer.reflink(src, this.tokens.links))) {
         src = src.substring(token.raw.length);
-        const lastToken = tokens.at(-1);
-        if (token.type === 'text' && lastToken?.type === 'text' && Boolean(lastToken.escaped) === Boolean(token.escaped)) {
-          lastToken.raw += token.raw;
-          lastToken.text += token.text;
-        } else {
-          tokens.push(token);
-        }
+        tokens.push(token);
         continue;
       }
 
@@ -985,9 +980,17 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (emailStart > 0 && emailAt < cutSrc.length) {
         cutSrc = cutSrc.slice(0, emailStart);
       }
-      token = emailRules
-        ? tokenizeText(cutSrc, emailRules.text, this.state.inRawBlock)
-        : tokenizer.inlineText(cutSrc);
+      if (emailRules) {
+        const prevInline = tokenizer.rules.inline;
+        tokenizer.rules.inline = emailRules.inline;
+        try {
+          token = tokenizer.inlineText(cutSrc);
+        } finally {
+          tokenizer.rules.inline = prevInline;
+        }
+      } else {
+        token = tokenizer.inlineText(cutSrc);
+      }
       if (token) {
         src = src.substring(token.raw.length);
         if (token.raw.slice(-1) !== '_') { // Track prevChar before string of ____ started

@@ -456,6 +456,110 @@ function tableColumns(header: RegExpExecArray | null, rules: Rules) {
 
 const quoteEnd = new Set(['code', 'heading', 'hr', 'html', 'table']);
 
+const literalInlineTextDepth = new WeakMap<object, number>();
+let activeLiteralInlineText = 0;
+
+const literalParagraphDepth = new WeakMap<object, number>();
+let activeLiteralParagraph = 0;
+
+function enterDepth(map: WeakMap<object, number>, key: object): void {
+  map.set(key, (map.get(key) ?? 0) + 1);
+}
+
+function exitDepth(map: WeakMap<object, number>, key: object): void {
+  const depth = (map.get(key) ?? 0) - 1;
+  if (depth > 0) {
+    map.set(key, depth);
+  } else {
+    map.delete(key);
+  }
+}
+
+export function tokenizeLiteralInlineText<P, R>(tokenizer: _Tokenizer<P, R>, text: string, literalInRawBlock?: boolean): Tokens.Text[] {
+  const result: Tokens.Text[] = [];
+  if (!text) {
+    return result;
+  }
+  const state = tokenizer.lexer?.state;
+  const hasRawBlockOverride = literalInRawBlock !== undefined && state !== undefined;
+  const prevInRawBlock = hasRawBlockOverride ? state.inRawBlock : false;
+  if (hasRawBlockOverride) {
+    state.inRawBlock = literalInRawBlock;
+  }
+  activeLiteralInlineText++;
+  enterDepth(literalInlineTextDepth, tokenizer);
+  try {
+    let remaining = text;
+    while (remaining) {
+      const token = tokenizer.inlineText(remaining);
+      if (!token || !token.raw) {
+        break;
+      }
+      remaining = remaining.slice(token.raw.length);
+      const lastToken = result.at(-1);
+      if (token.type === 'text' && lastToken?.type === 'text' && Boolean(lastToken.escaped) === Boolean(token.escaped)) {
+        lastToken.raw += token.raw;
+        lastToken.text += token.text;
+      } else {
+        result.push(token);
+      }
+    }
+  } finally {
+    exitDepth(literalInlineTextDepth, tokenizer);
+    activeLiteralInlineText--;
+    if (hasRawBlockOverride) {
+      state.inRawBlock = prevInRawBlock;
+    }
+  }
+  return result;
+}
+
+function callLiteralParagraph<P, R>(tokenizer: _Tokenizer<P, R>, text: string): Tokens.Paragraph | undefined {
+  activeLiteralParagraph++;
+  enterDepth(literalParagraphDepth, tokenizer);
+  try {
+    return tokenizer.paragraph(text);
+  } finally {
+    exitDepth(literalParagraphDepth, tokenizer);
+    activeLiteralParagraph--;
+  }
+}
+
+function tokenizeLooseParagraph<P, R>(
+  tokenizer: _Tokenizer<P, R>,
+  raw: string,
+  text: string,
+  existingTokens: Token[] | undefined,
+  inlineQueue: { src: string; tokens: Token[] }[],
+  queueCursor: number,
+): [Tokens.Paragraph | undefined, number] {
+  const prevQueueLen = inlineQueue.length;
+  const paragraphToken = callLiteralParagraph(tokenizer, text);
+  if (!paragraphToken) {
+    return [undefined, queueCursor];
+  }
+  if (existingTokens !== undefined) {
+    if (paragraphToken.raw.length < text.length || paragraphToken.text === text) {
+      inlineQueue.length = prevQueueLen;
+      paragraphToken.raw = raw;
+      paragraphToken.text = text;
+      paragraphToken.tokens = existingTokens;
+    } else {
+      if (paragraphToken.raw === text && raw !== text) {
+        paragraphToken.raw = raw;
+      }
+      for (let q = queueCursor; q < prevQueueLen; q++) {
+        if (inlineQueue[q].tokens === existingTokens) {
+          inlineQueue[q].src = '';
+          queueCursor = q + 1;
+          break;
+        }
+      }
+    }
+  }
+  return [paragraphToken, queueCursor];
+}
+
 /**
  * Tokenizer
  */
@@ -1123,10 +1227,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         }
       }
 
-      // Second pass: place task checkboxes using the final list.loose
+      // Second pass: convert loose list text tokens and place task checkboxes using the final list.loose
       for (let i = 0; i < list.items.length; i++) {
         const item = list.items[i];
         const itemToken = item.tokens[0];
+        let taskRaw: RegExpExecArray | null = null;
         if (item.task && (itemToken?.type === 'text' || itemToken?.type === 'paragraph')) {
           // Remove checkbox markdown from item tokens
           item.text = item.text.replace(other.listReplaceTask, '');
@@ -1139,41 +1244,57 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               break;
             }
           }
-
-          const taskRaw = other.listTaskCheckbox.exec(item.raw);
-          if (taskRaw) {
-            const checkboxToken: Tokens.Checkbox = {
-              type: 'checkbox',
-              raw: taskRaw[0] + ' ',
-              checked: taskRaw[0][1] === 'x' || taskRaw[0][1] === 'X',
-            };
-            item.checked = checkboxToken.checked;
-            if (list.loose) {
-              if (itemToken.tokens) {
-                itemToken.raw = checkboxToken.raw + itemToken.raw;
-                itemToken.text = checkboxToken.raw + itemToken.text;
-                itemToken.tokens.unshift(checkboxToken);
-              } else {
-                item.tokens.unshift({
-                  type: 'paragraph',
-                  raw: checkboxToken.raw,
-                  text: checkboxToken.raw,
-                  tokens: [checkboxToken],
-                });
-              }
-            } else {
-              item.tokens.unshift(checkboxToken);
-            }
-          }
+          taskRaw = other.listTaskCheckbox.exec(item.raw);
         } else if (item.task) {
           item.task = false;
         }
         if (list.loose) {
           item.loose = true;
-          for (const token of item.tokens) {
+          let queueCursor = queueStarts[i];
+          for (let k = 0; k < item.tokens.length; k++) {
+            const token = item.tokens[k];
             if (token.type === 'text') {
-              token.type = 'paragraph';
+              const [paragraphToken, nextCursor] = tokenizeLooseParagraph(
+                this,
+                token.raw,
+                token.text,
+                token.tokens,
+                inlineQueue,
+                queueCursor,
+              );
+              queueCursor = nextCursor;
+              if (paragraphToken) {
+                item.tokens[k] = paragraphToken;
+              }
             }
+          }
+        }
+        if (taskRaw) {
+          const checkboxToken: Tokens.Checkbox = {
+            type: 'checkbox',
+            raw: taskRaw[0] + ' ',
+            checked: taskRaw[0][1] === 'x' || taskRaw[0][1] === 'X',
+          };
+          item.checked = checkboxToken.checked;
+          if (list.loose) {
+            const currentItemToken = item.tokens[0] as Tokens.Text | Tokens.Paragraph;
+            if (currentItemToken.tokens) {
+              currentItemToken.raw = checkboxToken.raw + currentItemToken.raw;
+              currentItemToken.text = checkboxToken.raw + currentItemToken.text;
+              currentItemToken.tokens.unshift(checkboxToken);
+            } else {
+              const prevQueueLen = inlineQueue.length;
+              const paragraphToken = callLiteralParagraph(this, checkboxToken.raw);
+              inlineQueue.length = prevQueueLen;
+              if (paragraphToken) {
+                paragraphToken.tokens = [checkboxToken];
+                item.tokens.unshift(paragraphToken);
+              } else {
+                item.tokens.unshift(checkboxToken);
+              }
+            }
+          } else {
+            item.tokens.unshift(checkboxToken);
           }
         }
       }
@@ -1313,6 +1434,14 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   paragraph(src: string): Tokens.Paragraph | undefined {
+    if (activeLiteralParagraph > 0 && literalParagraphDepth.has(this)) {
+      return {
+        type: 'paragraph',
+        raw: src,
+        text: src,
+        tokens: this.lexer.inline(src),
+      };
+    }
     const { block, other } = this.rules;
     const rejected = this.lexer.state.rejectedTable;
     const rule = rejected && src.startsWith(rejected)
@@ -1502,7 +1631,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     }
   }
 
-  reflink(src: string, links: Links): Tokens.Link | Tokens.Image | Tokens.Text | undefined {
+  reflink(src: string, links: Links): Tokens.Link | Tokens.Image | undefined {
     const first = src.charCodeAt(0);
     if (first !== 91 && first !== 33) return; // [ or !
     let cap;
@@ -1513,21 +1642,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         return;
       }
 
-      const link = links[normalizeLabel(cap[2] || cap[1], this.options.pedantic)];
+      const key = normalizeLabel(cap[2] || cap[1], this.options.pedantic);
+      const link = Object.hasOwn(links, key) ? links[key] : undefined;
       if (!link) {
-        const text = cap[0].charAt(0);
-        return this.lexer.state.inRawBlock
-          ? {
-            type: 'text',
-            raw: text,
-            text,
-            escaped: true,
-          }
-          : {
-            type: 'text',
-            raw: text,
-            text,
-          };
+        return;
       }
       return outputLink(cap, link, cap[0], this.lexer, this.rules);
     }
@@ -1807,13 +1925,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         text,
         href,
         autolink: true,
-        tokens: [
-          {
-            type: 'text',
-            raw: text,
-            text,
-          },
-        ],
+        tokens: tokenizeLiteralInlineText(this, text, false),
       };
     }
   }
@@ -1836,19 +1948,34 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         text,
         href,
         autolink: true,
-        tokens: [
-          {
-            type: 'text',
-            raw: text,
-            text,
-          },
-        ],
+        tokens: tokenizeLiteralInlineText(this, text, false),
       };
     }
   }
 
   inlineText(src: string): Tokens.Text | undefined {
-    return tokenizeText(src, this.rules.inline.text, this.lexer.state.inRawBlock);
+    const escaped = Boolean(this.lexer?.state.inRawBlock);
+    if (activeLiteralInlineText > 0 && literalInlineTextDepth.has(this)) {
+      return src
+        ? {
+          type: 'text',
+          raw: src,
+          text: src,
+          escaped,
+        }
+        : undefined;
+    }
+    const cap = this.rules.inline.text.exec(src);
+    if (cap) {
+      return {
+        type: 'text',
+        raw: cap[0],
+        // raw HTML keeps whatever it was written with, everywhere else a numeric
+        // character reference stands for the character itself
+        text: escaped ? cap[0] : decodeNumericCharacterReferences(cap[0]),
+        escaped,
+      };
+    }
   }
 }
 
@@ -1885,18 +2012,4 @@ function hasDefaultBlocks<P, R>(tokenizer: _Tokenizer<P, R>) {
     if (tokenizer[method] !== defaultBlockTokenizer[method]) return false;
   }
   return true;
-}
-
-export function tokenizeText(src: string, rule: RegExp, escaped: boolean): Tokens.Text | undefined {
-  const cap = rule.exec(src);
-  if (cap) {
-    return {
-      type: 'text',
-      raw: cap[0],
-      // raw HTML keeps whatever it was written with, everywhere else a numeric
-      // character reference stands for the character itself
-      text: escaped ? cap[0] : decodeNumericCharacterReferences(cap[0]),
-      escaped,
-    };
-  }
 }
