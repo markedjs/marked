@@ -456,23 +456,60 @@ function tableColumns(header: RegExpExecArray | null, rules: Rules) {
 
 const quoteEnd = new Set(['code', 'heading', 'hr', 'html', 'table']);
 
-const literalInlineTextDepth = new WeakMap<object, number>();
-let activeLiteralInlineText = 0;
-
-const literalParagraphDepth = new WeakMap<object, number>();
-let activeLiteralParagraph = 0;
-
-function enterDepth(map: WeakMap<object, number>, key: object): void {
-  map.set(key, (map.get(key) ?? 0) + 1);
+interface LiteralDepth {
+  map: WeakMap<object, number>;
+  active: number;
 }
 
-function exitDepth(map: WeakMap<object, number>, key: object): void {
-  const depth = (map.get(key) ?? 0) - 1;
+const literalInlineText: LiteralDepth = { map: new WeakMap(), active: 0 };
+const literalParagraph: LiteralDepth = { map: new WeakMap(), active: 0 };
+
+function enterLiteral(state: LiteralDepth, key: object): void {
+  state.active++;
+  state.map.set(key, (state.map.get(key) ?? 0) + 1);
+}
+
+function exitLiteral(state: LiteralDepth, key: object): void {
+  const depth = (state.map.get(key) ?? 0) - 1;
   if (depth > 0) {
-    map.set(key, depth);
+    state.map.set(key, depth);
   } else {
-    map.delete(key);
+    state.map.delete(key);
   }
+  state.active--;
+}
+
+function suspendLiteral(state: LiteralDepth, key: object): number {
+  if (state.active === 0) return 0;
+  const depth = state.map.get(key) ?? 0;
+  if (depth > 0) {
+    state.map.delete(key);
+    state.active -= depth;
+  }
+  return depth;
+}
+
+function resumeLiteral(state: LiteralDepth, key: object, depth: number): void {
+  if (depth > 0) {
+    state.map.set(key, (state.map.get(key) ?? 0) + depth);
+    state.active += depth;
+  }
+}
+
+export function suspendLiteralParagraph(tokenizer: object): number {
+  return suspendLiteral(literalParagraph, tokenizer);
+}
+
+export function resumeLiteralParagraph(tokenizer: object, depth: number): void {
+  resumeLiteral(literalParagraph, tokenizer, depth);
+}
+
+export function suspendLiteralInlineText(tokenizer: object): number {
+  return suspendLiteral(literalInlineText, tokenizer);
+}
+
+export function resumeLiteralInlineText(tokenizer: object, depth: number): void {
+  resumeLiteral(literalInlineText, tokenizer, depth);
 }
 
 export function tokenizeLiteralInlineText<P, R>(tokenizer: _Tokenizer<P, R>, text: string, literalInRawBlock?: boolean): Tokens.Text[] {
@@ -486,8 +523,7 @@ export function tokenizeLiteralInlineText<P, R>(tokenizer: _Tokenizer<P, R>, tex
   if (hasRawBlockOverride) {
     state.inRawBlock = literalInRawBlock;
   }
-  activeLiteralInlineText++;
-  enterDepth(literalInlineTextDepth, tokenizer);
+  enterLiteral(literalInlineText, tokenizer);
   try {
     let remaining = text;
     while (remaining) {
@@ -505,8 +541,7 @@ export function tokenizeLiteralInlineText<P, R>(tokenizer: _Tokenizer<P, R>, tex
       }
     }
   } finally {
-    exitDepth(literalInlineTextDepth, tokenizer);
-    activeLiteralInlineText--;
+    exitLiteral(literalInlineText, tokenizer);
     if (hasRawBlockOverride) {
       state.inRawBlock = prevInRawBlock;
     }
@@ -515,31 +550,36 @@ export function tokenizeLiteralInlineText<P, R>(tokenizer: _Tokenizer<P, R>, tex
 }
 
 function callLiteralParagraph<P, R>(tokenizer: _Tokenizer<P, R>, text: string): Tokens.Paragraph | undefined {
-  activeLiteralParagraph++;
-  enterDepth(literalParagraphDepth, tokenizer);
+  enterLiteral(literalParagraph, tokenizer);
   try {
     return tokenizer.paragraph(text);
   } finally {
-    exitDepth(literalParagraphDepth, tokenizer);
-    activeLiteralParagraph--;
+    exitLiteral(literalParagraph, tokenizer);
   }
 }
 
 function tokenizeLooseParagraph<P, R>(
   tokenizer: _Tokenizer<P, R>,
-  raw: string,
-  text: string,
-  existingTokens: Token[] | undefined,
+  itemTokens: Token[],
+  index: number,
+  token: Tokens.Text,
   inlineQueue: { src: string; tokens: Token[] }[],
   queueCursor: number,
-): [Tokens.Paragraph | undefined, number] {
+): number {
+  const { raw, text, tokens: existingTokens } = token;
   const prevQueueLen = inlineQueue.length;
   const paragraphToken = callLiteralParagraph(tokenizer, text);
   if (!paragraphToken) {
-    return [undefined, queueCursor];
+    return queueCursor;
   }
   if (existingTokens !== undefined) {
-    if (paragraphToken.raw.length < text.length || paragraphToken.text === text) {
+    const truncated = paragraphToken.raw.length < text.length;
+    const queuedDefault = paragraphToken.text === text
+      && inlineQueue.length === prevQueueLen + 1
+      && inlineQueue[prevQueueLen].tokens === paragraphToken.tokens
+      && inlineQueue[prevQueueLen].src === text
+      && paragraphToken.tokens.length === 0;
+    if (truncated || queuedDefault) {
       inlineQueue.length = prevQueueLen;
       paragraphToken.raw = raw;
       paragraphToken.text = text;
@@ -556,8 +596,11 @@ function tokenizeLooseParagraph<P, R>(
         }
       }
     }
+  } else if (paragraphToken.raw === text && raw !== text) {
+    paragraphToken.raw = raw;
   }
-  return [paragraphToken, queueCursor];
+  itemTokens[index] = paragraphToken;
+  return queueCursor;
 }
 
 /**
@@ -1254,18 +1297,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           for (let k = 0; k < item.tokens.length; k++) {
             const token = item.tokens[k];
             if (token.type === 'text') {
-              const [paragraphToken, nextCursor] = tokenizeLooseParagraph(
-                this,
-                token.raw,
-                token.text,
-                token.tokens,
-                inlineQueue,
-                queueCursor,
-              );
-              queueCursor = nextCursor;
-              if (paragraphToken) {
-                item.tokens[k] = paragraphToken;
-              }
+              queueCursor = tokenizeLooseParagraph(this, item.tokens, k, token as Tokens.Text, inlineQueue, queueCursor);
             }
           }
         }
@@ -1434,7 +1466,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   paragraph(src: string): Tokens.Paragraph | undefined {
-    if (activeLiteralParagraph > 0 && literalParagraphDepth.has(this)) {
+    if (literalParagraph.active > 0 && literalParagraph.map.has(this)) {
       return {
         type: 'paragraph',
         raw: src,
@@ -1955,7 +1987,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
   inlineText(src: string): Tokens.Text | undefined {
     const escaped = Boolean(this.lexer?.state.inRawBlock);
-    if (activeLiteralInlineText > 0 && literalInlineTextDepth.has(this)) {
+    if (literalInlineText.active > 0 && literalInlineText.map.has(this)) {
       return src
         ? {
           type: 'text',

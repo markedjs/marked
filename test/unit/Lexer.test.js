@@ -3449,6 +3449,7 @@ paragraph
       const lexer = new Lexer();
       assert.strictEqual(lexer.tokenizer.reflink('[link]', {}), undefined);
       assert.strictEqual(lexer.tokenizer.reflink('![img]', {}), undefined);
+      assert.strictEqual(lexer.tokenizer.reflink('[toString]', {}), undefined);
     });
 
     it('routes all inline text tokens through inlineText overrides', () => {
@@ -3552,18 +3553,177 @@ paragraph
       }
 
       // Exercise the loose task list fallback when the paragraph token has no `tokens` array.
+      const calls = [];
       const noTokens = new Marked({
         tokenizer: {
           paragraph(src) {
+            calls.push(src);
             return { type: 'paragraph', raw: src, text: src, fallback: true };
           },
         },
       });
       const fallbackTokens = noTokens.lexer('- [x] item\n\n- other');
       const fallbackList = fallbackTokens.find(t => t.type === 'list');
+      assert.ok(calls.includes('[x] '));
+      assert.strictEqual(fallbackList.items[0].tokens.length, 2);
       assert.strictEqual(fallbackList.items[0].tokens[0].type, 'paragraph');
+      assert.strictEqual(fallbackList.items[0].tokens[0].raw, '[x] ');
       assert.strictEqual(fallbackList.items[0].tokens[0].fallback, true);
-      assert.strictEqual(fallbackList.items[0].tokens[0].tokens[0].type, 'checkbox');
+      assert.deepStrictEqual(fallbackList.items[0].tokens[0].tokens, [
+        { type: 'checkbox', raw: '[x] ', checked: true },
+      ]);
+      assert.strictEqual(fallbackList.items[0].tokens[1].type, 'paragraph');
+      assert.strictEqual(fallbackList.items[0].tokens[1].text, 'item');
+      assert.strictEqual(fallbackList.items[0].tokens[1].fallback, true);
+      assert.strictEqual(fallbackList.items[0].tokens[1].tokens, undefined);
+
+      // Exercise the loose task list fallback when paragraph() returns undefined.
+      const noParagraph = new Marked({
+        tokenizer: {
+          text(src) {
+            const token = Tokenizer.prototype.text.call(this, src);
+            if (token) {
+              delete token.tokens;
+            }
+            return token;
+          },
+          paragraph() {
+            return undefined;
+          },
+        },
+      });
+      const noParaTokens = noParagraph.lexer('- [x] item\n\n- other');
+      const noParaList = noParaTokens.find(t => t.type === 'list');
+      assert.strictEqual(noParaList.items[0].tokens[0].type, 'checkbox');
+      assert.strictEqual(noParaList.items[0].tokens[1].type, 'text');
+    });
+
+    it('preserves custom paragraph tokens in loose lists', () => {
+      const customChildTokens = new Marked({
+        tokenizer: {
+          paragraph(src) {
+            return {
+              type: 'paragraph',
+              raw: src,
+              text: src,
+              tokens: [{ type: 'strong', raw: src, text: src, tokens: [{ type: 'text', raw: src, text: src }] }],
+            };
+          },
+        },
+      });
+      assert.strictEqual(
+        customChildTokens.parse('- hello\n\n- world'),
+        '<ul>\n<li><p><strong>hello</strong></p>\n</li>\n<li><p><strong>world</strong></p>\n</li>\n</ul>\n',
+      );
+
+      const wrapModifyTokens = new Marked({
+        tokenizer: {
+          paragraph(src) {
+            const token = Tokenizer.prototype.paragraph.call(this, src);
+            if (token) {
+              token.tokens.unshift({ type: 'text', raw: 'PREFIX: ', text: 'PREFIX: ' });
+            }
+            return token;
+          },
+        },
+      });
+      assert.strictEqual(
+        wrapModifyTokens.parse('- hello\n\n- world'),
+        '<ul>\n<li><p>PREFIX: hello</p>\n</li>\n<li><p>PREFIX: world</p>\n</li>\n</ul>\n',
+      );
+    });
+
+    it('suspends literal paragraph mode during re-entrant blockTokens calls', () => {
+      let depth = 0;
+      const custom = new Marked({
+        tokenizer: {
+          paragraph(src) {
+            let before;
+            let after;
+            if (depth === 0) {
+              depth++;
+              try {
+                before = this.lexer.blockTokens('a\n\nb', []);
+              } finally {
+                depth--;
+              }
+            }
+            const token = Tokenizer.prototype.paragraph.call(this, src);
+            if (depth === 0) {
+              depth++;
+              try {
+                after = this.lexer.blockTokens('a\n\nb', []);
+              } finally {
+                depth--;
+              }
+            }
+            if (token) {
+              token.before = before;
+              token.after = after;
+            }
+            return token;
+          },
+        },
+      });
+
+      const listTokens = custom.lexer('- hello\n\n- world');
+      const firstPara = listTokens[0].items[0].tokens[0];
+      assert.strictEqual(firstPara.type, 'paragraph');
+      assert.strictEqual(firstPara.text, 'hello');
+      assert.deepStrictEqual(firstPara.before.map(t => t.type), ['paragraph', 'space', 'paragraph']);
+      assert.deepStrictEqual(firstPara.after.map(t => t.type), ['paragraph', 'space', 'paragraph']);
+    });
+
+    it('suspends literal inlineText mode during re-entrant inlineTokens calls', () => {
+      let depth = 0;
+      const custom = new Marked({
+        tokenizer: {
+          inlineText(src) {
+            let beforeEm;
+            let beforeEntity;
+            let afterEm;
+            let afterEntity;
+            const isAutolinkText = src === 'https://example.com/?a=&#65;';
+            if (depth === 0 && isAutolinkText) {
+              depth++;
+              try {
+                beforeEm = this.lexer.inlineTokens('a *b* c');
+                beforeEntity = this.lexer.inlineTokens('&#65;');
+              } finally {
+                depth--;
+              }
+            }
+            const token = Tokenizer.prototype.inlineText.call(this, src);
+            if (depth === 0 && isAutolinkText) {
+              depth++;
+              try {
+                afterEm = this.lexer.inlineTokens('a *b* c');
+                afterEntity = this.lexer.inlineTokens('&#65;');
+              } finally {
+                depth--;
+              }
+            }
+            if (token && isAutolinkText) {
+              token.beforeEm = beforeEm;
+              token.beforeEntity = beforeEntity;
+              token.afterEm = afterEm;
+              token.afterEntity = afterEntity;
+            }
+            return token;
+          },
+        },
+      });
+
+      const tokens = custom.lexer('<https://example.com/?a=&#65;>');
+      const childText = tokens[0].tokens[0].tokens[0];
+      assert.strictEqual(childText.raw, 'https://example.com/?a=&#65;');
+      assert.strictEqual(childText.text, 'https://example.com/?a=&#65;');
+      assert.strictEqual(childText.escaped, false);
+
+      assert.deepStrictEqual(childText.beforeEm.map(t => t.type), ['text', 'em', 'text']);
+      assert.deepStrictEqual(childText.afterEm.map(t => t.type), ['text', 'em', 'text']);
+      assert.strictEqual(childText.beforeEntity[0].text, 'A');
+      assert.strictEqual(childText.afterEntity[0].text, 'A');
     });
   });
 });

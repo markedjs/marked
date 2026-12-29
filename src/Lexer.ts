@@ -1,4 +1,16 @@
-import { _Tokenizer, defaultBlockLexer, defaultBlockTokenizer, defaultInlineAnyPunctuationOutsideCode, defaultInlineAutolink, defaultInlineTag, tokenizeLiteralInlineText } from './Tokenizer.ts';
+import {
+  _Tokenizer,
+  defaultBlockLexer,
+  defaultBlockTokenizer,
+  defaultInlineAnyPunctuationOutsideCode,
+  defaultInlineAutolink,
+  defaultInlineTag,
+  resumeLiteralInlineText,
+  resumeLiteralParagraph,
+  suspendLiteralInlineText,
+  suspendLiteralParagraph,
+  tokenizeLiteralInlineText,
+} from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import { other, block, inline, getEmailRules } from './rules.ts';
 import {
@@ -299,27 +311,29 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   blockTokens(src: string, tokens?: TokensList, lastParagraphClipped?: boolean): TokensList;
   blockTokens(src: string, tokens: Token[] = [], lastParagraphClipped = false) {
     const tokenizer = this.tokenizer;
-    tokenizer.lexer = this;
-    // list items and block quotes lex their contents with a nested call, so
-    // restore the outer last token when it returns
-    const outerLastToken = this.state.lastToken;
-    // a block extension may call this from inside a list item, so leave `top`
-    // as the caller set it
-    const outerTop = this.state.top;
-    const pedantic = this.options.pedantic;
-    if (pedantic) {
-      src = src.replace(other.tabCharGlobal, '    ').replace(other.spaceLine, '');
-    }
+    const suspendedLiteral = suspendLiteralParagraph(tokenizer);
+    try {
+      tokenizer.lexer = this;
+      // list items and block quotes lex their contents with a nested call, so
+      // restore the outer last token when it returns
+      const outerLastToken = this.state.lastToken;
+      // a block extension may call this from inside a list item, so leave `top`
+      // as the caller set it
+      const outerTop = this.state.top;
+      const pedantic = this.options.pedantic;
+      if (pedantic) {
+        src = src.replace(other.tabCharGlobal, '    ').replace(other.spaceLine, '');
+      }
 
-    let lheadingBlocked = false;
-    let lheadingTableStop = 0;
-    let srcLength = Infinity;
-    let lastParagraph: Token | undefined;
-    const gfmTable = this.options.gfm && !pedantic;
-    const mergeAdjacentParagraphs = gfmTable && tokenizer.paragraph === defaultTokenizer.paragraph;
-    const blockRules = tokenizer.rules.block;
-    const defaultBlock = pedantic ? defaultBlockPedantic : this.options.gfm ? defaultBlockGfm : defaultBlockNormal;
-    const useDefaultBlock = blockRules.newline === defaultBlock.newline
+      let lheadingBlocked = false;
+      let lheadingTableStop = 0;
+      let srcLength = Infinity;
+      let lastParagraph: Token | undefined;
+      const gfmTable = this.options.gfm && !pedantic;
+      const mergeAdjacentParagraphs = gfmTable && tokenizer.paragraph === defaultTokenizer.paragraph;
+      const blockRules = tokenizer.rules.block;
+      const defaultBlock = pedantic ? defaultBlockPedantic : this.options.gfm ? defaultBlockGfm : defaultBlockNormal;
+      const useDefaultBlock = blockRules.newline === defaultBlock.newline
       && blockRules.code === defaultBlock.code
       && blockRules.fences === defaultBlock.fences
       && blockRules.heading === defaultBlock.heading
@@ -343,259 +357,264 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       && tokenizer.def === defaultTokenizer.def
       && tokenizer.table === defaultTokenizer.table
       && tokenizer.lheading === defaultTokenizer.lheading;
-    while (src) {
-      if (src.length < srcLength) {
-        srcLength = src.length;
-      } else {
-        this.#infiniteLoopError(src.charCodeAt(0));
-        break;
-      }
-
-      this.state.lastToken = tokens.at(-1);
-      let token: Tokens.Generic | undefined;
-
-      if (this.options.extensions?.block?.some((extTokenizer) => {
-        if (token = extTokenizer.call({ lexer: this }, src, tokens)) {
-          src = src.substring(token.raw.length);
-          tokens.push(token);
-          lheadingBlocked = false;
-          return true;
-        }
-        return false;
-      })) {
-        continue;
-      }
-
-      let p = 0;
-      let c0 = 0;
-      let c = 0;
-      if (useDefaultBlock) {
-        c0 = src.charCodeAt(0);
-        if (c0 === CHAR_SPACE) {
-          p = 1;
-          while (p < 4 && src.charCodeAt(p) === CHAR_SPACE) p++;
-          c = p < 4 ? src.charCodeAt(p) : CHAR_SPACE;
+      while (src) {
+        if (src.length < srcLength) {
+          srcLength = src.length;
         } else {
-          c = c0;
+          this.#infiniteLoopError(src.charCodeAt(0));
+          break;
         }
-      }
 
-      // newline
-      if ((!useDefaultBlock || c0 === CHAR_LF || c0 === CHAR_SPACE || c0 === CHAR_TAB) && (token = tokenizer.space(src))) {
-        src = src.substring(token.raw.length);
-        const lastToken = tokens.at(-1);
-        if (token.raw.length === 1 && lastToken !== undefined) {
+        this.state.lastToken = tokens.at(-1);
+        let token: Tokens.Generic | undefined;
+
+        if (this.options.extensions?.block?.some((extTokenizer) => {
+          if (token = extTokenizer.call({ lexer: this }, src, tokens)) {
+            src = src.substring(token.raw.length);
+            tokens.push(token);
+            lheadingBlocked = false;
+            return true;
+          }
+          return false;
+        })) {
+          continue;
+        }
+
+        let p = 0;
+        let c0 = 0;
+        let c = 0;
+        if (useDefaultBlock) {
+          c0 = src.charCodeAt(0);
+          if (c0 === CHAR_SPACE) {
+            p = 1;
+            while (p < 4 && src.charCodeAt(p) === CHAR_SPACE) p++;
+            c = p < 4 ? src.charCodeAt(p) : CHAR_SPACE;
+          } else {
+            c = c0;
+          }
+        }
+
+        // newline
+        if ((!useDefaultBlock || c0 === CHAR_LF || c0 === CHAR_SPACE || c0 === CHAR_TAB) && (token = tokenizer.space(src))) {
+          src = src.substring(token.raw.length);
+          const lastToken = tokens.at(-1);
+          if (token.raw.length === 1 && lastToken !== undefined) {
           // if there's a single \n as a spacer, it's terminating the last line,
           // so move it there so that we don't get unnecessary paragraph tags.
           // At the end of the src given to blockTokens, which includes nested
           // block content, the single character can be a space or tab instead.
-          lastToken.raw += token.raw;
-          if (lastToken === this.#lastRawToken) {
-            this.#lastRawEndsWithNewline = token.raw === '\n';
-          }
-        } else {
-          tokens.push(token);
-          lheadingBlocked = false;
-        }
-        continue;
-      }
-
-      // code
-      if ((!useDefaultBlock || p === 4 || c === CHAR_TAB) && (token = tokenizer.code(src))) {
-        src = src.substring(token.raw.length);
-        const lastToken = tokens.at(-1);
-        // An indented code block cannot interrupt a paragraph.
-        if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
-          this.#appendRaw(lastToken, token.raw);
-          // The code text keeps the newline that ends its last line; paragraph text does not
-          lastToken.text += '\n' + rtrim(token.text, '\n').replace(other.leadingSpaceTabGlobal, '');
-          this.inlineQueue.at(-1)!.src = lastToken.text;
-          if (lheadingBlocked && token.raw.includes('\n') && other.lheadingContInterrupt.test(token.raw)) {
+            lastToken.raw += token.raw;
+            if (lastToken === this.#lastRawToken) {
+              this.#lastRawEndsWithNewline = token.raw === '\n';
+            }
+          } else {
+            tokens.push(token);
             lheadingBlocked = false;
           }
-        } else {
-          tokens.push(token);
-          lheadingBlocked = false;
-        }
-        continue;
-      }
-
-      // fences
-      if ((!useDefaultBlock || (!pedantic && p < 4 && (c === CHAR_BACKTICK || c === CHAR_TILDE))) && (token = tokenizer.fences(src))) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        lheadingBlocked = false;
-        continue;
-      }
-
-      // heading
-      if ((!useDefaultBlock || (p < 4 && c === CHAR_HASH)) && (token = tokenizer.heading(src))) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        lheadingBlocked = false;
-        continue;
-      }
-
-      // hr
-      if ((!useDefaultBlock || (p < 4 && (c === CHAR_HYPHEN || c === CHAR_UNDERSCORE || c === CHAR_ASTERISK))) && (token = tokenizer.hr(src))) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        lheadingBlocked = false;
-        continue;
-      }
-
-      // blockquote
-      if ((!useDefaultBlock || (p < 4 && c === CHAR_GT)) && (token = tokenizer.blockquote(src))) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        lheadingBlocked = false;
-        continue;
-      }
-
-      // list
-      if ((!useDefaultBlock || (p < 4 && (c === CHAR_ASTERISK || c === CHAR_PLUS || c === CHAR_HYPHEN || (c >= CHAR_ZERO && c <= CHAR_NINE)))) && (token = tokenizer.list(src))) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        lheadingBlocked = false;
-        continue;
-      }
-
-      // html
-      if ((!useDefaultBlock || (pedantic ? (p === 4 || c === CHAR_LT) : (p < 4 && c === CHAR_LT))) && (token = tokenizer.html(src))) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        lheadingBlocked = false;
-        continue;
-      }
-
-      // def
-      if ((!useDefaultBlock || (pedantic ? (p === 4 || c === CHAR_LBRACKET) : (p < 4 && c === CHAR_LBRACKET))) && (token = tokenizer.def(src))) {
-        src = src.substring(token.raw.length);
-        const lastToken = tokens.at(-1);
-        if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
-          this.#appendRaw(lastToken, token.raw);
-          lastToken.text += '\n' + token.raw.replace(other.leadingSpaceTabGlobal, '');
-          this.inlineQueue.at(-1)!.src = lastToken.text;
-          if (lheadingBlocked && token.raw.includes('\n') && other.lheadingContInterrupt.test(token.raw)) {
-            lheadingBlocked = false;
-          }
-        } else {
-          // The first definition of a label wins, but a later one still consumes its text
-          if (!this.tokens.links[token.tag]) {
-            this.tokens.links[token.tag] = {
-              href: token.href,
-              title: token.title,
-            };
-          }
-          tokens.push(token);
-          lheadingBlocked = false;
-        }
-        continue;
-      }
-
-      // table (gfm)
-      let hasNewline: boolean | undefined;
-      if ((!useDefaultBlock || (gfmTable && (hasNewline = src.indexOf('\n') !== -1))) && (token = tokenizer.table(src))) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        lheadingBlocked = false;
-        continue;
-      }
-
-      // lheading
-      if (lheadingBlocked && src.length < lheadingTableStop) {
-        lheadingBlocked = false;
-        lheadingTableStop = 0;
-      }
-      if (!lheadingBlocked && (!useDefaultBlock || (hasNewline ?? src.indexOf('\n') !== -1))) {
-        if (token = tokenizer.lheading(src)) {
-          src = src.substring(token.raw.length);
-          tokens.push(token);
-          lheadingTableStop = 0;
           continue;
         }
-        if (this.state.lheadingTableStop) {
-          lheadingTableStop = this.state.lheadingTableStop;
-          this.state.lheadingTableStop = undefined;
-        } else {
-          lheadingTableStop = 0;
-        }
-      }
 
-      // top-level paragraph
-      // prevent paragraph consuming extensions by clipping 'src' to extension start
-      let cutSrc = src;
-      if (this.options.extensions?.startBlock) {
-        let startIndex = Infinity;
-        const tempSrc = src.slice(1);
-        let tempStart;
-        this.options.extensions.startBlock.forEach((getStartIndex) => {
-          tempStart = getStartIndex.call({ lexer: this }, tempSrc);
-          if (typeof tempStart === 'number' && tempStart >= 0) {
-            startIndex = Math.min(startIndex, tempStart);
-          }
-        });
-        if (startIndex < Infinity && startIndex >= 0) {
-          cutSrc = src.substring(0, startIndex + 1);
-        }
-      }
-      if (this.state.top && (token = tokenizer.paragraph(cutSrc))) {
-        const lastToken = tokens.at(-1);
-        // A table-shaped header rejected by the table tokenizer is still
-        // paragraph continuation, not a new block. Keep custom paragraph
-        // tokenizers' choice to emit separate paragraphs unchanged.
-        if ((lastParagraphClipped || (lastToken === lastParagraph && mergeAdjacentParagraphs)) && lastToken?.type === 'paragraph') {
-          this.#appendRaw(lastToken, token.raw);
-          lastToken.text += '\n' + token.text;
-          this.inlineQueue.pop();
-          this.inlineQueue.at(-1)!.src = lastToken.text;
-          lastParagraph = lastToken;
-        } else {
-          tokens.push(token);
-          lastParagraph = token;
-        }
-        lastParagraphClipped = cutSrc.length !== src.length;
-        src = src.substring(token.raw.length);
-        lheadingBlocked = false;
-        continue;
-      }
-
-      // text
-      if (token = tokenizer.text(src)) {
-        src = src.substring(token.raw.length);
-        if (src.indexOf('\n', 1) !== -1 && !pedantic && useDefaultBlock && tokenizer.text === defaultTokenizer.text) {
-          if (lheadingBlocked) {
-            if (other.lheadingLineInterrupt.test(token.raw)) {
+        // code
+        if ((!useDefaultBlock || p === 4 || c === CHAR_TAB) && (token = tokenizer.code(src))) {
+          src = src.substring(token.raw.length);
+          const lastToken = tokens.at(-1);
+          // An indented code block cannot interrupt a paragraph.
+          if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
+            this.#appendRaw(lastToken, token.raw);
+            // The code text keeps the newline that ends its last line; paragraph text does not
+            lastToken.text += '\n' + rtrim(token.text, '\n').replace(other.leadingSpaceTabGlobal, '');
+            this.inlineQueue.at(-1)!.src = lastToken.text;
+            if (lheadingBlocked && token.raw.includes('\n') && other.lheadingContInterrupt.test(token.raw)) {
               lheadingBlocked = false;
             }
-          } else if (!other.lheadingStartBlocker.test(token.raw)
-            && !other.lheadingLineInterrupt.test(token.raw)) {
-            lheadingBlocked = true;
+          } else {
+            tokens.push(token);
+            lheadingBlocked = false;
+          }
+          continue;
+        }
+
+        // fences
+        if ((!useDefaultBlock || (!pedantic && p < 4 && (c === CHAR_BACKTICK || c === CHAR_TILDE))) && (token = tokenizer.fences(src))) {
+          src = src.substring(token.raw.length);
+          tokens.push(token);
+          lheadingBlocked = false;
+          continue;
+        }
+
+        // heading
+        if ((!useDefaultBlock || (p < 4 && c === CHAR_HASH)) && (token = tokenizer.heading(src))) {
+          src = src.substring(token.raw.length);
+          tokens.push(token);
+          lheadingBlocked = false;
+          continue;
+        }
+
+        // hr
+        if ((!useDefaultBlock || (p < 4 && (c === CHAR_HYPHEN || c === CHAR_UNDERSCORE || c === CHAR_ASTERISK))) && (token = tokenizer.hr(src))) {
+          src = src.substring(token.raw.length);
+          tokens.push(token);
+          lheadingBlocked = false;
+          continue;
+        }
+
+        // blockquote
+        if ((!useDefaultBlock || (p < 4 && c === CHAR_GT)) && (token = tokenizer.blockquote(src))) {
+          src = src.substring(token.raw.length);
+          tokens.push(token);
+          lheadingBlocked = false;
+          continue;
+        }
+
+        // list
+        if ((!useDefaultBlock || (p < 4 && (c === CHAR_ASTERISK || c === CHAR_PLUS || c === CHAR_HYPHEN || (c >= CHAR_ZERO && c <= CHAR_NINE)))) && (token = tokenizer.list(src))) {
+          src = src.substring(token.raw.length);
+          tokens.push(token);
+          lheadingBlocked = false;
+          continue;
+        }
+
+        // html
+        if ((!useDefaultBlock || (pedantic ? (p === 4 || c === CHAR_LT) : (p < 4 && c === CHAR_LT))) && (token = tokenizer.html(src))) {
+          src = src.substring(token.raw.length);
+          tokens.push(token);
+          lheadingBlocked = false;
+          continue;
+        }
+
+        // def
+        if ((!useDefaultBlock || (pedantic ? (p === 4 || c === CHAR_LBRACKET) : (p < 4 && c === CHAR_LBRACKET))) && (token = tokenizer.def(src))) {
+          src = src.substring(token.raw.length);
+          const lastToken = tokens.at(-1);
+          if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
+            this.#appendRaw(lastToken, token.raw);
+            lastToken.text += '\n' + token.raw.replace(other.leadingSpaceTabGlobal, '');
+            this.inlineQueue.at(-1)!.src = lastToken.text;
+            if (lheadingBlocked && token.raw.includes('\n') && other.lheadingContInterrupt.test(token.raw)) {
+              lheadingBlocked = false;
+            }
+          } else {
+          // The first definition of a label wins, but a later one still consumes its text
+            if (!this.tokens.links[token.tag]) {
+              this.tokens.links[token.tag] = {
+                href: token.href,
+                title: token.title,
+              };
+            }
+            tokens.push(token);
+            lheadingBlocked = false;
+          }
+          continue;
+        }
+
+        // table (gfm)
+        let hasNewline: boolean | undefined;
+        if ((!useDefaultBlock || (gfmTable && (hasNewline = src.indexOf('\n') !== -1))) && (token = tokenizer.table(src))) {
+          src = src.substring(token.raw.length);
+          tokens.push(token);
+          lheadingBlocked = false;
+          continue;
+        }
+
+        // lheading
+        if (lheadingBlocked && src.length < lheadingTableStop) {
+          lheadingBlocked = false;
+          lheadingTableStop = 0;
+        }
+        if (!lheadingBlocked && (!useDefaultBlock || (hasNewline ?? src.indexOf('\n') !== -1))) {
+          if (token = tokenizer.lheading(src)) {
+            src = src.substring(token.raw.length);
+            tokens.push(token);
+            lheadingTableStop = 0;
+            continue;
+          }
+          if (this.state.lheadingTableStop) {
+            lheadingTableStop = this.state.lheadingTableStop;
+            this.state.lheadingTableStop = undefined;
+          } else {
+            lheadingTableStop = 0;
           }
         }
-        const lastToken = tokens.at(-1);
-        if (lastToken?.type === 'text') {
-          this.#appendRaw(lastToken, token.raw);
-          lastToken.text += '\n' + token.text;
-          this.inlineQueue.pop();
-          this.inlineQueue.at(-1)!.src = lastToken.text;
-        } else {
-          tokens.push(token);
+
+        // top-level paragraph
+        // prevent paragraph consuming extensions by clipping 'src' to extension start
+        let cutSrc = src;
+        if (this.options.extensions?.startBlock) {
+          let startIndex = Infinity;
+          const tempSrc = src.slice(1);
+          let tempStart;
+          this.options.extensions.startBlock.forEach((getStartIndex) => {
+            tempStart = getStartIndex.call({ lexer: this }, tempSrc);
+            if (typeof tempStart === 'number' && tempStart >= 0) {
+              startIndex = Math.min(startIndex, tempStart);
+            }
+          });
+          if (startIndex < Infinity && startIndex >= 0) {
+            cutSrc = src.substring(0, startIndex + 1);
+          }
         }
-        continue;
+        if (this.state.top && (token = tokenizer.paragraph(cutSrc))) {
+          const lastToken = tokens.at(-1);
+          // A table-shaped header rejected by the table tokenizer is still
+          // paragraph continuation, not a new block. Keep custom paragraph
+          // tokenizers' choice to emit separate paragraphs unchanged.
+          if ((lastParagraphClipped || (lastToken === lastParagraph && mergeAdjacentParagraphs)) && lastToken?.type === 'paragraph') {
+            this.#appendRaw(lastToken, token.raw);
+            lastToken.text += '\n' + token.text;
+            this.inlineQueue.pop();
+            this.inlineQueue.at(-1)!.src = lastToken.text;
+            lastParagraph = lastToken;
+          } else {
+            tokens.push(token);
+            lastParagraph = token;
+          }
+          lastParagraphClipped = cutSrc.length !== src.length;
+          src = src.substring(token.raw.length);
+          lheadingBlocked = false;
+          continue;
+        }
+
+        // text
+        if (token = tokenizer.text(src)) {
+          src = src.substring(token.raw.length);
+          if (src.indexOf('\n', 1) !== -1 && !pedantic && useDefaultBlock && tokenizer.text === defaultTokenizer.text) {
+            if (lheadingBlocked) {
+              if (other.lheadingLineInterrupt.test(token.raw)) {
+                lheadingBlocked = false;
+              }
+            } else if (!other.lheadingStartBlocker.test(token.raw)
+            && !other.lheadingLineInterrupt.test(token.raw)) {
+              lheadingBlocked = true;
+            }
+          }
+          const lastToken = tokens.at(-1);
+          if (lastToken?.type === 'text') {
+            this.#appendRaw(lastToken, token.raw);
+            lastToken.text += '\n' + token.text;
+            this.inlineQueue.pop();
+            this.inlineQueue.at(-1)!.src = lastToken.text;
+          } else {
+            tokens.push(token);
+          }
+          continue;
+        }
+
+        if (src) {
+          this.#infiniteLoopError(src.charCodeAt(0));
+          break;
+        }
       }
 
-      if (src) {
-        this.#infiniteLoopError(src.charCodeAt(0));
-        break;
+      this.state.top = outerTop;
+      // A Setext heading can consume a rejected table without calling paragraph().
+      this.state.rejectedTable = undefined;
+      this.state.lastToken = outerLastToken;
+      return tokens;
+    } finally {
+      if (suspendedLiteral) {
+        resumeLiteralParagraph(tokenizer, suspendedLiteral);
       }
     }
-
-    this.state.top = outerTop;
-    // A Setext heading can consume a rejected table without calling paragraph().
-    this.state.rejectedTable = undefined;
-    this.state.lastToken = outerLastToken;
-    return tokens;
   }
 
   inline(src: string, tokens: Token[] = []) {
@@ -641,7 +660,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * Lexing/Compiling
    */
   inlineTokens(src: string, tokens: Token[] = []): Token[] {
-    this.tokenizer.lexer = this;
+    const tokenizer = this.tokenizer;
+    const suspendedLiteral = suspendLiteralInlineText(tokenizer);
+    tokenizer.lexer = this;
     // One paren scan per inline run, shared with Tokenizer.link: without a
     // ')' ahead the link regex cannot match, and skipping it avoids its
     // quadratic backtracking over unterminated-link inputs like
@@ -652,6 +673,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     try {
       return this.#inlineTokensInner(src, tokens);
     } finally {
+      if (suspendedLiteral) {
+        resumeLiteralInlineText(tokenizer, suspendedLiteral);
+      }
       // Restore the outer run's flag for the rest of its loop.
       this.state.linkParenPossible = prevLinkParenPossible;
     }

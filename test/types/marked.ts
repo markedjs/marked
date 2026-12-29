@@ -425,3 +425,12 @@ markedNumber.use({ renderer: rendererNumber, hooks: { provideParser() { return p
 
 const num: number = await markedNumber.parse('');
 console.log(num);
+
+marked.use({
+  tokenizer: {
+    // @ts-expect-error reflink cannot return a text token
+    reflink(src) {
+      return { type: 'text', raw: src, text: src };
+    },
+  },
+});
