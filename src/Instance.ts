@@ -31,6 +31,16 @@ function pushValues(values: MaybePromise[], value: MaybePromise | MaybePromise[]
   }
 }
 
+function toNullProtoMap<T extends object>(map?: T | null): T {
+  if (!map || typeof map !== 'object') {
+    return Object.create(null) as T;
+  }
+  if (Object.getPrototypeOf(map) === null) {
+    return map;
+  }
+  return Object.defineProperties(Object.create(null), Object.getOwnPropertyDescriptors(map)) as T;
+}
+
 export class Marked<ParserOutput = string, RendererOutput = string> {
   #syncHookDepth = 0;
   defaults = _getDefaults<ParserOutput, RendererOutput>();
@@ -132,14 +142,22 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
 
       // ==-- Parse "addon" extensions --== //
       if (pack.extensions) {
-        const extensions: MarkedOptions<ParserOutput, RendererOutput>['extensions'] = this.defaults.extensions || { renderers: Object.create(null), childTokens: Object.create(null) };
+        const extensions: MarkedOptions<ParserOutput, RendererOutput>['extensions'] = this.defaults.extensions
+          ? { ...this.defaults.extensions }
+          : { renderers: Object.create(null), childTokens: Object.create(null) };
+        if (this.defaults.extensions) {
+          extensions.renderers = toNullProtoMap(extensions.renderers);
+          extensions.childTokens = toNullProtoMap(extensions.childTokens);
+        }
         pack.extensions.forEach((ext) => {
           if (!ext.name) {
             throw new Error('extension name required');
           }
           if ('renderer' in ext && ext.renderer) { // Renderer extensions
             const extRenderer = ext.renderer;
-            const prevRenderer = extensions.renderers[ext.name];
+            const prevRenderer = Object.hasOwn(extensions.renderers, ext.name)
+              ? extensions.renderers[ext.name]
+              : undefined;
             if (prevRenderer) {
               // Replace extension with func to run new extension but fall back if false
               extensions.renderers[ext.name] = function(...args) {
