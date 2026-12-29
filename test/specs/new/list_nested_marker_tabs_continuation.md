@@ -48,3 +48,46 @@ after
 >   -	child
 >
 >       continuation
+
+---
+
+> - parent
+>   -	child
+>
+>     continuation
+
+---
+
+   - a
+       -	code
+    1. foo
+
+---
+
+   10. a
+         1.	code
+     1. foo
+
+---
+
+   10. a
+         1.	-	code
+     - bar
+
+---
+
+100. a
+     -	 - code
+    - foo
+
+---
+
+   10. a
+         1.	code | here
+     # foo
+
+---
+
+   - a
+       -	>  >	1.	code
+    ===

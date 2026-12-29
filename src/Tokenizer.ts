@@ -286,6 +286,47 @@ function isOrderedText(line: string, other: Rules['other']) {
   return other.orderedListText.test(line) && !other.listInterruptsParagraph.test(line);
 }
 
+// Measure just the marker prefix, without changing the text given to child tokenizers.
+function measureLazyMarkers(line: string, col: number, other: Rules['other']) {
+  let expanded = '';
+  let indent = 0;
+  let width = 0;
+  let tabs = 0;
+  let quoted = false;
+  let defer = false;
+  while (line) {
+    const spaces = line.search(other.nonSpaceChar);
+    if (spaces < 0 || spaces > 3) break;
+    const rest = line.slice(spaces);
+    const marker = rest[0] === '>' ? '>' : other.nestedListMarkerSpace.exec(rest)?.[0];
+    if (!marker) break;
+    width += spaces;
+    expanded += line.slice(0, spaces);
+    line = rest.slice(marker.length);
+    if (marker === '>') {
+      // A quote strips one optional space. Its children count tabs from zero.
+      const space = Number(line[0] === ' ' || line[0] === '\t');
+      if (line[0] === '\t') tabs++;
+      width = line[0] === '\t' ? 3 - ((width + 1) % 4) : 0;
+      expanded += '>' + ' '.repeat(space + width);
+      line = line.slice(space);
+      quoted = true;
+      col = 0;
+    } else {
+      if (marker.includes('\t')) tabs++;
+      const item = expandTabs(marker, col + width);
+      expanded += item;
+      width += item.length;
+      // Four spaces are still lazy in a wider child. It handles any deeper markers.
+      if (width > 4) defer = true;
+      if (!defer) indent += width;
+      if (!quoted) col += width;
+      width = 0;
+    }
+  }
+  if (expanded) return { expanded: expanded + line, indent, tabs };
+}
+
 // A list item's content is lexed from its own column 0, so a tab after a nested list item marker
 // at its start would be measured from there. Expand those tabs from `col`, the column the content
 // starts at in the line
@@ -438,15 +479,16 @@ type ItemColumn = NonNullable<_Lexer['state']['lineColumn']> & { listOnly?: bool
 // literal code. Keep the fixed list indent out of block quotes: their marker
 // widths can vary by line. Tables still use the full container column map.
 function tabbedItemColumn(text: string, column: number, other: Rules['other'], inBlockquote: boolean, tables?: boolean) {
+  const table = tables && other.tableDelimiter.test(text) && text.split('\n').some(line =>
+    other.tableDelimiterRow.test(line.trimStart().replace(other.nestedContainerMarkers, '')));
+  if (inBlockquote && !table) {
+    return;
+  }
   const getColumn: ItemColumn = () => column;
-  if (tables && text.split('\n').some(line =>
-    other.tableDelimiterRow.test(line.trimStart().replace(other.nestedContainerMarkers, '')))) {
-    return getColumn;
-  }
-  if (!inBlockquote) {
+  if (!table) {
     getColumn.listOnly = true;
-    return getColumn;
   }
+  return getColumn;
 }
 
 // Block tokenization consumes from the front. Use the remaining length to
@@ -813,6 +855,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           let textPad = 0;
           // Columns the nested list items take off a line before it reaches the paragraph at textCol; -1 if unsure
           let textListIndent = 0;
+          let tabAllowance = 0;
           // Whether one block quote marker, and nothing after it, opens that paragraph's block
           let textInQuote = false;
           // Whether no paragraph is open before the lines not yet checked, as at the start of the item or after a blank line
@@ -890,21 +933,32 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   }
                   textCol = -1;
                   // Text after list item or blockquote markers starts in a nested block
-                  const expanded = tableContinuation ? expandTabs(added, parentIndent + indent) : added;
-                  const [nested, listIndent] = expanded.includes('\t') ? [expanded, addedIndent] : skipNestedMarkers(expanded, hrRegex, this.rules);
+                  const tabbed = added.includes('\t');
+                  const measured = tabbed && !tableContinuation && !state.inBlockquote
+                    ? measureLazyMarkers(added, parentIndent + indent, other)
+                    : undefined;
+                  const expanded = tableContinuation ? expandTabs(added, parentIndent + indent) : measured?.expanded ?? added;
+                  const [nested, listIndent] = tabbed && !tableContinuation && !measured ? [added, addedIndent] : skipNestedMarkers(expanded, hrRegex, this.rules);
                   const blockIndent = nested.search(other.nonSpaceChar);
                   if (blockIndent < 0) {
                     continue;
                   }
                   const text = nested.slice(blockIndent);
-                  if (blockIndent < 4 && isListText(text, other, tableContinuation)) {
+                  // A pipe in the last added line is text: a lazy delimiter cannot start a table.
+                  const lastTabbed = measured && textChecked > itemContents.length;
+                  if (blockIndent < 4 && isListText(text, other, tableContinuation || lastTabbed)) {
                     textCol = expanded.length - text.length;
                     // A quote ends at a blank line. Only the enclosing list persists.
                     const quote = expanded.indexOf('>');
-                    if (tableContinuation && quote >= 0 && quote < textCol) textCol = quote;
+                    if ((tableContinuation || measured) && quote >= 0 && quote < textCol) textCol = quote;
                     // A nested block's tokenizer handles the underline as its own lazy line
                     textPad = nested === expanded ? textCol + 4 : 0;
                     textListIndent = listIndent;
+                    tabAllowance = lastTabbed ? 3 * Math.min(indent, measured.tabs) : 0;
+                    if (lastTabbed && listIndent > measured.indent) {
+                      textCol = measured.indent;
+                      textListIndent = measured.indent;
+                    }
                     textInQuote = quote === listIndent && expanded.lastIndexOf('>', textCol) === quote;
                     // After a line that may leave a paragraph open, a line that does not surely start a block may be
                     // its text instead. A link definition is not paragraph text that a lazy line continues here.
@@ -1013,12 +1067,14 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 // item owns the paragraph, table() checks the exact row offset.
                 (lazyRows ??= new Set()).add(itemContents.length + 1);
                 continuation = nextLine.trimStart();
-              } else if (textCol >= 0 && !textPad && textListIndent >= 0 && nextLineIndent >= 4 && textListIndent + 4 <= nextLineIndent + indent) {
+              } else if (textCol >= 0 && !textPad && textListIndent >= 0 && nextLineIndent >= 4
+                && textListIndent + 4 <= nextLineIndent + indent + tabAllowance) {
                 // A line indented 4+ columns cannot start a block, so it continues the nested block's
                 // paragraph at textCol. Give it at least 4 columns past what the nested list items take off, so
                 // their tokenizers cannot read it as the start of a block either. A block quote can hold more list
                 // items, so do not move the line left there. Every nesting level copies the line, so it is not
-                // made more than the item indent wider than in the source.
+                // made wider by more than the item indent, plus up to 3 columns per tabbed marker, capped at
+                // one tab stop per column of the item indent.
                 // Without GFM, indented code in a block quote can end the text before a later line, so plain text
                 // there, which cannot start a block, loses its indent instead
                 continuation = !gfm && textCol > textListIndent && isListText(nextLineText, other)
@@ -1030,7 +1086,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   : null;
                 if (nestedItem?.[2]) {
                   const markerWidth = nestedItem[1].length;
-                  const content = expandIndent(nestedItem[2], markerWidth, other);
+                  const column = state.inBlockquote ? 0 : parentIndent + indent;
+                  const content = expandIndent(nestedItem[2], column + markerWidth, other);
                   const padding = content.search(other.nonSpaceChar);
                   if (padding > 0 && padding <= 4
                     && !other.nestedBlockMarker.test(content.slice(padding))
