@@ -54,11 +54,12 @@ function mergeOptions(options) {
     'tokenizer',
     'walkTokens',
     'extensions',
+    'hooks',
     'highlight',
     'sanitizer',
   ];
   for (const prop in defaults) {
-    opts[prop] = invalidOptions.includes(prop) || !(prop in options)
+    opts[prop] = invalidOptions.includes(prop) || !Object.hasOwn(options, prop)
       ? defaults[prop]
       : options[prop];
   }
