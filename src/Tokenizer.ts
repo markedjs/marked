@@ -5,6 +5,7 @@ import {
   findClosingBracket,
   findAutolinkEnd,
   expandTabs,
+  dedentColumns,
   expandBlockquoteTabs,
   closesFence,
   normalizeLabel,
@@ -13,11 +14,44 @@ import {
   trimTrailingSpaceTabNewline,
   cachedLastPossibleEmStrongCloserIndex,
   cachedLastPossibleDelCloserIndex,
+  activeCodeCloserHintFrame,
+  activeTagCloserHintFrame,
+  backtickRunLength,
+  findCodeCloser,
+  hasPossibleTagCloser,
 } from './helpers.ts';
-import { getParagraphRule, type Rules } from './rules.ts';
+import { getParagraphRule, inline, type Rules } from './rules.ts';
 import type { _Lexer } from './Lexer.ts';
 import type { Links, Tokens, Token } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
+
+// Snapshot the built-in regex instances so in-place mutations of `rules.inline`
+// in CommonMark mode (which aliases `inline.normal`) bypass the closer guards.
+export const defaultInlineTag = inline.normal.tag;
+export const defaultInlineAutolink = inline.normal.autolink;
+export const defaultInlineCode = inline.normal.code;
+export const defaultInlineAnyPunctuationOutsideCode = inline.normal.anyPunctuationOutsideCode;
+
+/**
+ * Advance past a code span starting at `pos` (where `src[pos] === '`'`), or past
+ * the entire backtick run when no matching closer exists. Returns the index of
+ * the last character consumed so the caller's loop resumes right after it.
+ */
+function skipCodeSpan(src: string, pos: number, codeRule: RegExp, unclosed: Set<number>): number {
+  if (codeRule === defaultInlineCode) {
+    const runLength = backtickRunLength(src, pos);
+    if (!unclosed.has(runLength)) {
+      const closer = findCodeCloser(src, pos + runLength, runLength);
+      if (closer !== -1) {
+        return closer + runLength - 1;
+      }
+      unclosed.add(runLength);
+    }
+    return pos + runLength - 1;
+  }
+  const code = codeRule.exec(src.slice(pos));
+  return code ? pos + code[0].length - 1 : pos;
+}
 
 /**
  * Remove the bracket escapes that the label match consumed, but leave code
@@ -25,24 +59,27 @@ import type { MarkedOptions } from './MarkedOptions.ts';
  * code span is not an escape.
  */
 function unescapeLinkLabel(label: string, rules: Rules): string {
+  if (!label.includes('\\') || (!label.includes('\\[') && !label.includes('\\]'))) {
+    return label;
+  }
   let result = '';
+  let last = 0;
+  let unclosedCode: Set<number> | undefined;
   for (let i = 0; i < label.length; i++) {
-    if (label[i] === '`') {
-      const code = rules.inline.code.exec(label.slice(i));
-      if (code) {
-        result += code[0];
-        i += code[0].length - 1;
-        continue;
+    // An escaped character (eg. \`) cannot start a code span.
+    if (label[i] === '\\' && label[i + 1] !== undefined) {
+      if (label[i + 1] === '[' || label[i + 1] === ']') {
+        result += label.slice(last, i) + label[i + 1];
+        last = i + 2;
       }
-    }
-    if (label[i] === '\\' && (label[i + 1] === '[' || label[i + 1] === ']')) {
-      result += label[i + 1];
       i++;
       continue;
     }
-    result += label[i];
+    if (label[i] === '`') {
+      i = skipCodeSpan(label, i, rules.inline.code, unclosedCode ??= new Set());
+    }
   }
-  return result;
+  return last === 0 ? label : result + label.slice(last);
 }
 
 function outputLink<ParserOutput = string, RendererOutput = string>(cap: string[], link: Pick<Tokens.Link, 'href' | 'title'>, raw: string, lexer: _Lexer<ParserOutput, RendererOutput>, rules: Rules): Tokens.Link | Tokens.Image | undefined {
@@ -56,12 +93,24 @@ function outputLink<ParserOutput = string, RendererOutput = string>(cap: string[
   const outerInRawBlock = lexer.state.inRawBlock;
   lexer.state.inLink = true;
   lexer.state.linkEmitted = false;
-  // Lex the raw label so escaped brackets stay literal instead of forming
-  // nested links/images, and literal backslashes in escapes/HTML/autolinks survive.
-  const tokens = lexer.inlineTokens(cap[1]);
-  const textHasLink = lexer.state.linkEmitted;
-  lexer.state.linkEmitted = outerLinkEmitted;
-  lexer.state.inLink = outerInLink;
+  let tokens: Token[];
+  let textHasLink = false;
+  let completed = false;
+  try {
+    // Lex the raw label so escaped brackets stay literal instead of forming
+    // nested links/images, and literal backslashes in escapes/HTML/autolinks survive.
+    tokens = lexer.inlineTokens(cap[1]);
+    textHasLink = lexer.state.linkEmitted;
+    completed = true;
+  } finally {
+    lexer.state.linkEmitted = outerLinkEmitted;
+    lexer.state.inLink = outerInLink;
+    if (isImage || !completed) {
+      // Image alt text is flattened into an attribute, so raw HTML tags inside
+      // it must not leave `inRawBlock` changed for the surrounding text.
+      lexer.state.inRawBlock = outerInRawBlock;
+    }
+  }
 
   if (!isImage) {
     // CommonMark: "Links may not contain other links, at any level of nesting."
@@ -141,26 +190,6 @@ function isListText(text: string, other: Rules['other'], lazyTable?: boolean) {
   return !interrupt || (lazyTable && interrupt[0] === '|');
 }
 
-// The code fence left open after a line of a list item: '' if none, or '?' once the item
-// holds a nested container or HTML, where a fence-like line may not be a fence
-function trackFence(fence: string, line: string, { other }: Rules) {
-  if (fence === '?') {
-    return fence;
-  }
-  if (fence) {
-    return closesFence(line, fence, other) ? '' : fence;
-  }
-  let i = 0;
-  while (i < 3 && line[i] === ' ') {
-    i++;
-  }
-  if (line[i] === '<' || line[i] === '>' || other.blockquoteListItemStart.test(line)) {
-    return '?';
-  }
-  if (line[i] !== '`' && line[i] !== '~') return '';
-  return other.blockquoteFenceOpen.exec(line)?.[1] ?? '';
-}
-
 // The block a list item's own lines leave open, to tell whether a lazy line can continue it
 interface ItemBlockState {
   // code fence left open, or '' if none
@@ -227,21 +256,147 @@ function trackItemBlock(state: ItemBlockState, line: string, rules: Rules) {
   state.paragraph = !html && !state.fence && !(first === '#' && rules.block.heading.test(line));
 }
 
-// Drop the list item and blockquote markers that open nested blocks at the start of a line
-function skipNestedMarkers(line: string, hr: RegExp, rules: Rules) {
-  let block = line;
-  let marker;
-  while (!hr.test(block) && (marker = rules.other.nestedBlockMarker.exec(block))) {
-    block = block.slice(marker[0].length);
+// The code fence left open after a line of a nested list item: '' if none, or '?' once the item
+// holds a nested container or HTML, where a fence-like line may not be a fence
+function trackFence(fence: string, line: string, { other }: Rules) {
+  if (fence === '?') {
+    return fence;
   }
-  return block;
+  if (fence) {
+    return closesFence(line, fence, other) ? '' : fence;
+  }
+  let i = 0;
+  while (i < 3 && line[i] === ' ') {
+    i++;
+  }
+  if (line[i] === '<' || line[i] === '>' || other.blockquoteListItemStart.test(line)) {
+    return '?';
+  }
+  if (line[i] !== '`' && line[i] !== '~') return '';
+  return other.blockquoteFenceOpen.exec(line)?.[1] ?? '';
 }
 
-function isLabelEndInsideToken(src: string, label: string, labelStart: number, rules: Rules) {
+// List item contents are lexed with leading tabs expanded to spaces, which
+// shrinks a tab that is fenced code content to the spaces past the item
+// indent. The item's raw source keeps continuation lines verbatim, line for
+// line with the lexed contents (the first line holds the marker, so it is
+// never fence content), so once blockTokens has resolved which lines are
+// really fenced code (not HTML, a nested container, or paragraph text), the
+// code text can be restored from it. Only fences at the top level of the
+// item are restored: a fence inside a nested list or blockquote is lexed
+// from the already-expanded contents, so its leading tabs stay expanded.
+function restoreFenceTabs(tokens: Token[], text: string, itemRaw: string, itemIndent: number, other: Rules['other']) {
+  const tabLines = itemRaw.split('\n');
+  let cursor = 0;
+  let cursorLine = 0;
+  for (const token of tokens) {
+    if (!text.startsWith(token.raw, cursor)) {
+      return;
+    }
+    const startLine = cursorLine;
+    const lines = token.raw.split('\n');
+    cursor += token.raw.length;
+    cursorLine += lines.length - 1;
+    if (token.type !== 'code' || token.codeBlockStyle === 'indented') {
+      continue;
+    }
+    const rawLines = lines.at(-1) ? lines : lines.slice(0, -1);
+    const open = other.blockquoteFenceOpen.exec(rawLines[0])?.[1];
+    const close = other.blockquoteFenceClose.exec(rawLines.at(-1)!)?.[1];
+    if (!open) {
+      continue;
+    }
+    const fenceIndent = other.indentCodeCompensation.exec(token.raw)?.[1].length ?? 0;
+    const content = tabLines.slice(startLine + 1,
+      startLine + rawLines.length - (close?.[0] === open[0] && close.length >= open.length ? 1 : 0));
+    if (!content.some(line => line.includes('\t'))) {
+      continue;
+    }
+    const restored = content.map(line => dedentColumns(line, itemIndent + fenceIndent)).join('\n');
+    token.text = !restored || restored.endsWith('\n') ? restored + '\n' : restored;
+  }
+}
+
+// Drop the list item and blockquote markers that open nested blocks at the start of a line, and count the columns the
+// nested list items among them take off a later line before it reaches the text after them. Spaces before the first
+// marker, or before text with no markers, may be the indent of list items opened on earlier lines, so they count.
+// A block quote passes its lazy lines on unchanged, so its marker and the indent after it do not count. Two or
+// more spaces before a block quote make the count unsure (-1), but one is too few for the indent of a list item
+function skipNestedMarkers(line: string, hr: RegExp, rules: Rules): [string, number] {
+  let block = line;
+  let indent = 0;
+  let start = line.startsWith(' >') ? 1 : 0;
+  let inList = true;
+  let marker;
+  while (!hr.test(block) && (marker = rules.other.nestedBlockMarker.exec(block))) {
+    const markerCol = line.length - block.length + marker[0].search(rules.other.nonSpaceChar);
+    if (inList) {
+      indent += markerCol - start;
+      start = markerCol;
+    }
+    inList = line[markerCol] !== '>';
+    block = block.slice(marker[0].length);
+    if (!inList) {
+      start = line.length - block.length;
+    }
+  }
+  const lineIndent = line.search(rules.other.nonSpaceChar);
+  if (lineIndent > 1 && line[lineIndent] === '>') {
+    return [block, -1];
+  }
+  return [block, inList ? indent + line.length - block.length + block.search(rules.other.nonSpaceChar) - start : indent];
+}
+
+// Whether a line starts with an ordered list item that cannot interrupt a paragraph
+function isOrderedText(line: string, other: Rules['other']) {
+  return other.orderedListText.test(line) && !other.listInterruptsParagraph.test(line);
+}
+
+// A list item's content is lexed from its own column 0, so a tab after a nested list item marker
+// at its start would be measured from there. Expand those tabs from `col`, the column the content
+// starts at in the line
+function expandNestedListMarkerTabs(content: string, col: number, rules: Rules) {
+  let expanded = '';
+  let marker;
+  while ((marker = rules.other.nestedListMarkerSpace.exec(content))) {
+    const markerSpace = expandTabs(marker[0], col);
+    expanded += markerSpace;
+    col += markerSpace.length;
+    content = content.slice(marker[0].length);
+    // more than 4 columns of space after the marker start indented code
+    if (markerSpace.length - marker[1].length > 4) {
+      break;
+    }
+  }
+  return expanded + content;
+}
+
+/**
+ * CommonMark rules 9-10: runs of these lengths can pair when one of them can
+ * both open and close only if their sum is not a multiple of 3, unless both are.
+ */
+function canPairRuns(openLength: number, closeLength: number) {
+  return !!((openLength + closeLength) % 3 || !(openLength % 3 || closeLength % 3));
+}
+
+function isLabelEndInsideToken(src: string, label: string, labelStart: number, rules: Rules, tokenizer: object) {
   if (!label.includes('<')) {
     return false;
   }
 
+  const defaultTag = rules.inline.tag === defaultInlineTag;
+  const defaultAutolink = rules.inline.autolink === defaultInlineAutolink;
+  const frame = defaultTag || defaultAutolink
+    ? activeTagCloserHintFrame(tokenizer, src) ?? { src, currentSrc: src }
+    : undefined;
+  const baseOffset = frame ? frame.src.length - src.length : 0;
+  const lastGt = frame ? (frame.lastGt ??= frame.src.lastIndexOf('>')) : 0;
+
+  if (defaultTag && defaultAutolink && lastGt <= baseOffset + labelStart) {
+    return false;
+  }
+
+  let unclosedCode: Set<number> | undefined;
   for (let i = 0; i < label.length; i++) {
     if (label[i] === '\\') {
       i++;
@@ -249,19 +404,22 @@ function isLabelEndInsideToken(src: string, label: string, labelStart: number, r
     }
 
     if (label[i] === '`') {
-      const code = rules.inline.code.exec(label.slice(i));
-      if (code) {
-        i += code[0].length - 1;
-        continue;
-      }
+      i = skipCodeSpan(label, i, rules.inline.code, unclosedCode ??= new Set());
+      continue;
     }
 
     if (label[i] !== '<') {
       continue;
     }
 
+    const pos = baseOffset + labelStart + i;
+    if (defaultTag && defaultAutolink && lastGt <= pos) {
+      return false;
+    }
+
     const tokenSrc = src.slice(labelStart + i);
-    const token = rules.inline.tag.exec(tokenSrc) || rules.inline.autolink.exec(tokenSrc);
+    const token = ((!defaultTag || hasPossibleTagCloser(frame!, pos)) ? rules.inline.tag.exec(tokenSrc) : null)
+      || ((!defaultAutolink || lastGt > pos) ? rules.inline.autolink.exec(tokenSrc) : null);
     if (!token) {
       continue;
     }
@@ -272,6 +430,86 @@ function isLabelEndInsideToken(src: string, label: string, labelStart: number, r
     i += token[0].length - 1;
   }
   return false;
+}
+
+// Whether the last block in tokens, looking into the last item of a list and
+// into a blockquote, is a paragraph that a lazy continuation line can extend.
+// A link reference definition with no blank line after it leaves the paragraph open.
+function endsInParagraph(tokens: Token[] | undefined): boolean {
+  if (!tokens) {
+    return false;
+  }
+  let i = tokens.length - 1;
+  while (i >= 0 && tokens[i].type === 'space') {
+    // a blank line has already closed the paragraph
+    if (tokens[i].raw.includes('\n')) {
+      return false;
+    }
+    i--;
+  }
+  const token = tokens[i];
+  // nested src has no trailing newline, so a trailing '\n' in raw is a single
+  // blank line that the lexer or the def rule merged into this token
+  if (!token || token.raw.endsWith('\n')) {
+    return false;
+  }
+  if (token.type === 'paragraph' || token.type === 'text' || token.type === 'def') {
+    return true;
+  }
+  if (token.type === 'list') {
+    return endsInParagraph((token as Tokens.List).items.at(-1)?.tokens);
+  }
+  if (token.type === 'blockquote') {
+    return endsInParagraph((token as Tokens.Blockquote).tokens);
+  }
+  return false;
+}
+
+/** What is left to lex ahead, and how many lookaheads are nested */
+interface Lookahead {
+  left: number;
+  depth: number;
+}
+// Only the temporary state used while lexing ahead has a lookahead
+type LookaheadState = _Lexer['state'] & { ahead?: Lookahead };
+
+// What can still be lexed ahead for items that need more than their own share.
+// The key is the inline queue, since a lexer starts a new one for each document.
+const spareLookahead = new WeakMap<object, number>();
+
+// Counts nested text that is lexed ahead, and stops when it is too much
+function spendLookahead(state: LookaheadState, length: number) {
+  if (state.ahead && (state.ahead.left -= length) < 0) {
+    throw new Error(); // canContinue catches it
+  }
+}
+
+// Whether a lazy line can continue a list item with this text. Lexes the text like the
+// item's children are lexed later, but leaves nothing behind in the lexer.
+function canContinue<P, R>(lexer: _Lexer<P, R>, text: string, ahead: Lookahead, lineColumn: _Lexer['state']['lineColumn']) {
+  const { state, inlineQueue, tokens } = lexer;
+  const { links } = tokens;
+  ahead.left -= text.length;
+  ahead.depth++;
+  lexer.state = { ...state, top: false, lineColumn, ahead } as LookaheadState;
+  lexer.inlineQueue = [];
+  tokens.links = Object.create(null);
+  try {
+    return endsInParagraph(lexer.blockTokens(text, []));
+  } catch {
+    return true; // Out of lookahead, or custom rules that fail. Lexing the item reports those.
+  } finally {
+    lexer.state = state;
+    lexer.inlineQueue = inlineQueue;
+    tokens.links = links;
+    ahead.depth--;
+  }
+}
+
+// Whether a table row in a list item depends on the source columns of its tabs
+function hasTabbedTable(text: string, other: Rules['other']) {
+  return text.includes('\t') && text.split('\n').some(line =>
+    other.tableDelimiterRow.test(line.trimStart().replace(other.nestedContainerMarkers, '')));
 }
 
 // Block tokenization consumes from the front. Use the remaining length to
@@ -323,9 +561,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     }
     const cap = this.rules.block.code.exec(src);
     if (cap) {
+      // A whitespace-only last line at the end of input is a blank line too.
       const raw = this.options.pedantic
         ? cap[0]
-        : trimTrailingBlankLines(cap[0]);
+        : trimTrailingBlankLines(cap[0]).replace(this.rules.other.codeTrailingBlankLine, '');
       const text = raw.replace(this.rules.other.codeRemoveIndent, '');
       return {
         type: 'code',
@@ -369,17 +608,23 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   heading(src: string): Tokens.Heading | undefined {
     const cap = this.rules.block.heading.exec(src);
     if (cap) {
-      let text = cap[2].trim();
-
-      // remove trailing #s
-      if (this.rules.other.endingHash.test(text)) {
-        const trimmed = rtrim(text, '#');
-        if (this.options.pedantic) {
-          text = trimmed.trim();
-        } else if (!trimmed || this.rules.other.endingSpaceTabChar.test(trimmed)) {
-          // CommonMark requires a space or tab before trailing #s
-          text = trimmed.trim();
+      let text: string;
+      if (this.options.pedantic) {
+        text = cap[2].trim();
+        if (this.rules.other.endingHash.test(text)) {
+          text = rtrim(text, '#').trim();
         }
+      } else {
+        // CommonMark strips only spaces and tabs around the heading content,
+        // and requires a space or tab before an optional closing # sequence.
+        text = trimTrailingSpaceTabNewline(cap[2]);
+        if (this.rules.other.endingHash.test(text)) {
+          const trimmed = rtrim(text, '#');
+          if (!trimmed || this.rules.other.endingSpaceTabChar.test(trimmed)) {
+            text = trimTrailingSpaceTabNewline(trimmed);
+          }
+        }
+        text = text.replace(this.rules.other.leadingSpaceTab, '');
       }
 
       return {
@@ -423,6 +668,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       let offset = 0;
       let replay: Tokens.List | Tokens.Blockquote | undefined;
       let trailing = '';
+
+      spendLookahead(state, cap[0].length);
 
       state.inBlockquote = true;
       state.lineColumn = columns && (remaining => columns.get(end - 1 - remaining) ?? 0);
@@ -507,6 +754,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           }
           const type = tokens[index]?.type;
           if (quoteEnd.has(type)) break;
+          // A lazy line only continues a paragraph, so a list whose last block is not a paragraph ends the blockquote.
+          if (type === 'list' && !pedantic && !endsInParagraph((tokens[index] as Tokens.List).items.at(-1)?.tokens)) break;
           if (type === 'blockquote' || type === 'list') {
             replay = tokens[index] as Tokens.Blockquote | Tokens.List;
             tokens.length = index;
@@ -535,8 +784,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const { pedantic, gfm } = this.options;
       const tables = gfm && !pedantic;
       // Inside a list item, paragraph lines are lexed as text tokens, so a list after one would
-      // interrupt the paragraph. Only a non-empty list starting with a bullet or 1 can do that
-      if (!pedantic && state.lastToken?.type === 'text'
+      // interrupt the paragraph. Only a non-empty list starting with a bullet or 1 can do that.
+      // A definition with no intervening blank line is part of a paragraph too.
+      const lastTokenType = state.lastToken?.type;
+      if (!pedantic && (lastTokenType === 'text' || lastTokenType === 'def')
         && !other.listInterruptsParagraph.test(src)) {
         return;
       }
@@ -557,13 +808,24 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const itemRegex = other.listItemRegex(isOrdered
         ? '\\d{1,9}\\' + bull.slice(-1)
         : pedantic ? '[*+-]' : '\\' + bull);
-      const { lineColumn, top } = state;
+      const { lineColumn, top, ahead: outerAhead } = state as LookaheadState;
       const itemIndents: _Lexer['state']['lineColumn'][] = [];
       let endsWithBlankLine = false;
+      // Fenced code tabs can be restored from each item's raw source (see
+      // restoreFenceTabs), but never over a custom fences tokenizer or
+      // block extension, whose code text is its own. Only the item indents
+      // are recorded here; whether an item needs restoring is decided from
+      // the item itself once it is tokenized.
+      const canRestoreTabs = !this.options.pedantic
+        && this.fences === _Tokenizer.prototype.fences
+        && !this.options.extensions?.block?.length;
+      const fenceTabIndents: number[] = [];
       // Check if current bullet point can start a new List Item
       while (src && (cap = itemRegex.exec(src)) && !block.hr.test(src)) {
         let itemContents = '';
         let lazyRows: Set<number> | undefined;
+        let lexedAhead = 0;
+        let endedByRow = false;
 
         const parentIndent = lineColumn?.(src.length) ?? 0;
         const itemSrc = src;
@@ -585,6 +847,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         } else if (!blankLine) {
           // Later lines are checked relative to the item content.
           line = line.slice(padding);
+          // the item's column is unknown inside a list item or a block quote
+          if (state.top && !state.inBlockquote && line.includes('\t')) {
+            line = expandNestedListMarkerTabs(line, indent, this.rules);
+          }
           itemContents = line;
         }
 
@@ -608,10 +874,17 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           let textCol = pedantic ? -2 : -1;
           // Indent that keeps a lazy setext underline after indented text in that paragraph
           let textPad = 0;
+          // Columns the nested list items take off a line before it reaches the paragraph at textCol; -1 if unsure
+          let textListIndent = 0;
+          // Whether one block quote marker, and nothing after it, opens that paragraph's block
+          let textInQuote = false;
+          // Whether no paragraph is open before the lines not yet checked, as at the start of the item or after a blank line
+          let textClosed = true;
           // Where the lines of itemContents not yet checked for textCol start
           let textChecked = 0;
-          // Code fence or html block the item's lines leave open
+          // Block the lines of itemContents before blockChecked leave open
           const blockState: ItemBlockState = { fence: '', html: null, paragraph: false, unsure: false };
+          let blockChecked = 0;
 
           // Check if following lines should be included in List Item
           while (src) {
@@ -624,7 +897,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
             }
             const nextLineWithoutTabs = pedantic ? nextLine : expandIndent(nextLine, 0, other);
 
-            if (nextLineWithoutTabs.search(other.nonSpaceChar) >= indent || other.blankLine.test(nextLine)) { // Dedent if possible
+            const nextLineIndent = nextLineWithoutTabs.search(other.nonSpaceChar);
+            if (nextLineIndent >= indent || other.blankLine.test(nextLine)) { // Dedent if possible
               itemContents += '\n' + nextLineWithoutTabs.slice(indent);
               lineIsLazy = false;
             } else {
@@ -637,15 +911,23 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               const tableContinuation = tables && other.tableDelimiterRow.test(nextLine);
               // Check each line added since the last lazy line once
               if (!pedantic && !lineIsLazy) {
+                for (const added of itemContents.slice(blockChecked).split('\n')) {
+                  trackItemBlock(blockState, added, this.rules);
+                }
+                // A lazy line cannot continue a code fence or html block. Custom block handling may not see html there
+                if (blockState.fence || (blockState.html && (outerAhead || hasDefaultBlocks(this)))) {
+                  break;
+                }
                 // A nested list can start a new paragraph after a code block or blank line.
                 let betweenBlocks = false;
                 let nestedFence = '';
                 for (const added of itemContents.slice(textChecked).split('\n')) {
-                  trackItemBlock(blockState, added, this.rules);
                   if (textCol === -2) {
                     continue;
                   }
                   const addedIndent = added.search(other.nonSpaceChar);
+                  const textUnsure = (textCol === -1 || textListIndent < 0) && !textClosed;
+                  textClosed = addedIndent < 0;
                   textChecked += added.length + 1;
                   if (nestedFence && (addedIndent < 0 || addedIndent >= textCol)) {
                     nestedFence = trackFence(nestedFence, added.slice(textCol), this.rules);
@@ -658,18 +940,28 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   }
                   if (betweenBlocks && addedIndent >= textCol + 4) continue;
                   betweenBlocks = false;
-                  // Indented code and plain text cannot interrupt a paragraph
-                  if (textCol >= 0 && addedIndent >= 0) {
-                    const content = added.slice(addedIndent);
-                    if (addedIndent >= textCol + 4 || isListText(content, other, tableContinuation)
-                      || (tableContinuation && other.blockquoteListItemStart.test(content) && !other.listInterruptsParagraph.test(content))) {
+                  if (addedIndent < 0) {
+                    textCol = -1;
+                    continue;
+                  }
+                  const addedText = added.slice(addedIndent);
+                  // The table checks can keep textCol for a line that is not in the same nested list items
+                  if (tableContinuation) textListIndent = -1;
+                  // Indented code, plain text and an ordered list not starting at 1 cannot interrupt a paragraph
+                  if (textCol >= 0) {
+                    const baseIndent = textListIndent >= 0 ? textListIndent : textCol;
+                    if (addedIndent >= baseIndent + 4 || isListText(addedText, other, tableContinuation)
+                      || (tableContinuation && other.blockquoteListItemStart.test(addedText) && !other.listInterruptsParagraph.test(addedText))
+                      // Outside a block quote that holds the paragraph such a list does start
+                      || (addedIndent >= textCol && textListIndent === textCol && isOrderedText(addedText, other))
+                      || (textInQuote && addedIndent >= baseIndent && addedText[0] === '>' && isOrderedText(addedText.replace(other.blockquoteSetextReplace2, ''), other))) {
                       continue;
                     }
                   }
                   textCol = -1;
                   // Text after list item or blockquote markers starts in a nested block
                   const expanded = tableContinuation ? expandTabs(added, parentIndent + indent) : added;
-                  const nested = expanded.includes('\t') ? expanded : skipNestedMarkers(expanded, hrRegex, this.rules);
+                  const [nested, listIndent] = expanded.includes('\t') ? [expanded, addedIndent] : skipNestedMarkers(expanded, hrRegex, this.rules);
                   const blockIndent = nested.search(other.nonSpaceChar);
                   if (blockIndent < 0) {
                     continue;
@@ -682,6 +974,16 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     if (tableContinuation && quote >= 0 && quote < textCol) textCol = quote;
                     // A nested block's tokenizer handles the underline as its own lazy line
                     textPad = nested === expanded ? textCol + 4 : 0;
+                    textListIndent = listIndent;
+                    textInQuote = quote === listIndent && expanded.lastIndexOf('>', textCol) === quote;
+                    // After a line that may leave a paragraph open, a line that does not surely start a block may be
+                    // its text instead. A link definition is not paragraph text that a lazy line continues here.
+                    // The table checks take a pipe for text and end textCol at a quote, so those are unsure too
+                    if ((textUnsure && addedText[0] !== '>' && !other.listInterruptsParagraph.test(addedText))
+                      || block.def.test(text)
+                      || (tableContinuation && (expanded.includes('|') || expanded.includes('>')))) {
+                      textListIndent = -1;
+                    }
                   } else if (tableContinuation && nested !== expanded && !other.blockquoteStart.test(expanded)) {
                     // After a nested heading or code block the next paragraph
                     // can still start at the nested list's content column.
@@ -700,8 +1002,34 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     textCol = -2;
                   }
                 }
-                if (nestedFence || blockState.fence || blockState.html) {
+                if (nestedFence) {
                   break;
+                }
+                // A line of only markers can end in an empty list item, which leaves no paragraph open.
+                // Lex the item so far to find out, unless that was done for too much text already.
+                // Only one lookahead is nested in another, so that deep lists don't use up the rest
+                if (other.onlyMarkers.test(line) && (outerAhead ? outerAhead.depth < 2 : hasDefaultBlocks(this))) {
+                  const text = trimTrailingSpaceTabNewline(itemContents);
+                  // Each item has its own share, so no other item can use it up. It is enough to lex the
+                  // item ahead once, with one nested item or blockquote of any length
+                  const share = 2 * itemContents.length + 100;
+                  const spare = outerAhead ? 0 : spareLookahead.get(inlineQueue) ?? 20000;
+                  const ahead = outerAhead ?? { left: share + spare - lexedAhead, depth: 0 };
+                  if (text.length <= ahead.left) {
+                    const open = canContinue(this.lexer, text, ahead, lazyRows || tableContinuation || (tables && hasTabbedTable(text, other))
+                      ? remaining => lazyRows?.has(text.length - remaining) ? -1 : parentIndent + indent
+                      : undefined);
+                    if (!outerAhead) {
+                      // The spare part is used last
+                      lexedAhead = share - Math.max(ahead.left - spare, 0);
+                      if (ahead.left < spare) spareLookahead.set(inlineQueue, Math.max(ahead.left, 0));
+                    }
+                    if (!open) {
+                      // The item's children must see the columns that were used here
+                      endedByRow = !!tableContinuation && text.includes('\t');
+                      break;
+                    }
+                  }
                 }
                 if (betweenBlocks) {
                   textCol = -1;
@@ -714,7 +1042,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               // their width depends on the column they start at.
               let lastBlock = line;
               if (!pedantic && !itemContents.includes('\n') && !line.includes('\t')) {
-                lastBlock = skipNestedMarkers(line, hrRegex, this.rules);
+                [lastBlock] = skipNestedMarkers(line, hrRegex, this.rules);
                 if (other.blankLine.test(lastBlock)) { // empty list item or block quote
                   break;
                 }
@@ -745,6 +1073,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               const setextContinuation = !pedantic
                 && other.listSetextUnderline.test(nextLine)
                 && (indented || lineIsLazy || (!nextLine.includes('\t') && block.lheading.test(`${line}\n${nextLine}`)));
+              const nextLineText = nextLineWithoutTabs.slice(nextLineIndent);
               let continuation = setextContinuation
                 ? ' '.repeat(indented ? textPad : (textCol >= 0 && !textPad ? 0 : 4)) + nextLine.trimStart()
                 : nextLine;
@@ -753,25 +1082,39 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 // item owns the paragraph, table() checks the exact row offset.
                 (lazyRows ??= new Set()).add(itemContents.length + 1);
                 continuation = nextLine.trimStart();
-              }
-              const nestedItem = !pedantic && !lineIsLazy && nextLineWithoutTabs.startsWith('    ')
-                ? block.list.exec(line)
-                : null;
-              if (nestedItem?.[2]) {
-                const markerWidth = nestedItem[1].length;
-                const content = expandIndent(nestedItem[2], markerWidth, other);
-                const padding = content.search(other.nonSpaceChar);
-                if (padding > 0 && padding <= 4
-                  && !other.nestedBlockMarker.test(content.slice(padding))
-                  && nextLineWithoutTabs.search(other.nonSpaceChar) >= markerWidth + padding
-                  && other.listInterruptsParagraph.test(nextLineWithoutTabs.slice(markerWidth + padding))) {
-                  // Removing the nested item's indent must not turn lazy text into another list.
-                  continuation = `    ${nextLineWithoutTabs}`;
+              } else if (textCol >= 0 && !textPad && textListIndent >= 0 && nextLineIndent >= 4 && textListIndent + 4 <= nextLineIndent + indent) {
+                // A line indented 4+ columns cannot start a block, so it continues the nested block's
+                // paragraph at textCol. Give it at least 4 columns past what the nested list items take off, so
+                // their tokenizers cannot read it as the start of a block either. A block quote can hold more list
+                // items, so do not move the line left there. Every nesting level copies the line, so it is not
+                // made more than the item indent wider than in the source.
+                // Without GFM, indented code in a block quote can end the text before a later line, so plain text
+                // there, which cannot start a block, loses its indent instead
+                continuation = !gfm && textCol > textListIndent && isListText(nextLineText, other)
+                  ? nextLineText
+                  : ' '.repeat(Math.max(textListIndent + 4, textCol > textListIndent ? nextLineIndent : 0)) + nextLineText;
+              } else {
+                const nestedItem = !pedantic && !lineIsLazy && nextLineWithoutTabs.startsWith('    ')
+                  ? block.list.exec(line)
+                  : null;
+                if (nestedItem?.[2]) {
+                  const markerWidth = nestedItem[1].length;
+                  const content = expandIndent(nestedItem[2], markerWidth, other);
+                  const padding = content.search(other.nonSpaceChar);
+                  if (padding > 0 && padding <= 4
+                    && !other.nestedBlockMarker.test(content.slice(padding))
+                    && nextLineIndent >= markerWidth + padding
+                    && other.listInterruptsParagraph.test(nextLineWithoutTabs.slice(markerWidth + padding))) {
+                    // Removing the nested item's indent must not turn lazy text into another list.
+                    continuation = `    ${nextLineWithoutTabs}`;
+                  }
                 }
+                // The nested tokenizers may be unsure after such a line, so do not pad the ones after it
+                if (!isListText(nextLineText, other)) textListIndent = -1;
               }
               itemContents += '\n' + continuation;
               textChecked = itemContents.length + 1;
-              // a lazy line is paragraph text, so it can not open a fence or a container
+              blockChecked = textChecked;
               blockState.paragraph = true;
               lineIsLazy = true;
             }
@@ -794,9 +1137,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
         // The last item can lose trailing whitespace before child tokenization.
         // Resolve offsets against its final text, including repeated identical rows.
-        if (lazyRows || (tables && itemContents.includes('\t')
-          && itemContents.split('\n').some(line =>
-            other.tableDelimiterRow.test(line.trimStart().replace(other.nestedContainerMarkers, ''))))) {
+        if (lazyRows || endedByRow || (tables && hasTabbedTable(itemContents, other))) {
           const index = list.items.length;
           itemIndents[index] = remaining => lazyRows?.has(list.items[index].text.length - remaining) ? -1 : parentIndent + indent;
         }
@@ -808,6 +1149,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           text: itemContents,
           tokens: [],
         });
+        if (canRestoreTabs) {
+          fenceTabIndents.push(indent);
+        }
       }
 
       // Do not consume newlines at end of final item. Alternatively, make itemRegex *start* with any newlines to simplify/speed up endsWithBlankLine logic
@@ -821,12 +1165,17 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       }
       list.raw = trimTrailingSpaceTabNewline(listSrc.slice(0, listSrc.length - src.length));
 
+      // Looking ahead only needs the last block, so skip this list if another block follows
+      if (outerAhead && src) {
+        return list;
+      }
+
       // Item child tokens handled here at end because we needed to have the final item to trim it first
       // First pass: tokenize items and finalize list.loose from spacers before placing checkboxes
       // Where each item's inline queue entries start, so the checkbox is removed from its own text
       const queueStarts: number[] = [];
       // blockTokens resets top when it finishes, so restore it for the tokens after this list
-      for (let i = 0; i < list.items.length; i++) {
+      for (let i = outerAhead ? list.items.length - 1 : 0; i < list.items.length; i++) {
         const item = list.items[i];
         state.top = false;
         queueStarts.push(inlineQueue.length);
@@ -834,10 +1183,17 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         // list. A marker-looking line inside fenced code must keep its tabs.
         state.lineColumn = itemIndents[i];
         try {
+          spendLookahead(state, item.text.length);
           item.tokens = this.lexer.blockTokens(item.text, []);
         } finally {
           state.lineColumn = lineColumn;
           state.top = top;
+        }
+        if (outerAhead) {
+          return list;
+        }
+        if (canRestoreTabs && item.raw.includes('\t') && item.tokens.some(t => t.type === 'code')) {
+          restoreFenceTabs(item.tokens, item.text, item.raw, fenceTabIndents[i], other);
         }
 
         if (!list.loose) {
@@ -872,7 +1228,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
             const checkboxToken: Tokens.Checkbox = {
               type: 'checkbox',
               raw: taskRaw[0] + ' ',
-              checked: taskRaw[0] !== '[ ]',
+              checked: taskRaw[0][1] === 'x' || taskRaw[0][1] === 'X',
             };
             item.checked = checkboxToken.checked;
             if (list.loose) {
@@ -915,18 +1271,24 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       // an html block of type 7 cannot interrupt a paragraph, so a lazy
       // continuation line that starts one continues the paragraph instead.
       // Inside list items paragraph text is lexed line by line as text tokens.
+      // A definition with no intervening blank line is part of a paragraph too.
       const lastTokenType = this.lexer.state.lastToken?.type;
-      if (!this.options.pedantic && (lastTokenType === 'paragraph' || lastTokenType === 'text') && !this.rules.other.htmlBeginRegex(4).test(src)) {
+      if (!this.options.pedantic && (lastTokenType === 'paragraph' || lastTokenType === 'text' || lastTokenType === 'def') && !this.rules.other.htmlBeginRegex(4).test(src)) {
         return;
       }
 
       const raw = trimTrailingBlankLines(cap[0]);
+      // A blank line ends the block, but the newline ending its last line is part
+      // of it. `trimTrailingBlankLines` drops that newline with the blank lines,
+      // so restore it in the emitted text. `raw` is how much source the lexer
+      // consumed, and stays as it is.
+      const text = raw === cap[0] ? raw : raw + '\n';
       const token: Tokens.HTML = {
         type: 'html',
         block: true,
         raw,
         pre: cap[1] === 'pre' || cap[1] === 'script' || cap[1] === 'style',
-        text: raw,
+        text,
       };
       return token;
     }
@@ -1010,7 +1372,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         for (let start = 0, end; (end = cap[1].indexOf('\n', start)) >= 0; start = end + 1) {
           const header = other.tableHeader.exec(cap[1].slice(start));
           if (header && !isLazyDelimiter(src.slice(start), this.lexer?.state)) {
-            if (tableColumns(header, this.rules)) return;
+            if (tableColumns(header, this.rules)) {
+              if (this.lexer) this.lexer.state.lheadingTableStop = src.length - start;
+              return;
+            }
             break;
           }
         }
@@ -1071,7 +1436,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         }
       }
       let text = raw;
-      if (gfm && (more || isLazyDelimiter(src, state) || (state?.inBlockquote && state.lastToken?.type === 'text'))) {
+      // A link definition can end the text before an indented line, which code() leaves to this paragraph in GFM.
+      if (gfm && (more || isLazyDelimiter(src, state)
+        || (state?.lastToken?.type === 'text' && (state.inBlockquote || block.code.test(raw))))) {
         text = raw.replace(other.leadingSpaceTabGlobal, '');
       } else if (more) {
         text = cap[0] + more.replace(other.codeRemoveIndent, '');
@@ -1099,6 +1466,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
   tag(src: string): Tokens.Tag | undefined {
     if (src.charCodeAt(0) !== 60) return; // <
+    if (this.rules.inline.tag === defaultInlineTag) {
+      const frame = activeTagCloserHintFrame(this, src);
+      if (frame && !hasPossibleTagCloser(frame, frame.src.length - src.length)) {
+        return;
+      }
+    }
     const cap = this.rules.inline.tag.exec(src);
     if (cap) {
       if (!this.lexer.state.inLink && this.rules.other.startATag.test(cap[0])) {
@@ -1138,20 +1511,22 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const cap = this.rules.inline.link.exec(src);
     if (cap) {
       const labelStart = cap[0].charAt(0) === '!' ? 2 : 1;
-      if (!this.options.pedantic && isLabelEndInsideToken(src, cap[1], labelStart, this.rules)) {
+      if (!this.options.pedantic && isLabelEndInsideToken(src, cap[1], labelStart, this.rules, this)) {
         return;
       }
 
-      const trimmedUrl = cap[2].trim();
-      if (!this.options.pedantic && this.rules.other.startAngleBracket.test(trimmedUrl)) {
+      // The link rule already skipped ASCII whitespace. A non-ASCII space
+      // before "<" is part of a bare destination, not an opening delimiter.
+      const destination = cap[2];
+      if (!this.options.pedantic && this.rules.other.startAngleBracket.test(destination)) {
         // commonmark requires matching angle brackets
-        if (!(this.rules.other.endAngleBracket.test(trimmedUrl))) {
+        if (!(this.rules.other.endAngleBracket.test(destination))) {
           return;
         }
 
         // ending angle bracket cannot be escaped
-        const rtrimSlash = rtrim(trimmedUrl.slice(0, -1), '\\');
-        if ((trimmedUrl.length - rtrimSlash.length) % 2 === 0) {
+        const rtrimSlash = rtrim(destination.slice(0, -1), '\\');
+        if ((destination.length - rtrimSlash.length) % 2 === 0) {
           return;
         }
       } else {
@@ -1196,7 +1571,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         href = href.trim();
       }
       if (this.rules.other.startAngleBracket.test(href)) {
-        if (this.options.pedantic && !(this.rules.other.endAngleBracket.test(trimmedUrl))) {
+        if (this.options.pedantic && !(this.rules.other.endAngleBracket.test(destination.trim()))) {
           // pedantic allows starting angle bracket without ending angle bracket
           href = href.slice(1);
         } else {
@@ -1217,29 +1592,42 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     if ((cap = this.rules.inline.reflink.exec(src))
       || (cap = this.rules.inline.nolink.exec(src))) {
       const labelStart = cap[0].charAt(0) === '!' ? 2 : 1;
-      if (!this.options.pedantic && isLabelEndInsideToken(src, cap[1], labelStart, this.rules)) {
+      if (!this.options.pedantic && isLabelEndInsideToken(src, cap[1], labelStart, this.rules, this)) {
         return;
       }
 
       const link = links[normalizeLabel(cap[2] || cap[1], this.options.pedantic)];
       if (!link) {
         const text = cap[0].charAt(0);
-        return {
-          type: 'text',
-          raw: text,
-          text,
-        };
+        return this.lexer.state.inRawBlock
+          ? {
+            type: 'text',
+            raw: text,
+            text,
+            escaped: true,
+          }
+          : {
+            type: 'text',
+            raw: text,
+            text,
+          };
       }
       return outputLink(cap, link, cap[0], this.lexer, this.rules);
     }
   }
 
   emStrong(src: string, maskedSrc: string, prevChar = ''): Tokens.Em | Tokens.Strong | undefined {
+    const delimChar = src[0];
+    if (delimChar !== '*' && delimChar !== '_') return;
+    // An override can fall back here at each position in a run the lexer would normally skip.
+    const srcStart = maskedSrc.length - src.length;
+    const lastPossibleEmStrongCloserIndex = cachedLastPossibleEmStrongCloserIndex(this, maskedSrc, delimChar);
+    if (lastPossibleEmStrongCloserIndex <= srcStart) return;
+
     let match = this.rules.inline.emStrongLDelim.exec(src);
     if (!match) return;
     if (!match[1] && !match[2] && !match[3] && !match[4]) return;
 
-    const delimChar = match[0][0];
     // A mid-run opener (for example the second star of an unmatched `**`) must
     // only pair with a delimiter that can only close, otherwise it steals the
     // opener of a later span (`**a*b*c` must be `**a<em>b</em>c`).
@@ -1249,7 +1637,6 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     // as text after the whole run failed to match or used to close an earlier
     // span. Flanking and rules 9-10 are about the whole run, so find its start.
     // Pedantic follows markdown.pl, which has no such rules.
-    const srcStart = maskedSrc.length - src.length;
     let runStart = srcStart;
     while (!this.options.pedantic && runStart > 0 && maskedSrc[runStart - 1] === delimChar) {
       runStart--;
@@ -1274,6 +1661,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       // unicode Regex counts emoji as 1 char; spread into array for proper count (used multiple times below)
       const lLength = [...match[0]].length - 1;
       let rDelim, rLength, delimTotal = lLength, midDelimTotal = 0, midOpenTotal = 0, midOpenLength = 0, otherDelimIndex = 0;
+      let innerOpenLength = 0;
+      let innerClosed = false;
+      let midCountsStale = false;
       const otherDelim = delimChar === '*' ? '_' : '*';
 
       // Rules 9-10 count the whole run, and also apply when the opener could
@@ -1281,14 +1671,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const runLength = srcStart - runStart + lLength;
       const openerCanClose = !this.options.pedantic && !!runPrevChar.trim()
         && (!!nextChar || (delimChar === '*' && !runPrevPunct));
-      if (delimChar !== '*' && delimChar !== '_') return;
       const endReg = delimChar === '*' ? this.rules.inline.emStrongRDelimAst : this.rules.inline.emStrongRDelimUnd;
-      const lastPossibleEmStrongCloserIndex = cachedLastPossibleEmStrongCloserIndex(this, maskedSrc, delimChar);
-      const emStrongCloserWindowStart = maskedSrc.length - src.length + lLength;
+      const emStrongCloserWindowStart = srcStart + lLength;
       if (lastPossibleEmStrongCloserIndex < emStrongCloserWindowStart) return;
       // Clip maskedSrc to same section of string as src (move to lexer?)
       maskedSrc = maskedSrc.slice(-1 * src.length + lLength);
-      const lastPossibleEmStrongCloserIndexInWindow = lastPossibleEmStrongCloserIndex - emStrongCloserWindowStart;
+      let lastPossibleEmStrongCloserIndexInWindow = lastPossibleEmStrongCloserIndex - emStrongCloserWindowStart;
       endReg.lastIndex = 0;
 
       while ((match = endReg.exec(maskedSrc)) !== null) {
@@ -1307,17 +1695,30 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         // `*a<strong>b</strong>`, not `<em>a**b*</em>` (rule 11: emphasis
         // cannot end with a literal `*`). A span of the other delimiter
         // character can remove that opener, so then keep the old pairing.
-        let closesMid = rLength <= midOpenTotal
-          && !!((midOpenLength + rLength) % 3 || !(midOpenLength % 3 || rLength % 3));
-        if (closesMid) {
+        let closesMid = rLength <= midOpenTotal && canPairRuns(midOpenLength, rLength);
+
+        // A left-and-right delimiter that a span opened inside this run can
+        // take closes that span, so rules 9-10 against this run do not apply
+        // to it (`*a **b**c*`). A span of the other delimiter character can
+        // change the pairing, and so can a delimiter that opened its own
+        // span inside this run (`*x**b **c**d** y*`), so then keep the old
+        // one. A mid-run opener keeps its early stop below, so `**a *b*c`
+        // does not scan to the end.
+        let closesInner = !closesRun && !midRun && !midOpenTotal && !midCountsStale && innerOpenLength > 0
+          && !this.options.pedantic && !!(match[5] || match[6]) && canPairRuns(innerOpenLength, rLength);
+        if (closesMid || closesInner) {
           while (otherDelimIndex < match.index && maskedSrc[otherDelimIndex] !== otherDelim) otherDelimIndex++;
-          closesMid = otherDelimIndex >= match.index;
+          if (otherDelimIndex < match.index) {
+            closesMid = false;
+            closesInner = false;
+          }
         }
 
         if (match[3] || match[4]) { // found another Left Delim
           delimTotal += rLength;
+          innerOpenLength = rLength;
           continue;
-        } else if (match[5] || match[6] || (openerCanClose && closesRun)) { // either Left or Right Delim
+        } else if ((!closesInner && (match[5] || match[6])) || (openerCanClose && closesRun)) { // either Left or Right Delim
           if (runLength % 3 && !((runLength + rLength) % 3)) { // CommonMark Emphasis Rules 9-10
             if (midRun && (match[5] || match[6])) {
               // A delimiter that can also open and cannot close this run
@@ -1339,14 +1740,36 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           }
         }
 
-        // shortcut: where this closer would end the scan, this run stays
-        // unmatched even if a later closer could close it. Known gap:
-        // `*a**b** c*` gives `*a<strong>b</strong> c*` where CommonMark gives
-        // `<em>a<strong>b</strong> c</em>`; scanning on would make emphasis
-        // quadratic.
-        if (closesMid && delimTotal <= rLength) break;
+        // In `*a**b** c*` the second `**` closes only the inner span. Try
+        // just the next run for the outer span so unmatched openers don't
+        // repeatedly scan the rest of the paragraph.
+        // After a left-and-right delimiter closed an inner span, a closer
+        // that no inner opener takes only closes the span opened after it,
+        // and a later closer can still close the run (`*a **b**c**d** e*`).
+        // That lasts until this closer takes that span, so later pairs keep
+        // the early stop.
+        const closesMidAfterInner = innerClosed && closesRun;
+        if (closesMid && (closesMidAfterInner || delimTotal <= rLength)) {
+          if (closesMidAfterInner) {
+            midDelimTotal -= rLength;
+            midOpenTotal -= rLength;
+            innerClosed = false;
+            continue;
+          }
+          if (rLength !== midOpenTotal || endReg.lastIndex > lastPossibleEmStrongCloserIndexInWindow) break;
+          midOpenTotal = 0;
+          midDelimTotal -= rLength;
+          lastPossibleEmStrongCloserIndexInWindow = maskedSrc.indexOf(delimChar, endReg.lastIndex);
+          continue;
+        }
 
         delimTotal -= rLength;
+        if (closesInner) innerClosed = true;
+        // A closer that takes a mid-run span here leaves the counts above
+        // that span, so stop trusting them (`*a *d *e**f** **x**y**z**`)
+        if (closesMid) midCountsStale = true;
+        // The inner opener this closer took is gone; the one below it is unknown
+        innerOpenLength = 0;
         // Closing part of this run also closes the openers inside it
         if (closesRun) midOpenTotal = 0;
 
@@ -1383,20 +1806,25 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
   codespan(src: string): Tokens.Codespan | undefined {
     if (src.charCodeAt(0) !== 96) return; // `
+    const frame = this.rules.inline.code === defaultInlineCode ? activeCodeCloserHintFrame(this, src) : undefined;
+    const runLength = frame ? backtickRunLength(src, 0) : 0;
+    if (frame?.unclosed?.has(runLength)) return;
     const cap = this.rules.inline.code.exec(src);
-    if (cap) {
-      let text = cap[2].replace(this.rules.other.newLineCharGlobal, ' ');
-      const hasNonSpaceChars = this.rules.other.nonSpaceChar.test(text);
-      const hasSpaceCharsOnBothEnds = this.rules.other.startingSpaceChar.test(text) && this.rules.other.endingSpaceChar.test(text);
-      if (hasNonSpaceChars && hasSpaceCharsOnBothEnds) {
-        text = text.substring(1, text.length - 1);
-      }
-      return {
-        type: 'codespan',
-        raw: cap[0],
-        text,
-      };
+    if (!cap) {
+      if (frame) (frame.unclosed ??= new Set()).add(runLength);
+      return;
     }
+    let text = cap[2].replace(this.rules.other.newLineCharGlobal, ' ');
+    const hasNonSpaceChars = this.rules.other.nonSpaceChar.test(text);
+    const hasSpaceCharsOnBothEnds = this.rules.other.startingSpaceChar.test(text) && this.rules.other.endingSpaceChar.test(text);
+    if (hasNonSpaceChars && hasSpaceCharsOnBothEnds) {
+      text = text.substring(1, text.length - 1);
+    }
+    return {
+      type: 'codespan',
+      raw: cap[0],
+      text,
+    };
   }
 
   br(src: string): Tokens.Br | undefined {
@@ -1413,19 +1841,27 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
   del(src: string, maskedSrc: string, prevChar = ''): Tokens.Del | undefined {
     if (src.charCodeAt(0) !== 126) return; // ~
+    const srcStart = maskedSrc.length - src.length;
+    const lastPossibleDelCloserIndex = cachedLastPossibleDelCloserIndex(this, maskedSrc);
+    if (lastPossibleDelCloserIndex <= srcStart) return;
+
     let match = this.rules.inline.delLDelim.exec(src);
     if (!match) return;
 
     const nextChar = match[1] || '';
 
-    if (!nextChar || !prevChar || this.rules.inline.punctuation.test(prevChar)) {
+    // inline.punctuation excludes `*` and `_`, and the lexer leaves prevChar
+    // unchanged after a literal `_`, so check maskedSrc for a preceding `_`.
+    if (!nextChar || !prevChar
+      || prevChar === '*' || prevChar === '_'
+      || (srcStart > 0 && maskedSrc[srcStart - 1] === '_')
+      || this.rules.inline.punctuation.test(prevChar)) {
       // unicode Regex counts emoji as 1 char; spread into array for proper count
       const lLength = [...match[0]].length - 1;
       let rDelim, rLength, delimTotal = lLength;
 
       const endReg = this.rules.inline.delRDelim;
-      const lastPossibleDelCloserIndex = cachedLastPossibleDelCloserIndex(this, maskedSrc);
-      const delCloserWindowStart = maskedSrc.length - src.length + lLength;
+      const delCloserWindowStart = srcStart + lLength;
       if (lastPossibleDelCloserIndex < delCloserWindowStart) return;
       // Clip maskedSrc to same section of string as src
       maskedSrc = maskedSrc.slice(-1 * src.length + lLength);
@@ -1502,22 +1938,18 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   url(src: string): Tokens.Link | undefined {
     let cap;
     if (cap = this.rules.inline.url.exec(src)) {
-      let text, href;
-      if (cap[2] === '@') {
-        text = cap[0];
+      const isBareEmail = cap[2] === '@';
+      const raw = isBareEmail ? cap[0] : cap[0].slice(0, findAutolinkEnd(cap[0]));
+      const text = !cap[1] && raw.includes('\\') ? raw.replace(this.rules.inline.anyPunctuation, '$1') : raw;
+      let href = text;
+      if (isBareEmail) {
         href = 'mailto:' + text;
-      } else {
-        // do extended autolink path validation
-        text = cap[0].slice(0, findAutolinkEnd(cap[0]));
-        if (cap[1] === 'www.') {
-          href = 'http://' + text;
-        } else {
-          href = text;
-        }
+      } else if (cap[1] === 'www.') {
+        href = 'http://' + text;
       }
       return {
         type: 'link',
-        raw: text,
+        raw,
         text,
         href,
         autolink: true,
@@ -1535,6 +1967,41 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   inlineText(src: string): Tokens.Text | undefined {
     return tokenizeText(src, this.rules.inline.text, this.lexer.state.inRawBlock);
   }
+}
+
+// Snapshot the built-in block methods, so overrides and later prototype patches are noticed
+const { prototype } = _Tokenizer;
+export const defaultBlockTokenizer = {
+  space: prototype.space,
+  code: prototype.code,
+  fences: prototype.fences,
+  heading: prototype.heading,
+  hr: prototype.hr,
+  blockquote: prototype.blockquote,
+  list: prototype.list,
+  html: prototype.html,
+  def: prototype.def,
+  table: prototype.table,
+  lheading: prototype.lheading,
+  paragraph: prototype.paragraph,
+  text: prototype.text,
+};
+// Filled in by Lexer.ts, which imports this file
+export const defaultBlockLexer: Partial<Pick<_Lexer, 'blockTokens' | 'inline'>> = {};
+
+// Custom block handling must not see text that is only lexed ahead
+function hasDefaultBlocks<P, R>(tokenizer: _Tokenizer<P, R>) {
+  const { lexer } = tokenizer;
+  const extensions = lexer.options?.extensions;
+  if (lexer.tokenizer !== tokenizer || extensions?.block?.length || extensions?.startBlock?.length
+    || lexer.blockTokens !== defaultBlockLexer.blockTokens || lexer.inline !== defaultBlockLexer.inline) {
+    return false;
+  }
+  for (const name in defaultBlockTokenizer) {
+    const method = name as keyof typeof defaultBlockTokenizer;
+    if (tokenizer[method] !== defaultBlockTokenizer[method]) return false;
+  }
+  return true;
 }
 
 export function tokenizeText(src: string, rule: RegExp, escaped: boolean): Tokens.Text | undefined {

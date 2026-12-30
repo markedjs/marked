@@ -36,7 +36,10 @@ export type TokenizerAndRendererExtension<ParserOutput = string, RendererOutput 
 
 export type HooksApi<ParserOutput = string, RendererOutput = string> = Omit<_Hooks<ParserOutput, RendererOutput>, 'constructor' | 'options' | 'block'>;
 export type HooksObject<ParserOutput = string, RendererOutput = string> = {
-  [K in keyof HooksApi<ParserOutput, RendererOutput>]?: (this: _Hooks<ParserOutput, RendererOutput>, ...args: Parameters<HooksApi<ParserOutput, RendererOutput>[K]>) => ReturnType<HooksApi<ParserOutput, RendererOutput>[K]> | Promise<ReturnType<HooksApi<ParserOutput, RendererOutput>[K]>>
+  [K in keyof HooksApi<ParserOutput, RendererOutput>]?: (this: _Hooks<ParserOutput, RendererOutput>, ...args: Parameters<HooksApi<ParserOutput, RendererOutput>[K]>) =>
+    | ReturnType<HooksApi<ParserOutput, RendererOutput>[K]>
+    // Inline lexing needs the mask immediately, even when parsing is async.
+    | (K extends 'emStrongMask' ? never : Promise<ReturnType<HooksApi<ParserOutput, RendererOutput>[K]>>)
 };
 
 export type RendererApi<ParserOutput = string, RendererOutput = string> = Omit<_Renderer<ParserOutput, RendererOutput>, 'constructor' | 'options' | 'parser'>;
@@ -96,7 +99,7 @@ export interface MarkedExtension<ParserOutput = string, RendererOutput = string>
   renderer?: RendererObject<ParserOutput, RendererOutput> | null;
 
   /**
-   * If true, errors caught by `marked.parse` / `marked.parseInline` are returned as an HTML error message instead of being thrown. Problems the lexer or parser recover from (an unknown token type, the infinite-loop guard) are logged with `console.error` instead of thrown.
+   * If true, errors caught by `marked.parse` / `marked.parseInline` are returned as an HTML error message instead of being thrown. An unknown token type is logged with `console.error` and that `parse` / `parseInline` call returns an empty string, so nothing else from that call is rendered. The infinite-loop guard is logged with `console.error` instead of thrown.
    */
   silent?: boolean;
 

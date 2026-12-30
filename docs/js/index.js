@@ -212,14 +212,14 @@ document.addEventListener('DOMContentLoaded', function() {
         }
       });
     });
-  }
 
-  // Close mobile menu on window resize to desktop size
-  window.addEventListener('resize', function() {
-    if (window.innerWidth > 1024) {
-      closeMobileMenu();
-    }
-  });
+    // Close mobile menu on window resize to desktop size
+    window.addEventListener('resize', function() {
+      if (window.innerWidth > 1024) {
+        closeMobileMenu();
+      }
+    });
+  }
 
   // --- Known Extensions Search ---
   const searchInput = document.getElementById('extension-search');

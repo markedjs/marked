@@ -3,11 +3,12 @@ import { htmlIsEqual } from '@markedjs/testutils';
 import { resolve } from 'node:path';
 import { describe, it, mock } from 'node:test';
 import assert from 'node:assert';
-import childProcess, { exec, execFile } from 'node:child_process';
+import childProcess, { exec, execFile, execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { syncBuiltinESMExports } from 'node:module';
 import { promisify } from 'node:util';
 import { mkdtemp, readFile, rm, symlink, writeFile, access } from 'node:fs/promises';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
 import { Writable } from 'node:stream';
@@ -112,33 +113,40 @@ function execMarked({ args = '', stdin = '', stdout = '', stderr = '' }) {
 
 describe('bin/marked', () => {
   describe('help', () => {
+    function mockManSpawn(t, proc, { code, signal = null, cannotSpawn = false, interrupt = false }) {
+      const man = new EventEmitter();
+      man.kill = t.mock.fn();
+      const spawn = t.mock.method(childProcess, 'spawn', () => {
+        queueMicrotask(() => {
+          if (interrupt) proc.emit('SIGINT');
+          if (cannotSpawn) man.emit('error', new Error('man not found'));
+          man.emit('close', code, signal);
+        });
+        return man;
+      });
+      syncBuiltinESMExports();
+      t.after(() => {
+        spawn.mock.restore();
+        syncBuiltinESMExports();
+      });
+      return man;
+    }
+
     function testMan({ code, signal = null, cannotSpawn = false, interrupt = false, fallback = false }) {
       return async(t) => {
         const mocks = createMocks();
         const process = Object.assign(new EventEmitter(), mocks.process, {
           argv: ['node', 'marked', '--help'],
         });
-        const man = new EventEmitter();
-        man.kill = t.mock.fn();
-        const spawn = t.mock.method(childProcess, 'spawn', () => {
-          queueMicrotask(() => {
-            if (interrupt) process.emit('SIGINT');
-            if (cannotSpawn) man.emit('error', new Error('man not found'));
-            man.emit('close', code, signal);
-          });
-          return man;
-        });
-        syncBuiltinESMExports();
-        t.after(() => {
-          spawn.mock.restore();
-          syncBuiltinESMExports();
-        });
+        const man = mockManSpawn(t, process, { code, signal, cannotSpawn, interrupt });
         const log = t.mock.method(console, 'log', () => {});
 
         await main(process);
 
         const helpText = fallback ? await readFile(new URL('../../man/marked.1.md', import.meta.url), 'utf8') : '';
-        assert.deepStrictEqual(log.mock.calls.map(call => call.arguments), fallback ? [[helpText]] : []);
+        assert.strictEqual(log.mock.calls.length, 0);
+        assert.strictEqual(mocks.stdout, fallback ? helpText + '\n' : '');
+        assert.strictEqual(mocks.stderr, '');
         assert.deepStrictEqual(man.kill.mock.calls.map(call => call.arguments), interrupt ? [['SIGINT']] : []);
         assert.strictEqual(mocks.code, 0);
       };
@@ -149,6 +157,136 @@ describe('bin/marked', () => {
     it('prints bundled help when man exits unsuccessfully', testMan({ code: 2, fallback: true }));
     it('does not print help on a signal exit', testMan({ code: null, signal: 'SIGINT' }));
     it('forwards Ctrl+C without printing help after a nonzero exit', testMan({ code: 1, interrupt: true }));
+
+    it('waits for stdout flush before exiting on help fallback', async(t) => {
+      const mocks = createMocks();
+      const events = [];
+      mocks.process.stdout = new Writable({
+        decodeStrings: false,
+        write(str, encoding, callback) {
+          setTimeout(() => {
+            mocks.stdout += str;
+            events.push('flushed');
+            callback();
+          }, 10);
+        },
+      });
+      mocks.process.exit = t.mock.fn((code) => {
+        mocks.code = code;
+        events.push('exit');
+      });
+      const proc = Object.assign(new EventEmitter(), mocks.process, {
+        argv: ['node', 'marked', '--help'],
+      });
+      mockManSpawn(t, proc, { code: -2, cannotSpawn: true });
+      const log = t.mock.method(console, 'log', () => {});
+
+      await main(proc);
+
+      const helpText = await readFile(new URL('../../man/marked.1.md', import.meta.url), 'utf8');
+      assert.strictEqual(log.mock.calls.length, 0);
+      assert.deepStrictEqual(events, ['flushed', 'exit']);
+      assert.strictEqual(mocks.stdout, helpText + '\n');
+      assert.strictEqual(mocks.stderr, '');
+      assert.strictEqual(mocks.code, 0);
+    });
+
+    it('exits quietly on EPIPE during help fallback', async(t) => {
+      const mocks = createMocks();
+      let writes = 0;
+      mocks.process.stdout = new Writable({
+        decodeStrings: false,
+        write(_str, _encoding, callback) {
+          writes++;
+          const err = new Error('broken pipe');
+          err.code = 'EPIPE';
+          callback(err);
+        },
+      });
+      const proc = Object.assign(new EventEmitter(), mocks.process, {
+        argv: ['node', 'marked', '--help'],
+      });
+      mockManSpawn(t, proc, { code: -2, cannotSpawn: true });
+      const log = t.mock.method(console, 'log', () => {});
+
+      await main(proc);
+
+      assert.strictEqual(writes, 1);
+      assert.strictEqual(log.mock.calls.length, 0);
+      assert.strictEqual(mocks.stderr, '');
+      assert.strictEqual(mocks.code, 0);
+    });
+  });
+
+  describe('version', () => {
+    for (const flag of ['-v', '--version']) {
+      it(`writes package version to process.stdout for ${flag}`, async(t) => {
+        const mocks = createMocks();
+        mocks.process.argv = ['node', 'marked', flag];
+        const log = t.mock.method(console, 'log', () => {});
+
+        await main(mocks.process);
+
+        const pkg = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'));
+        assert.strictEqual(log.mock.calls.length, 0);
+        assert.strictEqual(mocks.stdout, pkg.version + '\n');
+        assert.strictEqual(mocks.stderr, '');
+        assert.strictEqual(mocks.code, 0);
+      });
+    }
+
+    it('waits for stdout flush before exiting on --version', async(t) => {
+      const mocks = createMocks();
+      const events = [];
+      mocks.process.argv = ['node', 'marked', '--version'];
+      mocks.process.stdout = new Writable({
+        decodeStrings: false,
+        write(str, encoding, callback) {
+          setTimeout(() => {
+            mocks.stdout += str;
+            events.push('flushed');
+            callback();
+          }, 10);
+        },
+      });
+      mocks.process.exit = t.mock.fn((code) => {
+        mocks.code = code;
+        events.push('exit');
+      });
+      const log = t.mock.method(console, 'log', () => {});
+
+      await main(mocks.process);
+
+      const pkg = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'));
+      assert.strictEqual(log.mock.calls.length, 0);
+      assert.deepStrictEqual(events, ['flushed', 'exit']);
+      assert.strictEqual(mocks.stdout, pkg.version + '\n');
+      assert.strictEqual(mocks.stderr, '');
+      assert.strictEqual(mocks.code, 0);
+    });
+
+    it('exits quietly on EPIPE for --version', async(t) => {
+      const mocks = createMocks();
+      let writes = 0;
+      mocks.process.argv = ['node', 'marked', '--version'];
+      mocks.process.stdout = new Writable({
+        decodeStrings: false,
+        write(_str, _encoding, callback) {
+          writes++;
+          const err = new Error('broken pipe');
+          err.code = 'EPIPE';
+          callback(err);
+        },
+      });
+      const log = t.mock.method(console, 'log', () => {});
+
+      await main(mocks.process);
+
+      assert.strictEqual(writes, 1);
+      assert.strictEqual(log.mock.calls.length, 0);
+      assert.strictEqual(mocks.stderr, '');
+      assert.strictEqual(mocks.code, 0);
+    });
   });
 
   describe('required option values', () => {
@@ -419,6 +557,39 @@ describe('bin/marked', () => {
       });
     }
 
+    it('reports a missing explicit config before waiting for stdin', async() => {
+      const mocks = createMocks();
+      const config = fixturePath('does-not-exist.js');
+      mocks.process.argv = ['node', 'marked', '--config', config];
+      mocks.process.stdin.resume = () => assert.fail('unexpected read from stdin');
+
+      await main(mocks.process);
+
+      assert.strictEqual(mocks.stderr, `Cannot load config file '${config}'`);
+      assert.strictEqual(mocks.code, 1);
+      assert.strictEqual(mocks.stdout, '');
+    });
+
+    for (const filename of ['~config.json', '~/config.json']) {
+      it(`loads --config ${filename} with a leading tilde`, async() => {
+        const dir = await mkdtemp(resolve(tmpdir(), 'marked-tilde-'));
+        try {
+          const home = await mkdtemp(resolve(dir, 'home-'));
+          const file = filename === '~config.json' ? resolve(dir, filename) : resolve(home, 'config.json');
+          await writeFile(file, JSON.stringify({ breaks: true }));
+          const { stdout, stderr } = await execFileAsync(process.execPath, [
+            resolve(import.meta.dirname, '../../bin/marked.js'),
+            '--config', filename, '--string', 'one\ntwo',
+          ], { cwd: dir, env: { ...process.env, HOME: home, USERPROFILE: home } });
+
+          assert.strictEqual(stdout, '<p>one<br>two</p>\n\n');
+          assert.strictEqual(stderr, '');
+        } finally {
+          await rm(dir, { recursive: true, force: true });
+        }
+      });
+    }
+
     it('config not found', testInput({
       args: ['--config', fixturePath('does-not-exist.js'), '-s', 'line1\nline2'],
       stderr: `Cannot load config file '${fixturePath('does-not-exist.js')}'`,
@@ -451,6 +622,31 @@ describe('bin/marked', () => {
     it('lets command-line options override config options', async() => {
       const result = await tokens(['--config', fixturePath('bin-config.js'), '--no-breaks'], 'line1\nline2');
       assert.deepStrictEqual(result[0].tokens.map(token => token.type), ['text']);
+    });
+  });
+
+  describe('silent', () => {
+    it('does not suppress missing input file errors', testInput({
+      args: ['--silent', '--input', fixturePath('does-not-exist.md')],
+      stderr: `marked: ${fixturePath('does-not-exist.md')}: No such file or directory`,
+      code: 1,
+    }));
+
+    it('returns errors caught by marked.parse as HTML without writing to stderr', async() => {
+      const dir = await mkdtemp(resolve(tmpdir(), 'marked-silent-'));
+      try {
+        const config = resolve(dir, 'config.cjs');
+        await writeFile(config, 'module.exports = { hooks: { preprocess() { throw new Error("boom"); } } };\n');
+        const { stdout, stderr } = await execFileAsync(process.execPath, [
+          resolve(import.meta.dirname, '../../bin/marked.js'),
+          '--silent', '--config', config, '--string', '# test',
+        ]);
+
+        assert.strictEqual(stdout, '<p>An error occurred:</p><pre>boom\nPlease report this to https://github.com/markedjs/marked.</pre>\n');
+        assert.strictEqual(stderr, '');
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
     });
   });
 
@@ -544,4 +740,59 @@ describe('exec', () => {
     args: `"${fixturePath('does-not-exist.md')}" "${fixturePath('bin-input.md')}"`,
     stdout: '<h1>file</h1>',
   }));
+});
+
+describe('build-man', () => {
+  const root = resolve(import.meta.dirname, '../..');
+  const pkgVersion = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')).version;
+  const pkgPattern = new RegExp(`"${pkgVersion.replace(/\./g, '\\.')}"$`);
+
+  const manPage = resolve(root, 'man', 'marked.1');
+  const previousManPage = existsSync(manPage) ? readFileSync(manPage) : null;
+
+  function buildMan(env) {
+    const childEnv = { ...process.env };
+    delete childEnv.SEMANTIC_RELEASE_NEXT_VERSION;
+    try {
+      rmSync(manPage, { force: true });
+      execFileSync(process.execPath, [resolve(root, 'man', 'build-man.js')], { env: { ...childEnv, ...env }, encoding: 'utf8' });
+      return readFileSync(manPage, 'utf8').split('\n')[0];
+    } finally {
+      // Put back what the checkout had, so a filtered run leaves no trace.
+      if (previousManPage === null) {
+        rmSync(manPage, { force: true });
+      } else {
+        writeFileSync(manPage, previousManPage);
+      }
+    }
+  }
+
+  it('is the script package.json runs to build the man page', () => {
+    const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
+    assert.ok(pkg.scripts?.['build:man'], 'package.json should define a build:man script');
+    assert.strictEqual(pkg.scripts['build:man'], 'node man/build-man.js');
+  });
+
+  it('stamps the version the release build exports', () => {
+    assert.match(buildMan({ SEMANTIC_RELEASE_NEXT_VERSION: '9.9.9' }), /"9\.9\.9"$/);
+  });
+
+  it('falls back to the package version when the release variable is unset', () => {
+    assert.match(buildMan({}), pkgPattern);
+  });
+
+  it('falls back to the package version when the release variable is empty', () => {
+    assert.match(buildMan({ SEMANTIC_RELEASE_NEXT_VERSION: '' }), pkgPattern);
+  });
+
+  it('accepts a prerelease or build suffix', () => {
+    assert.match(buildMan({ SEMANTIC_RELEASE_NEXT_VERSION: '19.0.0-beta.1' }), /"19\.0\.0-beta\.1"$/);
+    assert.match(buildMan({ SEMANTIC_RELEASE_NEXT_VERSION: '19.0.0+build.5' }), /"19\.0\.0\+build\.5"$/);
+  });
+
+  it('refuses a malformed release version', () => {
+    for (const bad of ['1.2.3\n4.5.6', 'v19.0.0', '19.0']) {
+      assert.throws(() => buildMan({ SEMANTIC_RELEASE_NEXT_VERSION: bad }), /Invalid version/);
+    }
+  });
 });
