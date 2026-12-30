@@ -659,6 +659,34 @@ describe('demo', () => {
       checkPreviewAtTop(workers[1], body);
     });
 
+    it('uses the current edit when opening the permalink before the GFM debounce ends', async() => {
+      const requests = [];
+      let url;
+      const { elements, workers: [worker], timeouts, poll } = await loadDemo({
+        search: '?text=Hello&options={}&version=gfm-readme',
+        replaceState(state, title, href) { url = href; },
+        onPost: w => requests.push(w.request.markdown),
+      });
+      worker.reply({ parsed: '<p>Hello</p>' });
+
+      const link = elements['#permalink'];
+      for (const event of ['click', 'auxclick', 'contextmenu']) {
+        const text = 'New & ' + event;
+        elements['#markdown'].value = text;
+        elements['#markdown'].input();
+        link[event]?.();
+        assert.equal(new URLSearchParams(link.href).get('text'), text);
+        assert.equal(new URLSearchParams(url).get('text'), 'Hello');
+        poll();
+        assert.deepEqual(requests, ['Hello']);
+      }
+
+      timeouts.findLast(t => t.delay === 500).callback();
+      poll();
+      assert.deepEqual(requests, ['Hello', 'New & contextmenu']);
+      assert.equal(url, link.href);
+    });
+
     it('opens the editor and parses the initial text when history updates are blocked', async() => {
       const { elements, workers } = await loadDemo({
         replaceState() { throw new DOMException('Blocked', 'SecurityError'); },

@@ -58,6 +58,11 @@ $optionsElem.addEventListener('input', () => {
 
 $clearElem.addEventListener('click', handleClearClick, false);
 
+// Opening or copying the link can happen before the GFM debounce ends.
+for (const event of ['click', 'auxclick', 'contextmenu']) {
+  $permalinkElem.addEventListener(event, setPermalinkHref);
+}
+
 // --- Theme Toggle Setup ---
 const $themeToggle = document.getElementById('theme-toggle');
 const $themeToggleIcon = $themeToggle ? $themeToggle.querySelector('[data-theme-icon]') : null;
@@ -435,7 +440,7 @@ function setScrollPercent(percent) {
   }
 }
 
-function updateLink() {
+function setPermalinkHref() {
   let outputType = '';
   if ($outputTypeElem.value !== 'preview') {
     outputType = 'outputType='
@@ -451,6 +456,10 @@ function updateLink() {
     + encodeURIComponent($optionsElem.value.toWellFormed())
     + '&version='
     + encodeURIComponent($markedVerElem.value);
+}
+
+function updateLink() {
+  setPermalinkHref();
   try {
     history.replaceState('', document.title, $permalinkElem.href);
   } catch {
