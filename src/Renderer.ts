@@ -230,8 +230,18 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
   image({ href, title, text, tokens }: Tokens.Image): RendererOutput {
     if (tokens) {
       const { textRenderer } = this.parser;
-      const escapeText = !this.options.pedantic && textRenderer.text === defaultText && !this.options.extensions?.renderers?.text;
-      text = this.parser.parseInline(imageTextTokens(tokens, escapeText), textRenderer) as string;
+      const escapeText = !this.options.pedantic && textRenderer.text === defaultText;
+      const renderers = this.options.extensions?.renderers;
+      if (escapeText && renderers && Object.hasOwn(renderers, 'text')) {
+        // Extensions see raw text. Escape only when they delegate to the built-in renderer.
+        const fallback: _TextRenderer<RendererOutput> = Object.create(textRenderer);
+        fallback.text = (token) => token.type === 'text' && token.text.includes('&')
+          ? escapeHtmlEntities(token.text) as RendererOutput
+          : textRenderer.text(token);
+        text = this.parser.parseInline(imageTextTokens(tokens, false), fallback) as string;
+      } else {
+        text = this.parser.parseInline(imageTextTokens(tokens, escapeText), textRenderer) as string;
+      }
     }
     const cleanHref = cleanUrl(href);
     if (cleanHref === null) {

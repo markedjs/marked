@@ -1,5 +1,4 @@
 ---
-gfm: false
 renderExact: true
 ---
 
