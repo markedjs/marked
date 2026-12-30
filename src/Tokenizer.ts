@@ -10,6 +10,7 @@ import {
   closesFence,
   normalizeLabel,
   decodeNumericCharacterReferences,
+  decodeNumericReferenceOrAmpersand,
   trimTrailingBlankLines,
   trimTrailingSpaceTabNewline,
   cachedLastPossibleEmStrongCloserIndex,
@@ -31,6 +32,7 @@ export const defaultInlineTag = inline.normal.tag;
 export const defaultInlineAutolink = inline.normal.autolink;
 export const defaultInlineCode = inline.normal.code;
 export const defaultInlineAnyPunctuationOutsideCode = inline.normal.anyPunctuationOutsideCode;
+const defaultDestinationPunctuation = inline.normal.anyPunctuation;
 
 /**
  * Advance past a code span starting at `pos` (where `src[pos] === '`'`), or past
@@ -80,6 +82,68 @@ function unescapeLinkLabel(label: string, rules: Rules): string {
     }
   }
   return last === 0 ? label : result + label.slice(last);
+}
+
+function unescapeLinkDestination(href: string, rules: Rules, pedantic?: boolean) {
+  const punctuation = rules.inline.anyPunctuation;
+  const unescaped = punctuation === defaultDestinationPunctuation && !href.includes('\\') ? href : href.replace(punctuation, '$1');
+  if (pedantic || !unescaped.includes('&#') || unescaped.search(rules.other.numericCharacterReference) < 0) {
+    return unescaped;
+  }
+  return decodeLinkDestination(href, rules, href !== unescaped);
+}
+
+function decodeLinkDestination(href: string, rules: Rules, hasEscapes: boolean) {
+  // Decode only the spans between escapes. An escaped '&' is literal, and a
+  // backslash produced by a reference cannot escape the next character.
+  const parts: string[] = [];
+  let part = '';
+  function appendChar(ch: string) {
+    if (ch === '&') {
+      parts.push(part);
+      part = '';
+    } else {
+      part += ch;
+    }
+  }
+
+  function appendSpan(span: string) {
+    let last = 0;
+    const refs = rules.other.numericCharacterReferenceOrAmpersand;
+    if (refs.global) refs.lastIndex = 0;
+    let match;
+    while ((match = refs.exec(span)) && match[0]) {
+      part += span.slice(last, match.index);
+      appendChar(decodeNumericReferenceOrAmpersand(match[1], match[2]));
+      last = match.index + match[0].length;
+      if (!refs.global) break;
+    }
+    part += span.slice(last);
+  }
+
+  let last = 0;
+  if (hasEscapes) {
+    const punctuation = rules.inline.anyPunctuation;
+    for (const escape of punctuation.global ? href.matchAll(punctuation) : [punctuation.exec(href)]) {
+      if (!escape) break;
+      appendSpan(href.slice(last, escape.index));
+      appendChar(escape.length > 1 ? escape[1] ?? '' : '$1');
+      last = escape.index + escape[0].length;
+    }
+  }
+  appendSpan(href.slice(last));
+
+  // Keep query separators literal, but don't join a decoded '&' and its
+  // neighbours into another reference when rendering the URL.
+  if (!parts.length) return part;
+  parts.push(part);
+  let result = parts[0];
+  for (let i = 1; i < parts.length; i++) {
+    const end = parts[i].indexOf(';');
+    const literal = end < 0 || rules.other.escapeTestNoEncode.test('&' + parts[i].slice(0, end + 1));
+    result += (literal ? '&' : '&amp;') + parts[i];
+  }
+  return result;
 }
 
 function outputLink<ParserOutput = string, RendererOutput = string>(cap: string[], link: Pick<Tokens.Link, 'href' | 'title'>, raw: string, lexer: _Lexer<ParserOutput, RendererOutput>, rules: Rules): Tokens.Link | Tokens.Image | undefined {
@@ -1228,7 +1292,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       }
 
       const tag = normalizeLabel(cap[1], this.options.pedantic);
-      const href = cap[2] ? cap[2].replace(this.rules.other.hrefBrackets, '$1').replace(this.rules.inline.anyPunctuation, '$1') : '';
+      const href = cap[2]
+        ? unescapeLinkDestination(cap[2].replace(this.rules.other.hrefBrackets, '$1'), this.rules, this.options.pedantic)
+        : '';
       const title = cap[3] ? cap[3].substring(1, cap[3].length - 1).replace(this.rules.inline.anyPunctuation, '$1') : cap[3];
       return {
         type: 'def',
@@ -1504,7 +1570,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         }
       }
       return outputLink(cap, {
-        href: href ? href.replace(this.rules.inline.anyPunctuation, '$1') : href,
+        href: href ? unescapeLinkDestination(href, this.rules, this.options.pedantic) : href,
         title: title ? title.replace(this.rules.inline.anyPunctuation, '$1') : title,
       }, cap[0], this.lexer, this.rules);
     }
