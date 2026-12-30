@@ -23,6 +23,7 @@ let lastInput = null;
 let inputDirty = true;
 let activeDefaultsId = 0;
 let $activeOutputElem = null;
+let scrollBeforeWarning;
 let latestVersion = 'master';
 let releaseListStatus = '';
 const search = searchToObject();
@@ -56,6 +57,11 @@ $optionsElem.addEventListener('input', () => {
 }, false);
 
 $clearElem.addEventListener('click', handleClearClick, false);
+
+// Opening or copying the link can happen before the GFM debounce ends.
+for (const event of ['click', 'auxclick', 'contextmenu']) {
+  $permalinkElem.addEventListener(event, setPermalinkHref);
+}
 
 // --- Theme Toggle Setup ---
 const $themeToggle = document.getElementById('theme-toggle');
@@ -281,8 +287,8 @@ function setInitialOutputType() {
 }
 
 function handleIframeLoad() {
-  lastInput = null;
-  inputDirty = true;
+  // The Worker may have replied before the iframe was ready.
+  setPreview($htmlElem.value, $previewElem.classList.contains('error'));
 
   // Apply current theme to the iframe
   try {
@@ -304,9 +310,10 @@ function handleIframeLoad() {
 let debounceInputDirty;
 function handleInput() {
   clearTimeout(debounceInputDirty);
-  if (gfmVersions.has($markedVerElem.value)) {
-    // GFM api limits requests to 60 per hour so we
-    // are debouncing here to limit unnecessary requests
+  if (checkChangeTimeout !== null && gfmVersions.has($markedVerElem.value)) {
+    // A previous debounce may have fired since the last poll. Wait for
+    // the latest edit before spending a GitHub API request.
+    inputDirty = false;
     debounceInputDirty = setTimeout(() => {
       inputDirty = true;
     }, 500);
@@ -322,12 +329,14 @@ function handleVersionChange() {
 }
 
 function handleClearClick() {
+  scrollBeforeWarning = undefined;
   $markdownElem.value = '';
   $markedVerElem.value = latestVersion;
   clearTimeout(debounceInputDirty);
   inputDirty = false;
   lastInput = undefined;
   $versionStatusElem.textContent = releaseListStatus;
+  updateLink();
   setDefaultOptions();
 }
 
@@ -336,6 +345,7 @@ function handleInputChange() {
 }
 
 function handleOutputChange() {
+  scrollBeforeWarning = undefined;
   $activeOutputElem = handleChange($panes, $outputTypeElem.value);
   updateLink();
 }
@@ -430,7 +440,7 @@ function setScrollPercent(percent) {
   }
 }
 
-function updateLink() {
+function setPermalinkHref() {
   let outputType = '';
   if ($outputTypeElem.value !== 'preview') {
     outputType = 'outputType='
@@ -446,6 +456,10 @@ function updateLink() {
     + encodeURIComponent($optionsElem.value.toWellFormed())
     + '&version='
     + encodeURIComponent($markedVerElem.value);
+}
+
+function updateLink() {
+  setPermalinkHref();
   try {
     history.replaceState('', document.title, $permalinkElem.href);
   } catch {
@@ -511,7 +525,7 @@ function setResponseTime(ms) {
   );
 }
 
-function setParsed(parsed, lexed, isError = false) {
+function setPreview(parsed, isError) {
   try {
     const body = $previewIframe.contentDocument.body;
     if (isError) {
@@ -520,6 +534,10 @@ function setParsed(parsed, lexed, isError = false) {
       body.innerHTML = parsed;
     }
   } catch {}
+}
+
+function setParsed(parsed, lexed, isError = false) {
+  setPreview(parsed, isError);
   $htmlElem.value = parsed;
   $lexerElem.value = lexed;
 }
@@ -556,6 +574,7 @@ async function messageWorker(message) {
     try {
       worker = new Worker('worker.js');
     } catch(err) {
+      scrollBeforeWarning = undefined;
       showWorkerError('Failed to start the Worker. Try opening the demo in its own tab.');
       throw err;
     }
@@ -590,7 +609,8 @@ async function messageWorker(message) {
             $htmlElem.classList.remove('error');
             $lexerElem.classList.remove('error');
           }
-          const scrollPercent = getScrollPercent();
+          const scrollPercent = scrollBeforeWarning ?? getScrollPercent();
+          scrollBeforeWarning = undefined;
           setParsed(e.data.parsed, e.data.lexed, e.data.error);
           setScrollPercent(scrollPercent);
           setResponseTime(e.data.time);
@@ -611,6 +631,7 @@ async function messageWorker(message) {
       }
       const error = (err?.message || 'There was an error in the Worker').replace(/^Uncaught Error: /, '');
       stopWorker(new Error(error));
+      scrollBeforeWarning = undefined;
       showWorkerError(error);
     };
   }
@@ -635,6 +656,8 @@ async function messageWorker(message) {
 function workerTimeout(seconds) {
   markedWorker.timeout = setTimeout(() => {
     seconds++;
+    // The first warning replaces the output and scrolls it to the top.
+    scrollBeforeWarning ??= getScrollPercent();
     showWorkerError(
       'Marked has taken longer than '
         + seconds

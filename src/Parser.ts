@@ -4,6 +4,30 @@ import { _defaults } from './defaults.ts';
 import type { MarkedToken, Token, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
+const activeParsers = new WeakSet<object>();
+
+function parseTokens<ParserOutput, RendererOutput>(tokens: Token[], inline: boolean, options?: MarkedOptions<ParserOutput, RendererOutput>): ParserOutput {
+  const renderer = (options || _defaults).renderer;
+  const previousParser = renderer?.parser;
+  const previousOptions = renderer?.options;
+  const parser = new _Parser<ParserOutput, RendererOutput>(options);
+  if (!renderer) {
+    return inline ? parser.parseInline(tokens) : parser.parse(tokens);
+  }
+
+  activeParsers.add(parser);
+  try {
+    return inline ? parser.parseInline(tokens) : parser.parse(tokens);
+  } finally {
+    activeParsers.delete(parser);
+    // A nested parse can reuse the renderer while its caller is still rendering.
+    if (previousParser && previousOptions && activeParsers.has(previousParser)) {
+      renderer.parser = previousParser;
+      renderer.options = previousOptions;
+    }
+  }
+}
+
 /**
  * Parsing & Compiling
  */
@@ -25,16 +49,14 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
    * Static Parse Method
    */
   static parse<ParserOutput = string, RendererOutput = string>(tokens: Token[], options?: MarkedOptions<ParserOutput, RendererOutput>): NoInfer<ParserOutput> {
-    const parser = new _Parser<ParserOutput, RendererOutput>(options);
-    return parser.parse(tokens);
+    return parseTokens(tokens, false, options);
   }
 
   /**
    * Static Parse Inline Method
    */
   static parseInline<ParserOutput = string, RendererOutput = string>(tokens: Token[], options?: MarkedOptions<ParserOutput, RendererOutput>): NoInfer<ParserOutput> {
-    const parser = new _Parser<ParserOutput, RendererOutput>(options);
-    return parser.parseInline(tokens);
+    return parseTokens(tokens, true, options);
   }
 
   /**
