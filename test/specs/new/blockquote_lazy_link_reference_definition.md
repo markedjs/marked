@@ -14,3 +14,69 @@
 > [not-a-title]: /url
 not a title
 > [not-a-title]
+
+>   [indented]: /url
+"indented title"
+> [indented]
+
+> [setext-eq]:
+===
+> [setext-eq]
+
+> [setext-dash]:
+--
+> [setext-dash]
+
+> > [nested]: /url
+"nested title"
+> > [nested]
+
+> > > [triple-nested]: /url
+"triple title"
+> > > [triple-nested]
+
+> > [nested-outside]: /url
+"outside title"
+
+[nested-outside]
+
+> para
+>
+> [after-para]: /url
+"after para"
+> [after-para]
+
+>
+> [after-blank]: /url
+"after blank"
+> [after-blank]
+
+> # heading
+> [after-heading]: /url
+"after heading"
+> [after-heading]
+
+> [first-def]: /a
+> [second-def]: /b
+"second title"
+> [first-def] [second-def]
+
+> [multi-title-2]: /url
+"line 1
+line 2"
+> [multi-title-2]
+
+> [multi-title-3]: /url "line 1
+line 2
+line 3"
+> [multi-title-3]
+
+> [multi
+label]:
+/url
+> [multi label]
+
+> [multi
+lazy
+label]: /url
+> [multi lazy label]
