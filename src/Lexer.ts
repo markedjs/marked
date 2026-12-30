@@ -169,8 +169,6 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     lheadingTableStop?: number;
     /** the last block token lexed in the current block run, so a tokenizer can check the token before it */
     lastToken?: Token;
-    /** link definition tags registered during a blockquote chunk, for rollback on replay */
-    defLinks?: string[];
   };
 
   inlineQueue: { src: string, tokens: Token[] }[];
@@ -488,7 +486,6 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
               href: token.href,
               title: token.title,
             };
-            this.state.defLinks?.push(token.tag);
           }
           tokens.push(token);
           lheadingBlocked = false;

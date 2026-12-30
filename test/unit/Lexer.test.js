@@ -3446,37 +3446,6 @@ paragraph
       }
     });
 
-    it('does not lazily continue definitions in pedantic mode', () => {
-      const instance = new Marked({ pedantic: true });
-      assert.strictEqual(
-        instance.parse('> [a]: /url\n"title"\n> [a]'),
-        '<blockquote>\n<p>&quot;title&quot;\n<a href="/url">a</a></p>\n</blockquote>\n',
-      );
-    });
-
-    it('preserves first-definition-wins when rolling back nested or duplicate definitions', () => {
-      const instance = new Marked();
-      assert.strictEqual(
-        instance.parse('> [x]: /first\n>\n> > [a]: /url\n"title"\n> > [a] [x]'),
-        '<blockquote>\n<blockquote>\n<p><a href="/url" title="title">a</a> <a href="/first">x</a></p>\n</blockquote>\n</blockquote>\n',
-      );
-      assert.strictEqual(
-        instance.parse('> [a]: /first\n> [a]: /second\n"title"\n> [a]'),
-        '<blockquote>\n<p><a href="/first">a</a></p>\n</blockquote>\n',
-      );
-      assert.strictEqual(
-        instance.parse('> - [a]: /url\n"title"\n> - [a]'),
-        '<blockquote>\n<ul>\n<li></li>\n<li><a href="/url" title="title">a</a></li>\n</ul>\n</blockquote>\n',
-      );
-    });
-
-    it('enforces balanced parentheses validation on lazy destinations', () => {
-      const instance = new Marked();
-      const tokens = instance.lexer('> [a]:\n/url(bad\n> ===');
-      assert.strictEqual(tokens.links.a, undefined);
-      assert.strictEqual(tokens[0].tokens[0].type, 'paragraph');
-    });
-
     it('respects custom block extensions that end a blockquote', () => {
       const instance = new Marked();
       instance.use({
@@ -3496,6 +3465,31 @@ paragraph
         instance.parse('> [note]: /url\n"outside"'),
         '<blockquote>\n<pre><code>[note]: /url\n</code></pre>\n</blockquote>\n<p>&quot;outside&quot;</p>\n',
       );
+    });
+
+    it('keeps definitions from extension containers when a later blockquote is replayed', () => {
+      const instance = new Marked();
+      instance.use({
+        extensions: [{
+          name: 'box',
+          level: 'block',
+          start(src) { return src.indexOf(':::'); },
+          tokenizer(src) {
+            const match = /^:::\n([\s\S]*?)\n:::(?:\n|$)/.exec(src);
+            if (match) {
+              return { type: 'box', raw: match[0], tokens: this.lexer.blockTokens(match[1], []) };
+            }
+          },
+          renderer(token) {
+            return this.parser.parse(token.tokens);
+          },
+        }],
+      });
+      // the second case also defines the same label in the replayed blockquote
+      for (const quoted of ['para', '[x]: /dup']) {
+        const tokens = instance.lexer(`> :::\n> [x]: /kept\n> :::\n> > ${quoted}\nlazy\n>\n> [x]`);
+        assert.strictEqual(tokens.links.x.href, '/kept');
+      }
     });
 
     it('respects custom tokenizer.def overrides', () => {

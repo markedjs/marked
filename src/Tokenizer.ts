@@ -399,23 +399,42 @@ function endsInParagraph(tokens: Token[] | undefined): boolean {
   return false;
 }
 
+const CHAR_LF = 10; // \n
+const CHAR_SPACE = 32; // ' '
+const CHAR_LBRACKET = 91; // [
+
 function startsWithDefLabel(src: string): boolean {
   let i = 0;
-  while (i < 3 && src.charCodeAt(i) === 32) i++;
-  return src.charCodeAt(i) === 91; // '['
+  while (i < 3 && src.charCodeAt(i) === CHAR_SPACE) i++;
+  return src.charCodeAt(i) === CHAR_LBRACKET;
 }
 
-function collectDefTags(tokens: Token[], tags: Set<string>) {
-  for (const token of tokens) {
+function collectDefTags(tokens: Token[], start: number, end: number, tags: Set<string>) {
+  for (let i = start; i < end; i++) {
+    const token = tokens[i];
     if (token.type === 'def') {
       tags.add(token.tag);
-    } else if (token.type === 'blockquote') {
-      collectDefTags((token as Tokens.Blockquote).tokens, tags);
-    } else if (token.type === 'list') {
-      for (const item of (token as Tokens.List).items) {
-        collectDefTags(item.tokens, tags);
-      }
+      continue;
     }
+    // Lists hold items; blockquotes, items and extension containers hold tokens.
+    const children: Token[] | undefined = token.type === 'list' ? (token as Tokens.List).items : (token as Tokens.Generic).tokens;
+    if (children) collectDefTags(children, 0, children.length, tags);
+  }
+}
+
+/**
+ * Unregister the link definitions of a token that is about to be lexed again.
+ * `added` holds only the links its chunk registered; a tag that an earlier
+ * sibling also defines stays.
+ */
+function rollbackLinks(links: Links, added: Links, tokens: Token[], start: number, index: number) {
+  const discarded = new Set<string>();
+  collectDefTags(tokens, index, index + 1, discarded);
+  if (!discarded.size) return;
+  const kept = new Set<string>();
+  collectDefTags(tokens, start, index, kept);
+  for (const tag of discarded) {
+    if (Object.hasOwn(added, tag) && !kept.has(tag)) delete links[tag];
   }
 }
 
@@ -445,7 +464,7 @@ function canContinue<P, R>(lexer: _Lexer<P, R>, text: string, ahead: Lookahead, 
   const { links } = tokens;
   ahead.left -= text.length;
   ahead.depth++;
-  lexer.state = { ...state, top: false, lineColumn, ahead, defLinks: undefined } as LookaheadState;
+  lexer.state = { ...state, top: false, lineColumn, ahead } as LookaheadState;
   lexer.inlineQueue = [];
   tokens.links = Object.create(null);
   try {
@@ -612,8 +631,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const tables = gfm && !pedantic;
       const { state } = this.lexer;
       const { other } = this.rules;
-      const { top, lineColumn, inBlockquote, lastToken, defLinks: outerDefLinks } = state;
-      const defLinks = outerDefLinks ?? [];
+      const { top, lineColumn, inBlockquote, lastToken } = state;
       const tabs = cap[0].includes('\t');
       const columns = lineColumn && tabs ? new Map<number, number>() : undefined;
       // Advance in the stripped text independently from the raw source.
@@ -628,7 +646,6 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
       state.inBlockquote = true;
       state.lineColumn = columns && (remaining => columns.get(end - 1 - remaining) ?? 0);
-      state.defLinks = defLinks;
       try {
         while (lineStart < total) {
           // A lazy delimiter cannot turn preceding text into a table.
@@ -701,8 +718,18 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           state.top = true;
           state.lastToken = lastToken;
           const prevTokenCount = tokens.length;
-          const defLinksStart = defLinks.length;
-          this.lexer.blockTokens(currentText, tokens, true);
+          // A replay below may have to undo link definitions, so collect the ones
+          // this chunk adds in an overlay that still reads the outer links.
+          let added: Links | undefined;
+          if (!pedantic && i < total && currentText.includes(']:')) {
+            const lexed = this.lexer.tokens;
+            const outer = lexed.links;
+            added = lexed.links = Object.create(outer) as Links;
+            this.lexer.blockTokens(currentText, tokens, true);
+            lexed.links = Object.assign(outer, added);
+          } else {
+            this.lexer.blockTokens(currentText, tokens, true);
+          }
           if (i === total) break;
 
           // A lazy line can continue a link reference definition's label,
@@ -712,32 +739,32 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           if (!pedantic
             && !this.options.extensions?.block?.length
             && last
-            && (last.type === 'def' || (last.type === 'paragraph' && startsWithDefLabel(last.raw)))
+            // A complete definition can only gain a title.
+            && (last.type === 'def'
+              ? !last.title && other.linkTitleStart.test(lines[i])
+              : last.type === 'paragraph' && startsWithDefLabel(last.raw))
             && !other.blankLine.test(chunk[chunk.length - 1])) {
+            // Stop where the next chunk would, so no line is scanned twice.
             let lazyEnd = i;
-            while (lazyEnd < total && !other.blockquoteStart.test(lines[lazyEnd])) lazyEnd++;
+            while (lazyEnd < total && !other.blockquoteStart.test(lines[lazyEnd])) {
+              if (lazyEnd > i && tables && other.tableDelimiterRow.test(lines[lazyEnd])) break;
+              lazyEnd++;
+            }
             if (lazyEnd > i) {
               const candidate = last.raw + '\n' + lines.slice(i, lazyEnd).join('\n');
               const def = this.def(candidate);
               if (def?.type === 'def'
                 && def.raw.length > last.raw.length
                 && def.raw.startsWith(last.raw)
-                && (def.raw.length === candidate.length || candidate.charCodeAt(def.raw.length) === 10)) {
+                && (def.raw.length === candidate.length || candidate.charCodeAt(def.raw.length) === CHAR_LF)) {
                 const extra = def.raw.slice(last.raw.length);
                 let consumed = 0;
                 for (let k = 0; k < extra.length; k++) {
-                  if (extra.charCodeAt(k) === 10) consumed++;
+                  if (extra.charCodeAt(k) === CHAR_LF) consumed++;
                 }
                 const links = this.lexer.tokens.links;
                 if (last.type === 'def') {
-                  if (defLinks.length > defLinksStart && defLinks[defLinks.length - 1] === last.tag) {
-                    const keptTags = tokens.length - 1 > prevTokenCount ? new Set<string>() : undefined;
-                    if (keptTags) collectDefTags(tokens.slice(prevTokenCount, tokens.length - 1), keptTags);
-                    if (!keptTags?.has(last.tag)) {
-                      delete links[last.tag];
-                      defLinks.pop();
-                    }
-                  }
+                  if (added) rollbackLinks(links, added, tokens, prevTokenCount, tokens.length - 1);
                 } else if (last.type === 'paragraph' && this.lexer.inlineQueue.at(-1)?.tokens === last.tokens) {
                   this.lexer.inlineQueue.pop();
                 }
@@ -746,7 +773,6 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     href: def.href,
                     title: def.title,
                   };
-                  defLinks.push(def.tag);
                 }
                 tokens[tokens.length - 1] = def;
                 textParts[textParts.length - 1] += extra;
@@ -772,21 +798,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           // A lazy line only continues a paragraph, so a list whose last block is not a paragraph ends the blockquote.
           if (type === 'list' && !pedantic && !endsInParagraph((tokens[index] as Tokens.List).items.at(-1)?.tokens)) break;
           if (type === 'blockquote' || type === 'list') {
-            if (defLinks.length > defLinksStart) {
-              const links = this.lexer.tokens.links;
-              const keptTags = index > prevTokenCount ? new Set<string>() : undefined;
-              if (keptTags) collectDefTags(tokens.slice(prevTokenCount, index), keptTags);
-              let write = defLinksStart;
-              for (let k = defLinksStart; k < defLinks.length; k++) {
-                const tag = defLinks[k];
-                if (keptTags?.has(tag)) {
-                  defLinks[write++] = tag;
-                } else {
-                  delete links[tag];
-                }
-              }
-              defLinks.length = write;
-            }
+            if (added) rollbackLinks(this.lexer.tokens.links, added, tokens, prevTokenCount, index);
             replay = tokens[index] as Tokens.Blockquote | Tokens.List;
             tokens.length = index;
           }
@@ -796,7 +808,6 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         state.top = top;
         state.inBlockquote = inBlockquote;
         state.lastToken = lastToken;
-        state.defLinks = outerDefLinks;
       }
       return {
         type: 'blockquote',

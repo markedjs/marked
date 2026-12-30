@@ -80,3 +80,22 @@ label]:
 lazy
 label]: /url
 > [multi lazy label]
+
+> [outer-first]: /first
+>
+> > [inner-lazy]: /url
+"inner title"
+> > [inner-lazy] [outer-first]
+
+> [dup]: /first
+> [dup]: /second
+"dup title"
+> [dup]
+
+> - [in-list]: /url
+"list title"
+> - [in-list]
+
+> [unbalanced]:
+/url(bad
+> [unbalanced]
