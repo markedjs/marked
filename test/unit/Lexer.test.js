@@ -3492,6 +3492,82 @@ paragraph
       }
     });
 
+    it('keeps definitions from childTokens extension containers when a later blockquote is replayed', () => {
+      const instance = new Marked();
+      instance.use({
+        extensions: [{
+          name: 'box',
+          level: 'block',
+          childTokens: ['body'],
+          start(src) { return src.indexOf(':::'); },
+          tokenizer(src) {
+            const match = /^:::\n([\s\S]*?)\n:::(?:\n|$)/.exec(src);
+            if (match) {
+              return { type: 'box', raw: match[0], body: this.lexer.blockTokens(match[1], []) };
+            }
+          },
+          renderer(token) {
+            return this.parser.parse(token.body);
+          },
+        }],
+      });
+      assert.strictEqual(
+        instance.parse('> :::\n> [x]: /kept\n> :::\n> > [x]: /dup\nlazy\n>\n> [x]'),
+        '<blockquote>\n<blockquote>\n<p>lazy</p>\n</blockquote>\n<p><a href="/kept">x</a></p>\n</blockquote>\n',
+      );
+    });
+
+    it('preserves outer links for block extensions calling inlineTokens synchronously', () => {
+      const instance = new Marked();
+      instance.use({
+        extensions: [{
+          name: 'inlineBox',
+          level: 'block',
+          start(src) { return src.indexOf(':::'); },
+          tokenizer(src) {
+            const match = /^::: ([^\n]+)(?:\n|$)/.exec(src);
+            if (match) {
+              return { type: 'inlineBox', raw: match[0], tokens: this.lexer.inlineTokens(match[1]) };
+            }
+          },
+          renderer(token) {
+            return `<div class="box">${this.parser.parseInline(token.tokens)}</div>\n`;
+          },
+        }],
+      });
+      assert.strictEqual(
+        instance.parse('[*x]: /url\n\n> ::: *a [*x] b*\n> [y]: /y\nlazy'),
+        '<blockquote>\n<div class="box"><em>a <a href="/url">*x</a> b</em></div>\n<p>lazy</p>\n</blockquote>\n',
+      );
+    });
+
+    it('restores links when blockTokens throws during a blockquote chunk', () => {
+      const instance = new Marked();
+      let shouldThrow = true;
+      instance.use({
+        tokenizer: {
+          hr(src) {
+            if (shouldThrow && src.startsWith('---')) {
+              shouldThrow = false;
+              throw new Error('boom');
+            }
+            return false;
+          },
+        },
+      });
+      const lexer = new Lexer(instance.defaults);
+      lexer.tokens.links = Object.assign(Object.create(null), {
+        '*x': { href: '/url', title: null },
+      });
+      assert.throws(() => lexer.blockTokens('> [a]: /a\n> ---\nlazy', lexer.tokens), /boom/);
+      assert.strictEqual(Object.hasOwn(lexer.tokens.links, '*x'), true);
+      assert.strictEqual(Object.hasOwn(lexer.tokens.links, 'a'), true);
+      const inlineTokens = lexer.inlineTokens('*a [*x] b*');
+      assert.strictEqual(inlineTokens[0].type, 'em');
+      assert.strictEqual(inlineTokens[0].tokens[1].type, 'link');
+      assert.strictEqual(inlineTokens[0].tokens[1].href, '/url');
+    });
+
     it('respects custom tokenizer.def overrides', () => {
       const disabled = new Marked();
       disabled.use({

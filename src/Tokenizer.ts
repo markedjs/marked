@@ -416,7 +416,7 @@ function collectDefTags(tokens: Token[], start: number, end: number, tags: Set<s
       tags.add(token.tag);
       continue;
     }
-    // Lists hold items; blockquotes, items and extension containers hold tokens.
+    // Lists hold items; blockquotes and items hold tokens.
     const children: Token[] | undefined = token.type === 'list' ? (token as Tokens.List).items : (token as Tokens.Generic).tokens;
     if (children) collectDefTags(children, 0, children.length, tags);
   }
@@ -721,12 +721,15 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           // A replay below may have to undo link definitions, so collect the ones
           // this chunk adds in an overlay that still reads the outer links.
           let added: Links | undefined;
-          if (!pedantic && i < total && currentText.includes(']:')) {
+          if (!pedantic && !this.options.extensions?.block?.length && i < total && currentText.includes(']:')) {
             const lexed = this.lexer.tokens;
             const outer = lexed.links;
             added = lexed.links = Object.create(outer) as Links;
-            this.lexer.blockTokens(currentText, tokens, true);
-            lexed.links = Object.assign(outer, added);
+            try {
+              this.lexer.blockTokens(currentText, tokens, true);
+            } finally {
+              lexed.links = Object.assign(outer, added);
+            }
           } else {
             this.lexer.blockTokens(currentText, tokens, true);
           }
@@ -741,7 +744,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
             && last
             // A complete definition can only gain a title.
             && (last.type === 'def'
-              ? !last.title && other.linkTitleStart.test(lines[i])
+              ? last.title === undefined && other.linkTitleStart.test(lines[i])
               : last.type === 'paragraph' && startsWithDefLabel(last.raw))
             && !other.blankLine.test(chunk[chunk.length - 1])) {
             // Stop where the next chunk would, so no line is scanned twice.
