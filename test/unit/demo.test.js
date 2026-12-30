@@ -138,6 +138,26 @@ describe('demo', () => {
       assert.ok(elements['#preview'].classList.contains('error'));
     });
 
+    it('retries Worker construction on the next edit with the same text', async() => {
+      let attempts = 0;
+      const { elements, workers, poll } = await loadDemo({
+        onCreate() {
+          if (++attempts === 1) throw new Error('Worker unavailable');
+        },
+      });
+      poll();
+      assert.equal(attempts, 1);
+      assert.ok(elements['#preview'].classList.contains('error'));
+
+      elements['#markdown'].input();
+      poll();
+      assert.equal(attempts, 2);
+      assert.equal(workers[0].request.markdown, 'Hello');
+      workers[0].reply({ parsed: '<p>Hello</p>' });
+      assert.equal(elements['#html'].value, '<p>Hello</p>');
+      assert.ok(!elements['#preview'].classList.contains('error'));
+    });
+
     it('handles a synchronous Worker reply', async() => {
       const { elements, warnings } = await loadDemo({
         onPost: worker => worker.reply({ parsed: 'Immediate result' }),
@@ -419,13 +439,16 @@ describe('demo', () => {
     });
 
     it('keeps a slow request pending and renders its late reply', async() => {
-      const { elements, workers, warnings } = await loadDemo();
+      const { elements, workers, warnings, poll } = await loadDemo();
       const [warn] = warnings;
       warnings.delete(warn);
       warn();
       assert.equal(elements['#html'].value, 'Marked has taken longer than 1 second to respond...');
       assert.ok(elements['#preview'].classList.contains('error'));
 
+      elements['#markdown'].input();
+      poll();
+      assert.equal(workers.length, 1);
       workers[0].reply({ parsed: 'Late result', lexed: 'Tokens' });
       assert.equal(elements['#html'].value, 'Late result');
       assert.equal(elements['#lexer'].value, 'Tokens');
