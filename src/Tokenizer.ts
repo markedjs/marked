@@ -211,13 +211,13 @@ function trackFence(fence: string, line: string, { other }: Rules) {
 }
 
 // List item contents are lexed with leading tabs expanded to spaces, which
-// shrinks a tab that is fenced code content to the spaces past the item
+// shrinks a tab that is fenced code or HTML content to the spaces past the item
 // indent. The item's raw source keeps continuation lines verbatim, line for
 // line with the lexed contents (the first line holds the marker, so it is
-// never fence content), so once blockTokens has resolved which lines are
-// really fenced code (not HTML, a nested container, or paragraph text), the
-// code text can be restored from it. Only fences at the top level of the
-// item are restored: a fence inside a nested list or blockquote is lexed
+// left as lexed), so once blockTokens has resolved which lines are
+// really fenced code or HTML (not a nested container or paragraph text), the
+// text can be restored from it. Only blocks at the top level of the
+// item are restored: a block inside a nested list or blockquote is lexed
 // from the already-expanded contents, so its leading tabs stay expanded.
 function restoreFenceTabs(tokens: Token[], text: string, itemRaw: string, itemIndent: number, other: Rules['other']) {
   const tabLines = itemRaw.split('\n');
@@ -231,6 +231,16 @@ function restoreFenceTabs(tokens: Token[], text: string, itemRaw: string, itemIn
     const lines = token.raw.split('\n');
     cursor += token.raw.length;
     cursorLine += lines.length - 1;
+    if (token.type === 'html' && token.text.startsWith(token.raw)) {
+      for (let i = startLine ? 0 : 1; i < lines.length; i++) {
+        const line = tabLines[startLine + i];
+        if (line.includes('\t') && expandIndent(line, 0, other).slice(itemIndent) === lines[i]) {
+          lines[i] = dedentColumns(line, itemIndent);
+        }
+      }
+      token.text = lines.join('\n') + token.text.slice(token.raw.length);
+      continue;
+    }
     if (token.type !== 'code' || token.codeBlockStyle === 'indented') {
       continue;
     }
@@ -1117,7 +1127,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         if (outerAhead) {
           return list;
         }
-        if (canRestoreTabs && item.raw.includes('\t') && item.tokens.some(t => t.type === 'code')) {
+        if (canRestoreTabs && item.raw.includes('\t') && item.tokens.some(t => t.type === 'code' || t.type === 'html')) {
           restoreFenceTabs(item.tokens, item.text, item.raw, fenceTabIndents[i], other);
         }
 
