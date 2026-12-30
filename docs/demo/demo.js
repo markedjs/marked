@@ -574,6 +574,7 @@ async function messageWorker(message) {
     try {
       worker = new Worker('worker.js');
     } catch(err) {
+      lastInput = undefined;
       scrollBeforeWarning = undefined;
       showWorkerError('Failed to start the Worker. Try opening the demo in its own tab.');
       throw err;
@@ -601,6 +602,7 @@ async function messageWorker(message) {
           clearTimeout(worker.timeout);
           worker.working = false;
           if (e.data.error) {
+            lastInput = undefined;
             $previewElem.classList.add('error');
             $htmlElem.classList.add('error');
             $lexerElem.classList.add('error');
@@ -631,6 +633,7 @@ async function messageWorker(message) {
       }
       const error = (err?.message || 'There was an error in the Worker').replace(/^Uncaught Error: /, '');
       stopWorker(new Error(error));
+      lastInput = undefined;
       scrollBeforeWarning = undefined;
       showWorkerError(error);
     };
