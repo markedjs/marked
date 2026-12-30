@@ -251,6 +251,50 @@ function restoreFenceTabs(tokens: Token[], text: string, itemRaw: string, itemIn
   }
 }
 
+// The list parser expands indentation before it knows which lines are code.
+// Restore only the tabs that fit entirely in the spaces left by code(), so
+// tabs crossing the indentation boundary still contribute spaces.
+function restoreIndentedTabs(tokens: Token[], source: string[], line: number, other: Rules['other']) {
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index];
+    if (token.type === 'list') {
+      restoreIndentedTabs((token as Tokens.List).items, source, line, other);
+    } else if (token.type === 'list_item') {
+      restoreIndentedTabs((token as Tokens.ListItem).tokens, source, line, other);
+    } else if (token.type === 'code' && token.codeBlockStyle === 'indented') {
+      const lines = (token as Tokens.Code).text.split('\n');
+      for (let i = 0; i < lines.length; i++) {
+        const raw = source[line + i];
+        const text = lines[i];
+        if (text[0] !== ' ' || !raw) continue;
+        const tab = raw.indexOf('\t');
+        if (tab < 0) continue;
+        const content = text.replace(other.leadingSpaceTab, '');
+        if (!raw.endsWith(content)) continue;
+        const end = raw.length - content.length;
+        if (tab >= end) continue;
+        const prefix = raw.slice(0, end);
+        const markers = trimTrailingSpaceTabNewline(prefix);
+        if (markers) {
+          if (i || !other.onlyMarkers.test(markers)) continue;
+          // Code on the marker line uses one column of padding, then four of indent.
+          const width = expandTabs(markers).length;
+          const padding = dedentColumns(' '.repeat(width) + prefix.slice(markers.length), width + 5);
+          if (padding.includes('\t')) lines[i] = padding + content;
+        } else {
+          const indent = expandTabs(prefix).length - (text.length - content.length);
+          if (indent >= 4) lines[i] = dedentColumns(raw, indent);
+        }
+      }
+      token.text = lines.join('\n');
+    }
+    if (index === tokens.length - 1) break;
+    for (let pos = token.raw.indexOf('\n'); pos !== -1; pos = token.raw.indexOf('\n', pos + 1)) {
+      line++;
+    }
+  }
+}
+
 // Drop the list item and blockquote markers that open nested blocks at the start of a line, and count the columns the
 // nested list items among them take off a later line before it reaches the text after them. Spaces before the first
 // marker, or before text with no markers, may be the indent of list items opened on earlier lines, so they count.
@@ -1099,6 +1143,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       // First pass: tokenize items and finalize list.loose from spacers before placing checkboxes
       // Where each item's inline queue entries start, so the checkbox is removed from its own text
       const queueStarts: number[] = [];
+      let defaultBlocks: boolean | undefined;
       // blockTokens resets top when it finishes, so restore it for the tokens after this list
       for (let i = outerAhead ? list.items.length - 1 : 0; i < list.items.length; i++) {
         const item = list.items[i];
@@ -1117,8 +1162,17 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         if (outerAhead) {
           return list;
         }
-        if (canRestoreTabs && item.raw.includes('\t') && item.tokens.some(t => t.type === 'code')) {
-          restoreFenceTabs(item.tokens, item.text, item.raw, fenceTabIndents[i], other);
+        if (canRestoreTabs && item.raw.includes('\t')) {
+          if (item.tokens.some(t => t.type === 'code' && t.codeBlockStyle !== 'indented')) {
+            restoreFenceTabs(item.tokens, item.text, item.raw, fenceTabIndents[i], other);
+          }
+          // Only the outer list has the original columns. A content tab must
+          // follow indentation, and custom blocks can change text or line counts.
+          if (top && !state.inBlockquote && (item.raw.includes(' \t') || item.raw.includes('\t\t'))
+            && item.tokens.some(t => t.type === 'list' || (t.type === 'code' && t.codeBlockStyle === 'indented'))
+            && (defaultBlocks ??= hasDefaultBlocks(this))) {
+            restoreIndentedTabs(item.tokens, item.raw.split('\n'), 0, other);
+          }
         }
 
         if (!list.loose) {
