@@ -20,7 +20,7 @@ import {
   findCodeCloser,
   hasPossibleTagCloser,
 } from './helpers.ts';
-import { getParagraphRule, inline, type Rules } from './rules.ts';
+import { block, getParagraphRule, inline, type Rules } from './rules.ts';
 import type { _Lexer } from './Lexer.ts';
 import type { Links, Tokens, Token } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
@@ -133,6 +133,26 @@ function outputLink<ParserOutput = string, RendererOutput = string>(cap: string[
     text,
     tokens,
   };
+}
+
+const defaultFences = block.normal.fences;
+const { source: defaultFenceSource, exec: defaultFenceExec } = defaultFences;
+
+// Skip the multiline search when the first triple backtick after the
+// opening line is already a closing fence. Leave ambiguous runs to the rule.
+function matchSimpleFence(src: string, rule: RegExp) {
+  if (rule !== defaultFences || !src.startsWith('```')) return;
+  // A tokenizer can customize even the original RegExp in place.
+  if (rule.exec !== defaultFenceExec || rule.source !== defaultFenceSource || rule.flags) return;
+
+  const end = src.indexOf('\n', 3);
+  if (end < 0) return;
+  const info = src.slice(3, end);
+  if (info.includes('`')) return;
+
+  const close = src.indexOf('```', end + 1);
+  if (close <= end + 1 || src[close - 1] !== '\n' || (close + 3 < src.length && src[close + 3] !== '\n')) return;
+  return [src.slice(0, close + 3), '```', info, src.slice(end + 1, close - 1)];
 }
 
 function indentCodeCompensation(raw: string, text: string, rules: Rules, canExpandTabs: boolean) {
@@ -510,7 +530,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   fences(src: string): Tokens.Code | undefined {
-    const cap = this.rules.block.fences.exec(src);
+    const rule = this.rules.block.fences;
+    const cap = matchSimpleFence(src, rule) || rule.exec(src);
     if (cap) {
       const raw = cap[0];
       let text = indentCodeCompensation(raw, cap[3] || '', this.rules, this.lexer.state.top && !this.lexer.state.inBlockquote);
