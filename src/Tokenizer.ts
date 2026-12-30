@@ -645,7 +645,26 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
             end += line.length + 1;
             chunk[j] = line;
           }
-          const currentText = chunk.join('\n');
+          let currentText = chunk.join('\n');
+          // A lazy line can continue a link reference definition's destination
+          // or title. Include it when the definition rule consumes it.
+          if (!replay && !pedantic && i < total) {
+            const firstChar = currentText[0];
+            if (firstChar === ' ' || firstChar === '[') {
+              while (i < total && !other.blockquoteStart.test(lines[i])) {
+                const lazyLine = other.listSetextUnderline.test(lines[i])
+                  ? '    ' + lines[i].trimStart()
+                  : lines[i];
+                const candidate = currentText + '\n' + lazyLine;
+                const def = this.rules.block.def.exec(candidate);
+                if (!def || rtrim(def[0], '\n').length <= currentText.length) break;
+                currentText = candidate;
+                source += lines[i].length + 1;
+                end += lazyLine.length + 1;
+                i++;
+              }
+            }
+          }
 
           if (replay) {
             const prefix = replay.raw + trailing;
