@@ -184,10 +184,9 @@ function firstLine(src: string) {
   return end < 0 ? src : src.slice(0, end);
 }
 
-// A pipe cannot interrupt a paragraph when the delimiter is lazy.
-function isListText(text: string, other: Rules['other'], lazyTable?: boolean) {
+function isListText(text: string, other: Rules['other'], allowPipe = true) {
   const interrupt = other.listTextInterrupt.exec(text);
-  return !interrupt || (lazyTable && interrupt[0] === '|');
+  return !interrupt || (allowPipe && interrupt[0] === '|');
 }
 
 // The code fence left open after a line of a list item: '' if none, or '?' once the item
@@ -855,6 +854,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           let textPad = 0;
           // Columns the nested list items take off a line before it reaches the paragraph at textCol; -1 if unsure
           let textListIndent = 0;
+          // A wide child handles its own lazy lines. Keep its full indent for detecting later block starts.
+          let paddingIndent = 0;
           let tabAllowance = 0;
           // Whether one block quote marker, and nothing after it, opens that paragraph's block
           let textInQuote = false;
@@ -893,7 +894,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 // A nested list can start a new paragraph after a code block or blank line.
                 let betweenBlocks = false;
                 let nestedFence = '';
-                for (const added of itemContents.slice(textChecked).split('\n')) {
+                const lines = itemContents.slice(textChecked).split('\n');
+                for (let i = 0; i < lines.length; i++) {
+                  const added = lines[i];
                   fence = trackFence(fence, added, this.rules);
                   if (textCol === -2) {
                     continue;
@@ -918,12 +921,17 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     continue;
                   }
                   const addedText = added.slice(addedIndent);
+                  // A pipe is text unless this line could be a table header or delimiter.
+                  const allowPipe = !tables || tableContinuation || !added.includes('|') || (textCol >= 0 && textCol < textListIndent)
+                    || ((!textUnsure || other.listInterruptsParagraph.test(addedText))
+                      && (addedIndent < textListIndent || !other.tableDelimiterRow.test(added))
+                      && (i + 1 === lines.length || !other.tableDelimiterRow.test(lines[i + 1])));
                   // The table checks can keep textCol for a line that is not in the same nested list items
                   if (tableContinuation) textListIndent = -1;
                   // Indented code, plain text and an ordered list not starting at 1 cannot interrupt a paragraph
                   if (textCol >= 0) {
                     const baseIndent = textListIndent >= 0 ? textListIndent : textCol;
-                    if (addedIndent >= baseIndent + 4 || isListText(addedText, other, tableContinuation)
+                    if (addedIndent >= baseIndent + 4 || isListText(addedText, other, allowPipe)
                       || (tableContinuation && other.blockquoteListItemStart.test(addedText) && !other.listInterruptsParagraph.test(addedText))
                       // Outside a block quote that holds the paragraph such a list does start
                       || (addedIndent >= textCol && textListIndent === textCol && isOrderedText(addedText, other))
@@ -944,9 +952,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     continue;
                   }
                   const text = nested.slice(blockIndent);
-                  // A pipe in the last added line is text: a lazy delimiter cannot start a table.
-                  const lastTabbed = measured && textChecked > itemContents.length;
-                  if (blockIndent < 4 && isListText(text, other, tableContinuation || lastTabbed)) {
+                  if (blockIndent < 4 && isListText(text, other, allowPipe)) {
+                    // A tab left after a quote marker starts indented code. A later line may
+                    // still start a paragraph in the surrounding list.
+                    if (measured && text[0] === '\t') betweenBlocks = true;
                     textCol = expanded.length - text.length;
                     // A quote ends at a blank line. Only the enclosing list persists.
                     const quote = expanded.indexOf('>');
@@ -954,11 +963,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     // A nested block's tokenizer handles the underline as its own lazy line
                     textPad = nested === expanded ? textCol + 4 : 0;
                     textListIndent = listIndent;
-                    tabAllowance = lastTabbed ? 3 * Math.min(indent, measured.tabs) : 0;
-                    if (lastTabbed && listIndent > measured.indent) {
-                      textCol = measured.indent;
-                      textListIndent = measured.indent;
-                    }
+                    paddingIndent = measured ? Math.min(listIndent, measured.indent) : listIndent;
+                    tabAllowance = measured ? 3 * Math.min(indent, measured.tabs) : 0;
                     textInQuote = quote === listIndent && expanded.lastIndexOf('>', textCol) === quote;
                     // After a line that may leave a paragraph open, a line that does not surely start a block may be
                     // its text instead. A link definition is not paragraph text that a lazy line continues here.
@@ -1017,6 +1023,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   }
                 }
                 if (betweenBlocks) {
+                  if (!tableContinuation) break;
                   textCol = -1;
                 }
               }
@@ -1068,18 +1075,23 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 (lazyRows ??= new Set()).add(itemContents.length + 1);
                 continuation = nextLine.trimStart();
               } else if (textCol >= 0 && !textPad && textListIndent >= 0 && nextLineIndent >= 4
-                && textListIndent + 4 <= nextLineIndent + indent + tabAllowance) {
+                && paddingIndent + 4 <= nextLineIndent + indent + tabAllowance) {
                 // A line indented 4+ columns cannot start a block, so it continues the nested block's
                 // paragraph at textCol. Give it at least 4 columns past what the nested list items take off, so
                 // their tokenizers cannot read it as the start of a block either. A block quote can hold more list
                 // items, so do not move the line left there. Every nesting level copies the line, so it is not
                 // made wider by more than the item indent, plus up to 3 columns per tabbed marker, capped at
                 // one tab stop per column of the item indent.
-                // Without GFM, indented code in a block quote can end the text before a later line, so plain text
-                // there, which cannot start a block, loses its indent instead
-                continuation = !gfm && textCol > textListIndent && isListText(nextLineText, other)
-                  ? nextLineText
-                  : ' '.repeat(Math.max(textListIndent + 4, textCol > textListIndent ? nextLineIndent : 0)) + nextLineText;
+                if (textCol < textListIndent && isListText(nextLineText, other)) {
+                  // Plain text can continue a list inside a quote without a marker. Padding it can end the quote.
+                  continuation = nextLine;
+                } else {
+                  // Without GFM, indented code in a block quote can end the text before a later line, so plain text
+                  // there, which cannot start a block, loses its indent instead
+                  continuation = !gfm && textCol > textListIndent && isListText(nextLineText, other)
+                    ? nextLineText
+                    : ' '.repeat(Math.max(paddingIndent + 4, textCol > textListIndent ? nextLineIndent : 0)) + nextLineText;
+                }
               } else {
                 const nestedItem = !pedantic && !lineIsLazy && nextLineWithoutTabs.startsWith('    ')
                   ? block.list.exec(line)
@@ -1097,8 +1109,14 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     continuation = `    ${nextLineWithoutTabs}`;
                   }
                 }
+                // A delimiter that reaches this item but not its child is lazy in that child.
+                const following = tables && nextLineText.includes('|') ? firstLine(src.slice(rawLine.length + 1)) : '';
+                const rowIndent = following && other.tableDelimiterRow.test(following)
+                  ? expandIndent(following, 0, other).search(other.nonSpaceChar)
+                  : -1;
+                const allowPipe = rowIndent < 0 || (rowIndent >= indent && rowIndent < indent + textListIndent);
                 // The nested tokenizers may be unsure after such a line, so do not pad the ones after it
-                if (!isListText(nextLineText, other)) textListIndent = -1;
+                if (!isListText(nextLineText, other, allowPipe)) textListIndent = -1;
               }
               itemContents += '\n' + continuation;
               textChecked = itemContents.length + 1;

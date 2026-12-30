@@ -72,11 +72,12 @@ after</li>
 <hr>
 <blockquote>
 <ul>
-<li><p>parent</p>
-<ul>
-<li>child</li>
+<li>parent<ul>
+<li><p>child</p>
+</li>
+<li><p>continuation</p>
+</li>
 </ul>
-<p>  continuation</p>
 </li>
 </ul>
 </blockquote>
@@ -141,3 +142,71 @@ after</li>
 </ul>
 </li>
 </ul>
+<hr>
+<ul>
+<li>a<ul>
+<li><ul>
+<li>code
+bar
+1. foo</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<hr>
+<ol start="10">
+<li>a<ul>
+<li><blockquote>
+<ol start="100">
+<li>code
+bar
+1. foo</li>
+</ol>
+</blockquote>
+</li>
+</ul>
+</li>
+</ol>
+<hr>
+<ol start="10">
+<li>a<ol>
+<li>code | here
+bar
+# foo</li>
+</ol>
+</li>
+</ol>
+<hr>
+<ul>
+<li>a<ol>
+<li><ul>
+<li>code | here
+===</li>
+</ul>
+</li>
+</ol>
+</li>
+</ul>
+<hr>
+<ol start="10">
+<li>a<ol>
+<li>code
+bar | baz
+# foo</li>
+</ol>
+</li>
+</ol>
+<hr>
+<ul>
+<li>a<ul>
+<li><blockquote>
+<pre><code>	code
+</code></pre>
+</blockquote>
+</li>
+</ul>
+</li>
+</ul>
+<pre><code># foo
+</code></pre>

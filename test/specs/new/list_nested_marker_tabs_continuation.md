@@ -54,7 +54,7 @@ after
 > - parent
 >   -	child
 >
->     continuation
+>     - continuation
 
 ---
 
@@ -91,3 +91,43 @@ after
    - a
        -	>  >	1.	code
     ===
+
+---
+
+   - a
+     -	 - code
+     bar
+    1. foo
+
+---
+
+   10. a
+          -	> 100.	code
+       bar
+     1. foo
+
+---
+
+   10. a
+         1.	code | here
+       bar
+     # foo
+
+---
+
+   - a
+      1.	-	code | here
+    ===
+
+---
+
+   10. a
+         1.	code
+bar | baz
+     # foo
+
+---
+
+   - a
+     -	  > 		code
+    # foo
