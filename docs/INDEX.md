@@ -45,6 +45,8 @@ marked.parse(
 
 **CLI**
 
+When reading a file or stdin, the CLI skips one leading UTF-8 byte order mark (BOM). The `--string` option preserves it.
+
 ``` bash
 # Example with stdin input
 $ marked -o hello.html
