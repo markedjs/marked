@@ -1,4 +1,4 @@
-import { Lexer, Parser, Renderer, TextRenderer } from '../../lib/marked.esm.js';
+import { Lexer, Marked, Parser, Renderer, TextRenderer } from '../../lib/marked.esm.js';
 import { htmlIsEqual, firstDiff } from '@markedjs/testutils';
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
@@ -105,6 +105,95 @@ describe('Parser', () => {
     const nestedBefore = structuredClone(nestedAutolink);
     assert.strictEqual(parser.parseInline(nestedAutolink), '<img src="u" alt="&amp;amp;&amp;copy;">');
     assert.deepStrictEqual(nestedAutolink, nestedBefore);
+  });
+
+  const inlineExtension = (name, marker, rule, renderer, childTokens) => ({
+    name,
+    level: 'inline',
+    start: (src) => src.indexOf(marker),
+    tokenizer(src) {
+      const match = rule.exec(src);
+      if (match) {
+        return { type: name, raw: match[0], text: match[1], tokens: childTokens?.call(this, match[1]) };
+      }
+    },
+    renderer,
+  });
+  const emoji = (renderer) => inlineExtension('emoji', ':', /^:(\w+):/, renderer);
+  const imageEmoji = emoji(({ text }) => `<img src="${text}.png">`);
+  const braces = (renderer, childTokens) => inlineExtension('braces', '{', /^\{([^}]*)\}/, renderer, childTokens);
+
+  it('uses the raw text of a custom token that renders HTML in image alt', () => {
+    const marked = new Marked({ extensions: [imageEmoji] });
+    assert.strictEqual(marked.parseInline('![done :tada:](a.png)'), '<img src="a.png" alt="done :tada:">');
+    assert.strictEqual(marked.parseInline('done :tada:'), 'done <img src="tada.png">');
+  });
+
+  it('keeps a plain or empty extension result in image alt', () => {
+    const marked = new Marked({ extensions: [emoji(({ text }) => text === 'tada' ? '🎉' : '')] });
+    assert.strictEqual(marked.parseInline('![done :tada:](a.png)'), '<img src="a.png" alt="done 🎉">');
+    assert.strictEqual(marked.parseInline('![done :hidden:](a.png)'), '<img src="a.png" alt="done ">');
+  });
+
+  it('uses the raw text of a custom token nested in image alt', () => {
+    const marked = new Marked({ extensions: [imageEmoji] });
+    assert.strictEqual(marked.parseInline('![**:tada:** [:tada:](u)](a.png)'), '<img src="a.png" alt=":tada: :tada:">');
+  });
+
+  it('keeps the text of a built-in token around a custom token in image alt', () => {
+    const marked = new Marked({ extensions: [imageEmoji, { name: 'strong', renderer: () => false }] });
+    assert.strictEqual(marked.parseInline('![**done :tada:**](a.png)'), '<img src="a.png" alt="done :tada:">');
+  });
+
+  it('calls an extension for the built-in escape token once in image alt', () => {
+    const marked = new Marked({ extensions: [{ name: 'escape', renderer: ({ text }) => `[${text}]` }] });
+    assert.strictEqual(marked.parseInline('![a\\*b](a.png)'), '<img src="a.png" alt="a[*]b">');
+  });
+
+  it('uses the raw text of a custom token with block child tokens in image alt', () => {
+    const marked = new Marked({
+      extensions: [braces(
+        function({ tokens }) {
+          return `<div>${this.parser.parse(tokens)}</div>`;
+        },
+        function(text) {
+          return this.lexer.blockTokens(text, []);
+        },
+      )],
+    });
+    assert.strictEqual(marked.parse('![{note}](a.png)'), '<p><img src="a.png" alt="{note}"></p>\n');
+  });
+
+  it('escapes the raw text of a custom token in image alt', () => {
+    const marked = new Marked({ extensions: [braces(() => '<span></span>')] });
+    assert.strictEqual(marked.parseInline('![{"<&}](a.png)'), '<img src="a.png" alt="{&quot;&lt;&amp;}">');
+  });
+
+  it('keeps an extension result without a full HTML tag in image alt', () => {
+    const marked = new Marked({ extensions: [braces(() => 'a <b')] });
+    assert.strictEqual(marked.parseInline('![{x}](a.png)'), '<img src="a.png" alt="a &lt;b">');
+  });
+
+  it('uses the raw text for a comment, an uppercase tag or a closing tag in image alt', () => {
+    for (const html of ['<!-- x -->', '<BR>', '</b>']) {
+      const marked = new Marked({ extensions: [braces(() => html)] });
+      assert.strictEqual(marked.parseInline('![{x}](a.png)'), '<img src="a.png" alt="{x}">');
+    }
+  });
+
+  it('renders each custom token in image alt once without changing the tokens', () => {
+    const rendered = [];
+    const marked = new Marked({
+      extensions: [emoji(({ text }) => {
+        rendered.push(text);
+        return `<img src="${text}.png">`;
+      })],
+    });
+    const tokens = marked.Lexer.lexInline('![:a: **:b:**](a.png)', marked.defaults);
+    const before = structuredClone(tokens);
+    assert.strictEqual(marked.Parser.parseInline(tokens, marked.defaults), '<img src="a.png" alt=":a: :b:">');
+    assert.deepStrictEqual(rendered, ['a', 'b']);
+    assert.deepStrictEqual(tokens, before);
   });
 
   describe('block', () => {

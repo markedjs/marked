@@ -52,6 +52,20 @@ function imageTextTokens(tokens: Token[], literal = false): Token[] {
   return copy || tokens;
 }
 
+// Image alt is plain text. Use the source of a custom token if its extension
+// renders HTML. Built-in tokens are left alone; `escape` has no text renderer method.
+function extensionTextTokens<ParserOutput, RendererOutput>(tokens: Token[], parser: _Parser<ParserOutput, RendererOutput>, renderers: object): Token[] {
+  return tokens.map((token) => {
+    if (token.type !== 'escape' && !(token.type in parser.textRenderer) && Object.hasOwn(renderers, token.type)) {
+      const text = parser.parseInline([token], parser.textRenderer) as string;
+      return { type: 'escape', raw: token.raw, text: other.htmlTag.test(text) ? token.raw : text };
+    }
+    return 'tokens' in token && token.tokens
+      ? { ...token, tokens: extensionTextTokens(token.tokens, parser, renderers) }
+      : token;
+  });
+}
+
 /**
  * Renderer
  */
@@ -224,7 +238,12 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
 
   image({ href, title, text, tokens }: Tokens.Image): RendererOutput {
     if (tokens) {
-      text = this.parser.parseInline(imageTextTokens(tokens), this.parser.textRenderer) as string;
+      const renderers = this.options.extensions?.renderers;
+      tokens = imageTextTokens(tokens);
+      if (renderers) {
+        tokens = extensionTextTokens(tokens, this.parser, renderers);
+      }
+      text = this.parser.parseInline(tokens, this.parser.textRenderer) as string;
     }
     const cleanHref = cleanUrl(href);
     if (cleanHref === null) {

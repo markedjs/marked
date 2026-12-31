@@ -109,6 +109,8 @@ const _other = {
   endPreScriptTag: /^<\/(pre|code|kbd|script)(\s|>)/i,
   startAngleBracket: /^</,
   endAngleBracket: />$/,
+  // Excluding `<` keeps the search linear.
+  htmlTag: /<\/?[a-z][^<>]*>|<!--/i,
   pedanticHrefTitle: /^([^'"]*[^\s])\s+(['"])(.*)\2/,
   unicodeAlphaNumeric: /[\p{L}\p{N}\p{M}\p{Cf}]/u,
   // backtick runs and the escapes that `inline.anyPunctuationOutsideCode` masks
