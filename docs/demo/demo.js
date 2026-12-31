@@ -567,7 +567,13 @@ function showWorkerError(error) {
 
 async function messageWorker(message) {
   if (markedWorker?.working) {
+    const restartDefaults = activeDefaultsId && message.task === 'parse';
     stopWorker(new Error('Worker request superseded'));
+    if (restartDefaults) {
+      // Clear was still loading options. Its reply will parse the latest edit.
+      lastInput = undefined;
+      return setDefaultOptions();
+    }
   }
   if (!markedWorker) {
     let worker;

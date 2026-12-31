@@ -478,6 +478,32 @@ describe('demo', () => {
       assert.equal(worker.request.options.gfm, true);
     });
 
+    for (const gfm of [false, true]) {
+      it(`keeps the Clear reset when typing replaces a busy Worker (initial gfm: ${gfm})`, async() => {
+        const { elements, workers, poll } = await loadDemo({
+          search: '?text=Hello&version=commonmark&options=' + encodeURIComponent(JSON.stringify({ gfm }, null, ' ')),
+        });
+        const [worker] = workers;
+        worker.reply({ parsed: 'Initial preview' });
+        elements['#clear'].click();
+        assert.equal(worker.request.task, 'defaults');
+
+        for (const text of ['- [x]', '- [x] Item']) {
+          elements['#markdown'].value = text;
+          elements['#markdown'].input();
+          poll();
+        }
+
+        const replacement = workers[1];
+        assert.equal(replacement.request.task, 'defaults');
+        replacement.reply({ defaults: { gfm: true } });
+        assert.equal(JSON.parse(elements['#options'].value).gfm, true);
+        assert.equal(replacement.request.task, 'parse');
+        assert.equal(replacement.request.markdown, '- [x] Item');
+        assert.equal(replacement.request.options.gfm, true);
+      });
+    }
+
     it('keeps a slow request pending and renders its late reply', async() => {
       const { elements, workers, warnings, poll } = await loadDemo();
       const [warn] = warnings;
