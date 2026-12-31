@@ -1,0 +1,25 @@
+<p><a href="/1">a <span title="]">b</span></a></p>
+<p><a href="/1">a <span title="[">b</span></a></p>
+<p><a href="/1">a <span title="](bad)">b</span></a></p>
+<p><a href="/1">a <!-- ] --> b</a></p>
+<p><a href="/1">a <!-- [ --> b</a></p>
+<p><a href="/1">a <? ] ?> b</a></p>
+<p><a href="/1">a <![CDATA[ ] ]]> b</a></p>
+<p><img src="/1" alt="a &lt;span title=&#39;]&#39;&gt;b&lt;/span&gt;"></p>
+<p><img src="/1" alt="a &lt;span title=&#39;[&#39;&gt;b&lt;/span&gt;"></p>
+<p><img src="/1" alt="a https://example.com/] b"></p>
+<p><img src="/1" alt="a https://example.com/[ b"></p>
+<p><a href="/ref">a <span title="]">b</span></a></p>
+<p><a href="/ref">a <span title="[">b</span></a></p>
+<p><a href="/ref">a <span title="][fake]">b</span></a></p>
+<p><img src="/ref" alt="a &lt;span title=&#39;]&#39;&gt;b&lt;/span&gt;"></p>
+<p><a href="/1">a <span title="]"><img src="/x%5Dy" alt="img"></span></a></p>
+<p>[a <span title="]"><a href="/2">inner</a></span>](/1)</p>
+<p><a href="/1" title="tip">a <span title="]">b</span></a></p>
+<p>[a <span title="](bad)"></p>
+<p>[a <span title="][ref]"></p>
+<p>[a &lt;span title=&quot;]&quot;&gt;b</span>](/1)</p>
+<p>[a <span title="]">b]c](/1)</p>
+<p>[a <span title="[">b]c](/1)</p>
+<p>[<img src="/1" alt="&lt;span title=&#39;]&#39;&gt;"></p>
+<p>[<img src="/ref" alt="&lt;span title=&#39;]&#39;&gt;"></p>

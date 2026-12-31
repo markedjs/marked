@@ -309,6 +309,7 @@ export interface TagCloserHintFrame {
   lastCommentEnd?: number;
   lastPiEnd?: number;
   lastCdataEnd?: number;
+  brackets?: Map<number, number> | null;
 }
 
 /**

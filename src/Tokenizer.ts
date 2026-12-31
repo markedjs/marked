@@ -20,10 +20,14 @@ import {
   findCodeCloser,
   hasPossibleTagCloser,
 } from './helpers.ts';
+import type { TagCloserHintFrame } from './helpers.ts';
 import { getParagraphRule, inline, type Rules } from './rules.ts';
 import type { _Lexer } from './Lexer.ts';
 import type { Links, Tokens, Token } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
+
+const CHAR_EXCLAMATION = 33; // !
+const CHAR_LBRACKET = 91; // [
 
 // Snapshot the built-in regex instances so in-place mutations of `rules.inline`
 // in CommonMark mode (which aliases `inline.normal`) bypass the closer guards.
@@ -31,6 +35,8 @@ export const defaultInlineTag = inline.normal.tag;
 export const defaultInlineAutolink = inline.normal.autolink;
 export const defaultInlineCode = inline.normal.code;
 export const defaultInlineAnyPunctuationOutsideCode = inline.normal.anyPunctuationOutsideCode;
+const defaultInlineLink = inline.normal.link;
+const defaultInlineReflink = inline.normal.reflink;
 
 /**
  * Advance past a code span starting at `pos` (where `src[pos] === '`'`), or past
@@ -313,57 +319,151 @@ function canPairRuns(openLength: number, closeLength: number) {
   return !!((openLength + closeLength) % 3 || !(openLength % 3 || closeLength % 3));
 }
 
+function isUnescapedEnd(str: string): boolean {
+  return (str.length - rtrim(str.slice(0, -1), '\\').length) % 2 !== 0;
+}
+
+function matchRawToken(src: string, index: number, framePos: number, rules: Rules, frame: TagCloserHintFrame | undefined, lastGt: number): RegExpExecArray | null {
+  const { tag, autolink } = rules.inline;
+  const canBeTag = tag !== defaultInlineTag || (frame ? hasPossibleTagCloser(frame, framePos) : lastGt > framePos);
+  const canBeAutolink = autolink !== defaultInlineAutolink || lastGt > framePos;
+  if (!canBeTag && !canBeAutolink) return null;
+  const rest = src.slice(index);
+  return (canBeTag ? tag.exec(rest) : null) || (canBeAutolink ? autolink.exec(rest) : null);
+}
+
+/**
+ * Scan `src` once to match `[` and `]` outside escapes, code spans, raw HTML
+ * tags, and autolinks. Returns null when no HTML tag or autolink holds a
+ * bracket so inputs without that case keep existing matching unchanged.
+ */
+function buildLinkBracketClosers(src: string, rules: Rules, frame: TagCloserHintFrame): Map<number, number> | null {
+  const { other } = rules;
+  const lastGt = frame.lastGt ??= src.lastIndexOf('>');
+  const defaultLink = rules.inline.link === defaultInlineLink;
+  const hasParen = src.includes(')');
+  const closers = new Map<number, number>();
+  const openStack: number[] = [];
+  let hasBracketInToken = false;
+  let unclosedCode: Set<number> | undefined;
+
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (ch === '\\') {
+      i++;
+    } else if (ch === '`') {
+      i = skipCodeSpan(src, i, rules.inline.code, unclosedCode ??= new Set());
+    } else if (ch === '<') {
+      const token = matchRawToken(src, i, i, rules, frame, lastGt);
+      if (token) {
+        const raw = token[0];
+        if (!hasBracketInToken && (raw.includes('[') || raw.includes(']'))) {
+          hasBracketInToken = true;
+        }
+        i += raw.length - 1;
+      }
+    } else if (ch === '[') {
+      openStack.push(i);
+    } else if (ch === ']' && openStack.length > 0) {
+      closers.set(openStack.pop()!, i);
+      if (openStack.length > 0 && hasParen && defaultLink && src[i + 1] === '(') {
+        const tail = other.linkTail.exec(src.slice(i));
+        if (tail && isUnescapedEnd(tail[0]) && (other.startAngleBracket.test(tail[1])
+          ? other.endAngleBracket.test(tail[1]) && isUnescapedEnd(tail[1])
+          : findClosingBracket(tail[1], '()') === -1)) {
+          i += tail[0].length - 1;
+        }
+      }
+    }
+  }
+
+  return hasBracketInToken ? closers : null;
+}
+
+/**
+ * Match a link or full reference link whose text contains `[` or `]` inside a
+ * raw HTML tag or autolink, which bind more tightly than link text brackets.
+ */
+function execLinkWithHtml(src: string, tailRule: RegExp, tailChar: string, rules: Rules, tokenizer: object): string[] | null {
+  const openOffset = src.charCodeAt(0) === CHAR_EXCLAMATION ? 1 : 0;
+  if (src.charCodeAt(openOffset) !== CHAR_LBRACKET) return null;
+
+  const frame = activeTagCloserHintFrame(tokenizer, src) ?? (src.includes('<') && src.includes(']' + tailChar) ? { src, currentSrc: src } : undefined);
+  if (!frame) return null;
+
+  if (frame.brackets === undefined) {
+    const fullSrc = frame.src;
+    const defaultRaw = rules.inline.tag === defaultInlineTag && rules.inline.autolink === defaultInlineAutolink;
+    frame.brackets = (defaultRaw && (frame.lastGt ??= fullSrc.lastIndexOf('>')) === -1)
+      || (!fullSrc.includes('](') && !fullSrc.includes(']['))
+      ? null
+      : buildLinkBracketClosers(fullSrc, rules, frame);
+  }
+  const closers = frame.brackets;
+  if (!closers) return null;
+
+  const baseOffset = frame.src.length - src.length;
+  const closePosInFull = closers.get(baseOffset + openOffset);
+  if (closePosInFull === undefined) return null;
+
+  const closePos = closePosInFull - baseOffset;
+  if (src[closePos + 1] !== tailChar) return null;
+
+  const label = src.slice(openOffset + 1, closePos);
+  if (!label.includes('<')) return null;
+
+  const tail = tailRule.exec(src.slice(closePos));
+  return tail ? [src.slice(0, closePos) + tail[0], label, ...tail.slice(1)] : null;
+}
+
 function isLabelEndInsideToken(src: string, label: string, labelStart: number, rules: Rules, tokenizer: object) {
   if (!label.includes('<')) {
     return false;
   }
 
-  const defaultTag = rules.inline.tag === defaultInlineTag;
-  const defaultAutolink = rules.inline.autolink === defaultInlineAutolink;
-  const frame = defaultTag || defaultAutolink
+  const defaultRaw = rules.inline.tag === defaultInlineTag && rules.inline.autolink === defaultInlineAutolink;
+  const frame = rules.inline.tag === defaultInlineTag || rules.inline.autolink === defaultInlineAutolink
     ? activeTagCloserHintFrame(tokenizer, src) ?? { src, currentSrc: src }
     : undefined;
   const baseOffset = frame ? frame.src.length - src.length : 0;
   const lastGt = frame ? (frame.lastGt ??= frame.src.lastIndexOf('>')) : 0;
 
-  if (defaultTag && defaultAutolink && lastGt <= baseOffset + labelStart) {
+  if (defaultRaw && lastGt <= baseOffset + labelStart) {
     return false;
   }
 
+  let depth = 0;
   let unclosedCode: Set<number> | undefined;
   for (let i = 0; i < label.length; i++) {
-    if (label[i] === '\\') {
+    const ch = label[i];
+    if (ch === '\\') {
       i++;
-      continue;
-    }
-
-    if (label[i] === '`') {
+    } else if (ch === '`') {
       i = skipCodeSpan(label, i, rules.inline.code, unclosedCode ??= new Set());
-      continue;
+    } else if (ch === '[') {
+      depth++;
+    } else if (ch === ']') {
+      if (--depth < 0) return true;
+    } else if (ch === '<') {
+      const token = matchRawToken(src, labelStart + i, baseOffset + labelStart + i, rules, frame, lastGt);
+      if (token) {
+        if (token[0].length > label.length - i) {
+          return true;
+        }
+        i += token[0].length - 1;
+      }
     }
-
-    if (label[i] !== '<') {
-      continue;
-    }
-
-    const pos = baseOffset + labelStart + i;
-    if (defaultTag && defaultAutolink && lastGt <= pos) {
-      return false;
-    }
-
-    const tokenSrc = src.slice(labelStart + i);
-    const token = ((!defaultTag || hasPossibleTagCloser(frame!, pos)) ? rules.inline.tag.exec(tokenSrc) : null)
-      || ((!defaultAutolink || lastGt > pos) ? rules.inline.autolink.exec(tokenSrc) : null);
-    if (!token) {
-      continue;
-    }
-
-    if (token[0].length > label.length - i) {
-      return true;
-    }
-    i += token[0].length - 1;
   }
-  return false;
+  return depth !== 0;
+}
+
+function execLink(src: string, rule: RegExp, defaultRule: RegExp, tailRule: RegExp, tailChar: string, rules: Rules, tokenizer: object, pedantic?: boolean): string[] | null {
+  let cap: string[] | null = rule.exec(src);
+  if (pedantic) return cap;
+  if (cap && isLabelEndInsideToken(src, cap[1], cap[0].charCodeAt(0) === CHAR_EXCLAMATION ? 2 : 1, rules, tokenizer)) {
+    cap = null;
+  }
+  return !cap && rule === defaultRule ? execLinkWithHtml(src, tailRule, tailChar, rules, tokenizer) : cap;
 }
 
 // Whether the last block in tokens, looking into the last item of a list and
@@ -1432,26 +1532,15 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       return undefined;
     }
     const first = src.charCodeAt(0);
-    if (first !== 91 && first !== 33) return; // [ or !
-    const cap = this.rules.inline.link.exec(src);
+    if (first !== CHAR_LBRACKET && first !== CHAR_EXCLAMATION) return;
+    const cap = execLink(src, this.rules.inline.link, defaultInlineLink, this.rules.other.linkTail, '(', this.rules, this, this.options.pedantic);
     if (cap) {
-      const labelStart = cap[0].charAt(0) === '!' ? 2 : 1;
-      if (!this.options.pedantic && isLabelEndInsideToken(src, cap[1], labelStart, this.rules, this)) {
-        return;
-      }
-
       // The link rule already skipped ASCII whitespace. A non-ASCII space
       // before "<" is part of a bare destination, not an opening delimiter.
       const destination = cap[2];
       if (!this.options.pedantic && this.rules.other.startAngleBracket.test(destination)) {
-        // commonmark requires matching angle brackets
-        if (!(this.rules.other.endAngleBracket.test(destination))) {
-          return;
-        }
-
-        // ending angle bracket cannot be escaped
-        const rtrimSlash = rtrim(destination.slice(0, -1), '\\');
-        if ((destination.length - rtrimSlash.length) % 2 === 0) {
+        // commonmark requires matching angle brackets and an unescaped ending `>`
+        if (!(this.rules.other.endAngleBracket.test(destination)) || !isUnescapedEnd(destination)) {
           return;
         }
       } else {
@@ -1472,8 +1561,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       }
       // The ')' that ends the match is the link closer only when it is not
       // escaped. `[foo](/url\)` has no closer; that paren is destination text.
-      const unescaped = rtrim(cap[0].slice(0, -1), '\\');
-      if ((cap[0].length - unescaped.length) % 2 === 0) {
+      if (!isUnescapedEnd(cap[0])) {
         return;
       }
       let href = cap[2];
@@ -1512,15 +1600,15 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
   reflink(src: string, links: Links): Tokens.Link | Tokens.Image | Tokens.Text | undefined {
     const first = src.charCodeAt(0);
-    if (first !== 91 && first !== 33) return; // [ or !
-    let cap;
-    if ((cap = this.rules.inline.reflink.exec(src))
-      || (cap = this.rules.inline.nolink.exec(src))) {
-      const labelStart = cap[0].charAt(0) === '!' ? 2 : 1;
-      if (!this.options.pedantic && isLabelEndInsideToken(src, cap[1], labelStart, this.rules, this)) {
+    if (first !== CHAR_LBRACKET && first !== CHAR_EXCLAMATION) return;
+    let cap = execLink(src, this.rules.inline.reflink, defaultInlineReflink, this.rules.other.reflinkTail, '[', this.rules, this, this.options.pedantic);
+    if (!cap) {
+      cap = this.rules.inline.nolink.exec(src);
+      if (cap && !this.options.pedantic && isLabelEndInsideToken(src, cap[1], cap[0].charCodeAt(0) === CHAR_EXCLAMATION ? 2 : 1, this.rules, this)) {
         return;
       }
-
+    }
+    if (cap) {
       const link = links[normalizeLabel(cap[2] || cap[1], this.options.pedantic)];
       if (!link) {
         const text = cap[0].charAt(0);
