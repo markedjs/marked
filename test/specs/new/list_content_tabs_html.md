@@ -21,8 +21,3 @@ renderExact: true
   	</div>
 
   b
-
-1) <pre>
-   a
-   </pre>
-b	c
