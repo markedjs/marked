@@ -9,3 +9,5 @@ renderExact: true
 ![![&**copy**;](inner)](outer)
 
 ![&copy; and &**copy**;](u)
+
+![&copy\;](u)

@@ -75,6 +75,13 @@ describe('Parser', () => {
     assert.strictEqual(fallback.parseInline(md), '<img src="u" alt="Use &amp;copy;">');
   });
 
+  it('uses parser text extensions for image alt with a fresh renderer', () => {
+    const renderers = { text: ({ text }) => text === 'Use &' ? 'raw ' : false };
+    const parser = new Parser({ extensions: { renderers } });
+    const tokens = Lexer.lexInline('![Use &**copy**;](u)');
+    assert.strictEqual(parser.parseInline(tokens, new Renderer()), '<img src="u" alt="raw copy;">');
+  });
+
   it('ignores inherited text extensions for image alt', () => {
     const renderers = Object.create({ text: () => 'inherited' });
     const parser = new Parser({ extensions: { renderers } });

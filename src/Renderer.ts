@@ -231,8 +231,8 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
     if (tokens) {
       const { textRenderer } = this.parser;
       const escapeText = !this.options.pedantic && textRenderer.text === defaultText;
-      const renderers = this.options.extensions?.renderers;
-      if (escapeText && renderers && Object.hasOwn(renderers, 'text')) {
+      const renderers = this.parser.options.extensions?.renderers;
+      if (escapeText && renderers && Object.hasOwn(renderers, 'text') && renderers.text) {
         // Extensions see raw text. Escape only when they delegate to the built-in renderer.
         const fallback: _TextRenderer<RendererOutput> = Object.create(textRenderer);
         fallback.text = (token) => token.type === 'text' && token.text.includes('&')
