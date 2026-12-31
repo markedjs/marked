@@ -219,6 +219,107 @@ function trackFence(fence: string, line: string, { other }: Rules) {
 // code text can be restored from it. Only fences at the top level of the
 // item are restored: a fence inside a nested list or blockquote is lexed
 // from the already-expanded contents, so its leading tabs stay expanded.
+function countNewlines(text: string): number {
+  let count = 0;
+  for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) {
+    count++;
+  }
+  return count;
+}
+
+function hasFenceToken(tokens: Token[]): boolean {
+  for (const token of tokens) {
+    if (token.type === 'code' && token.codeBlockStyle !== 'indented') {
+      return true;
+    }
+    if (token.type === 'list' && (token as Tokens.List).items.some(item => hasFenceToken(item.tokens))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function restoreNestedListFenceTabs(
+  tokens: Token[],
+  text: string,
+  tabLines: string[],
+  baseLine: number,
+  containerIndent: number,
+  other: Rules['other'],
+) {
+  let cursor = 0;
+  let cursorLine = 0;
+  for (const token of tokens) {
+    if (!text.startsWith(token.raw, cursor)) {
+      return;
+    }
+    const startLine = cursorLine;
+    cursor += token.raw.length;
+    cursorLine += countNewlines(token.raw);
+    if (token.type !== 'list') {
+      continue;
+    }
+    let listCursor = 0;
+    let listLine = baseLine + startLine;
+    for (const subItem of (token as Tokens.List).items) {
+      const subPos = token.raw.indexOf(subItem.raw, listCursor);
+      if (subPos === -1) {
+        break;
+      }
+      listLine += countNewlines(token.raw.slice(listCursor, subPos));
+      const subStartLine = listLine;
+      listCursor = subPos + subItem.raw.length;
+      listLine += countNewlines(subItem.raw);
+      if (!hasFenceToken(subItem.tokens)) {
+        continue;
+      }
+      const subRawLines = subItem.raw.split('\n');
+      const subTextLines = subItem.text.split('\n');
+      let subIndent = -1;
+      for (let j = 1; j < subTextLines.length && j < subRawLines.length; j++) {
+        if (subTextLines[j].length > 0 && subRawLines[j].endsWith(subTextLines[j])) {
+          subIndent = subRawLines[j].length - subTextLines[j].length;
+          break;
+        }
+      }
+      if (subIndent < 0) {
+        const marker = /^ {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]*)/.exec(subRawLines[0]);
+        subIndent = marker ? Math.min(marker[0].length, 5) : 0;
+      }
+      const subTotalIndent = containerIndent + subIndent;
+      let subCursor = 0;
+      let subCursorLine = 0;
+      for (const subTok of subItem.tokens) {
+        if (!subItem.text.startsWith(subTok.raw, subCursor)) {
+          break;
+        }
+        const tokLine = subStartLine + subCursorLine;
+        const tokLines = subTok.raw.split('\n');
+        subCursor += subTok.raw.length;
+        subCursorLine += tokLines.length - 1;
+        if (subTok.type !== 'code' || subTok.codeBlockStyle === 'indented') {
+          continue;
+        }
+        const rawLines = tokLines.at(-1) ? tokLines : tokLines.slice(0, -1);
+        const open = other.blockquoteFenceOpen.exec(rawLines[0])?.[1];
+        const close = other.blockquoteFenceClose.exec(rawLines.at(-1)!)?.[1];
+        if (!open) {
+          continue;
+        }
+        const fenceIndent = other.indentCodeCompensation.exec(subTok.raw)?.[1].length ?? 0;
+        const contentEnd = tokLine + rawLines.length - (close?.[0] === open[0] && close.length >= open.length ? 1 : 0);
+        const content = tabLines.slice(tokLine + 1, contentEnd);
+        if (!content.some(line => line.includes('\t'))) {
+          continue;
+        }
+        const codeIndent = subTotalIndent + fenceIndent;
+        subTok.text = content.map(line => dedentColumns(line, codeIndent)).join('\n');
+      }
+      restoreNestedListFenceTabs(subItem.tokens, subItem.text, tabLines, subStartLine, subTotalIndent, other);
+    }
+  }
+}
+
 function restoreFenceTabs(tokens: Token[], text: string, itemRaw: string, itemIndent: number, other: Rules['other']) {
   const tabLines = itemRaw.split('\n');
   let cursor = 0;
@@ -1117,8 +1218,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         if (outerAhead) {
           return list;
         }
-        if (canRestoreTabs && item.raw.includes('\t') && item.tokens.some(t => t.type === 'code')) {
+        if (canRestoreTabs && item.raw.includes('\t') && hasFenceToken(item.tokens)) {
           restoreFenceTabs(item.tokens, item.text, item.raw, fenceTabIndents[i], other);
+          restoreNestedListFenceTabs(item.tokens, item.text, item.raw.split('\n'), 0, fenceTabIndents[i], other);
         }
 
         if (!list.loose) {
