@@ -13,3 +13,16 @@ renderExact: true
 		b
   		c
   </pre>
+
+* a
+
+  	<div>
+  	x
+  	</div>
+
+  b
+
+1) <pre>
+   a
+   </pre>
+b	c

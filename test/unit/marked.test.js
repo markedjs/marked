@@ -1871,4 +1871,53 @@ br
       assert.strictEqual(marked.parse(md), '<ul>\n<li>a<pre><code>custom extension\n</code></pre>\n</li>\n</ul>\n');
     });
   });
+
+  describe('list html tabs with custom tokenizers', () => {
+    const md = '- ```\n  \tx\n  ```\n  <pre>\n  \ty\n  </pre>\n';
+    const html = src => /^<pre>[\s\S]*?<\/pre>\n?/.exec(src)?.[0];
+
+    it('does not overwrite a custom html tokenizer token', () => {
+      marked.use({
+        tokenizer: {
+          html(src) {
+            const raw = html(src);
+            if (raw) {
+              return { type: 'html', raw, text: raw + '<!-- custom -->', block: true };
+            }
+          },
+        },
+      });
+      assert.strictEqual(marked.parse(md), '<ul>\n<li><pre><code>\tx\n</code></pre>\n<pre>\n  y\n</pre><!-- custom --></li>\n</ul>\n');
+    });
+
+    it('does not overwrite a block extension html token', () => {
+      marked.use({
+        extensions: [{
+          name: 'customHtml',
+          level: 'block',
+          tokenizer(src) {
+            const raw = html(src);
+            if (raw) {
+              return { type: 'html', raw, text: raw + '<!-- custom -->', block: true };
+            }
+          },
+        }],
+      });
+      assert.strictEqual(marked.parse(md), '<ul>\n<li><pre><code>  x\n</code></pre>\n<pre>\n  y\n</pre><!-- custom --></li>\n</ul>\n');
+    });
+
+    it('restores only default html tabs with a custom fences tokenizer', () => {
+      marked.use({
+        tokenizer: {
+          fences(src) {
+            const match = /^```\n([\s\S]*?)\n```\n?/.exec(src);
+            if (match) {
+              return { type: 'html', raw: match[0], text: `<div>${match[1]}</div>\n`, block: true };
+            }
+          },
+        },
+      });
+      assert.strictEqual(marked.parse(md), '<ul>\n<li><div>  x</div>\n<pre>\n\ty\n</pre></li>\n</ul>\n');
+    });
+  });
 });
