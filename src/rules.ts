@@ -422,6 +422,7 @@ const emStrongLDelimPedantic = edit(emStrongLDelimPedanticCore, 'u')
 
 const emStrongRDelimAstCore =
   '^[^_*]*?__[^_*]*?\\*[^_*]*?(?=__)' // Skip orphan inside strong
++ '|^(?=[^_*]*_[^_*]*\\*)(?:[^_*]*(?![_*])punctSpace)?_(?!\\s)(?:(?:[^_*]*(?![_*])punctSpace)?\\*+(?=notPunctSpace))+[^_*]*[^\\s_*](?=_(?:(?!_)punctSpace|$))' // Skip orphans inside em of the other delimiter
 + '|[^*]+(?=[^*])' // Consume to delim
 + '|(?!\\*)punct(\\*+)(?=[\\s]|$)' // (1) #*** can only be a Right Delimiter
 + '|notPunctSpace(\\*+)(?!\\*)(?=punctSpace|$)' // (2) a***#, a*** can only be a Right Delimiter
@@ -466,6 +467,7 @@ const emStrongRDelimAstPedantic = edit(emStrongRDelimAstPedanticCore, 'gu')
 // Normal: no rule 6 for _ (a___a cannot close as emphasis).
 const emStrongRDelimUnd = edit(
   '^[^_*]*?\\*\\*[^_*]*?_[^_*]*?(?=\\*\\*)' // Skip orphan inside strong
++ '|^(?=[^_*]*\\*[^_*]*_)(?:[^_*]*(?![_*])punctSpace)?\\*(?!\\s)(?:(?:[^_*]*(?![_*])punctSpace)?_+(?=notPunctSpace))+[^_*]*[^\\s_*](?=\\*(?:(?!\\*)punctSpace|$))' // Skip orphans inside em of the other delimiter
 + '|[^_]+(?=[^_])' // Consume to delim
 + '|(?!_)punct(_+)(?=[\\s]|$)' // (1) #___ can only be a Right Delimiter
 + '|notPunctSpace(_+)(?!_)(?=punctSpace|$)' // (2) a___#, a___ can only be a Right Delimiter
