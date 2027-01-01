@@ -417,6 +417,10 @@ function searchToObject() {
 }
 
 function getScrollElement() {
+  // Neither the parse result nor a warning replaces the Quick Reference.
+  if ($activeOutputElem?.id === 'quickref') {
+    return null;
+  }
   // The preview scrolls inside the iframe.
   return $activeOutputElem?.id === 'preview'
     ? $previewIframe.contentDocument?.body
