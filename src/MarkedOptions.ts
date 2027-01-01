@@ -99,7 +99,7 @@ export interface MarkedExtension<ParserOutput = string, RendererOutput = string>
   renderer?: RendererObject<ParserOutput, RendererOutput> | null;
 
   /**
-   * If true, errors caught by `marked.parse` / `marked.parseInline` are returned as an HTML error message instead of being thrown. Problems the lexer or parser recover from (an unknown token type, the infinite-loop guard) are logged with `console.error` instead of thrown.
+   * If true, errors caught by `marked.parse` / `marked.parseInline` are returned as an HTML error message instead of being thrown. An unknown token type is logged with `console.error` and that `parse` / `parseInline` call returns an empty string, so nothing else from that call is rendered. The infinite-loop guard is logged with `console.error` instead of thrown.
    */
   silent?: boolean;
 

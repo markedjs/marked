@@ -5,8 +5,9 @@ description: >-
   overlapping approved open PRs, AGENTS.md standards (bugs, security/ReDoS,
   architecture, extension compatibility, breaking changes), CLI review, test
   quality and placement, CommonMark/GFM/Original markdown.pl compliance,
-  benchmark and bundle size parity against master, and failure of new tests on
-  master. Use when the user asks to review a marked PR, branch, or diff.
+  benchmark and bundle size parity against master, failure of new tests on
+  master, and whether the issue should be fixed (0–5 star rating). Use when
+  the user asks to review a marked PR, branch, or diff.
 ---
 
 # Review Marked PR
@@ -21,9 +22,10 @@ Use this rubric to map `AGENTS.md` standards and review findings to `Request Cha
 
 - **Blockers (`Request Changes`)**:
   - Correctness bugs, ReDoS / `recheck` failures, or unacceptable performance regressions against the tiered speed bar in `AGENTS.md` §2.1.
-  - Violations of `AGENTS.md` §2: hot-path waste, extension/override incompatibility (including unguarded `lexer.state` mutations and module-level mutable globals), architecture & token rules (`Lexer`/`Parser` vs. `Tokenizer`/`Renderer`, tokens representing Markdown not HTML, module-level helpers for `_Tokenizer`/`_Renderer`/`_Hooks`), avoidable breaking changes, zero runtime dependencies, browser/runtime compatibility, no sanitization, or graceful failure.
+  - Violations of `AGENTS.md` §2: hot-path waste, extension/override incompatibility (including unguarded `lexer.state` mutations and module-level mutable globals), architecture & token rules (`Lexer`/`Parser` vs. `Tokenizer`/`Renderer`, tokens representing Markdown not HTML, module-level helpers for `_Tokenizer`/`_Renderer`/`_Hooks`), avoidable breaking changes, zero runtime dependencies, browser/runtime compatibility, no sanitization, non-spec Markdown limits (such as capping nested blockquotes, lists, or other nestable tokens; CommonMark-spec limits like 999 link label characters are allowed), or graceful failure.
   - Violations of `AGENTS.md` §4.1–§4.3 & §4.6: regex placement/`edit()`/`supportsLookbehind`, ASCII whitespace & `!this.options.pedantic`, strict TypeScript types, manual edits to generated `lib/` / `man/marked.1`, or leftover `only: true` / `.only(...)`.
   - Test hygiene violations (`AGENTS.md` §3): missing coverage for changed code paths, bug-fix tests that already pass on `master`, wrong format/placement (`test/unit/` where `test/specs/new/` works, unnecessary new unit test files, missing `renderExact: true` on whitespace-sensitive specs, missing `test/specs/redos/` test for ReDoS fixes), duplicate CommonMark/GFM tests, or failing reference spec compliance.
+  - **Should-fix rating of 0 stars (§8)**: violates a `marked` policy (e.g., adds a dependency, does not follow one of the specs, or adds a core option when it could be an extension).
 - **Non-Blocking Notes (note on `Approve`; do not block merge on their own)**:
   - **Bundle size growth**: advisory smell check only (prompts checking for duplicated helpers, bloated regexes, or unnecessary abstractions). Rarely blocks merge on its own.
   - **Code style & readability idioms (`AGENTS.md` §4.4)**: `.slice()` vs `.substring()`, `CHAR_*` constants, `let` one-per-line, `#private` vs `private`, guard clauses, `Record<string, T>`, minor cleanup. *(Module-level helpers for `_Tokenizer`/`_Renderer`/`_Hooks`, `try ... finally` state restoration, and no module-level mutable globals from `AGENTS.md` §2.2 remain blockers.)*
@@ -33,6 +35,7 @@ Use this rubric to map `AGENTS.md` standards and review findings to `Request Cha
   - Obscure edge-case fixes that add heavy state-tracking or pre-scanner complexity.
   - Performance-only PRs that add tricky code for `< ~5%` speedup (`AGENTS.md` §2.1).
   - Overlapping approved open PRs where the approaches warrant maintainer comparison.
+  - **Should-fix rating of 1–3 stars (§8)**: borderline or unfavorable tradeoffs between real-world user impact and complexity, bundle size, extension ergonomics, or speed (1–2 stars lean toward not fixing / closing unless simplified).
 
 ## 0. Inputs, Scope Triage & Safe Workspace Setup
 
@@ -55,11 +58,11 @@ Use this rubric to map `AGENTS.md` standards and review findings to `Request Cha
 
 | PR Type | Sections to Run | Sections Usually `N/A` |
 | --- | --- | --- |
-| Parser / Tokenizer / Renderer / Rules (`src/*.ts`) | All (§0–§9) | — |
-| ReDoS / Performance fix | All (§0–§9); require `test/specs/redos/` test & multi-run bench if noisy | — |
-| CLI (`bin/`, `man/marked.1.md`, `test/unit/bin.test.js`) | §0–§2, §6–§9 | §3–§5 (unless `src/` parsing/rendering also changed) |
-| Types / Public API only (`Tokens.ts`, `MarkedOptions.ts`, `test/types/`) | §0–§2, §6, §8–§9 | §3–§5, §7 (unless behavior changed) |
-| Docs / CI / Build / Chore only (`docs/`, `.github/`, `man/`) | §0–§2 (`npm run test:lint` / `npm test` as applicable), §8–§9 | §3–§7 (run §6 if `package.json` `files` changed) |
+| Parser / Tokenizer / Renderer / Rules (`src/*.ts`) | All (§0–§10) | — |
+| ReDoS / Performance fix | All (§0–§10); require `test/specs/redos/` test & multi-run bench if noisy | — |
+| CLI (`bin/`, `man/marked.1.md`, `test/unit/bin.test.js`) | §0–§2, §6–§10 | §3–§5 (unless `src/` parsing/rendering also changed) |
+| Types / Public API only (`Tokens.ts`, `MarkedOptions.ts`, `test/types/`) | §0–§2, §6, §8–§10 | §3–§5, §7 (unless behavior changed) |
+| Docs / CI / Build / Chore only (`docs/`, `.github/`, `man/`) | §0–§2 (`npm run test:lint` / `npm test` as applicable), §8–§10 | §3–§7 (run §6 if `package.json` `files` changed) |
 
 4. **Determine `<base>`**: prefer `upstream/master`, else `origin/master`, else `master` (verify with `git rev-parse --verify <base>`).
 5. **Record `<main-repo>`**: note the absolute path to the primary repo so `<main-repo>/.agents/skills/review-pr/scripts/` and `<main-repo>/node_modules` remain accessible even when reviewing older branches.
@@ -131,7 +134,8 @@ Read the PR description, linked issue(s), and full diff (`git diff <base>...HEAD
   - **CLI code style consistency**: verify all static and dynamic Node built-in imports use the `node:` protocol, errors are thrown with `new Error(...)`, prefix checks and callbacks prefer `.startsWith(...)` and arrow functions over `.indexOf(...) === 0` and anonymous `function(...)`, empty `else` branches and unnecessary `async` keywords are avoided, and pure helpers live at module scope.
 - **Readability, Style & Core Hygiene (`AGENTS.md` §2 & §4)**:
   - Check code style & maintainability against `AGENTS.md` §4.4 (non-blocking notes on `Approve`; keep module-level helpers for `_Tokenizer`/`_Renderer`/`_Hooks`, `try ... finally` state restoration, and no module-level mutable globals from `AGENTS.md` §2.2 as **blockers**).
-  - Check scope & hygiene against `AGENTS.md` §1, §2.1–§2.3, §4.3, and §4.6 (no non-spec features/core options, `Needs Discussion` for genuinely needed extension-enabling hooks/APIs or small ergonomic CLI flags, no HTML sanitization, no Node-only APIs in `src/`, no runtime/peer/optional dependencies, minimal `devDependencies` — verify any new `devDependencies` are strictly necessary for the fix/change, no manual edits to `lib/`/`man/marked.1`, no leftover `only: true`/`.only(...)`, strict TypeScript typing).
+  - Check scope & hygiene against `AGENTS.md` §1, §2.1–§2.3, §4.3, and §4.6 (no non-spec features/core options, `Needs Discussion` for genuinely needed extension-enabling hooks/APIs or small ergonomic CLI flags, no HTML sanitization, no non-spec Markdown limits, no Node-only APIs in `src/`, no runtime/peer/optional dependencies, minimal `devDependencies` — verify any new `devDependencies` are strictly necessary for the fix/change, no manual edits to `lib/`/`man/marked.1`, no leftover `only: true`/`.only(...)`, strict TypeScript typing).
+    - **No non-spec Markdown limits (`AGENTS.md` §2.3)**: reject any PR that limits Markdown syntax or nesting (such as capping the number of nested blockquotes, lists, or other nestable tokens) unless that limit is part of the CommonMark specification. CommonMark-spec limits — such as limiting link labels to at most 999 characters — are allowed.
   - **PR title / Conventional Commit check (non-blocking)**: verify the PR title follows `AGENTS.md` §4.5 (`fix:`, `feat:`, `fix!:`, `feat!:`, etc.) because CI runs `semantic-release` on `master` and derives version bumps from squash-merged titles. If the title needs updating, remind the committer to set it on Squash & Merge rather than issuing `Request Changes` solely for the title.
 
 ---
@@ -245,7 +249,27 @@ npm run test:unit
 
 ---
 
-## 8. Cleanup
+## 8. Evaluate Whether the Issue Should Be Fixed
+
+After reviewing the diff, tests, spec compliance, benchmarks, and bundle size (§1–§7), step back and evaluate whether the underlying issue the PR fixes should be fixed in `marked` core (weighing real-world user impact against fix simplicity, complexity, bundle size, extension ergonomics, speed, and `marked` policies). Assign a **0–5 star** rating using this rubric:
+
+- **5 stars (★★★★★) — Definitely should fix**: e.g., a simple fix for an issue that many users might encounter.
+- **4 stars (★★★★☆) — Should fix**: e.g., a not-so-simple fix, or a simple fix for an issue that few users will encounter.
+- **3 stars (★★★☆☆) — Maybe should fix**: e.g., a not-so-simple fix for an issue not many people might encounter, or a fix with tradeoffs (such as slowing down `marked` or adding complexity) that fixes a bug many users might encounter.
+- **2 stars (★★☆☆☆) — Maybe should not fix**: e.g., the tradeoffs are not worth it — fixes a bug few users will encounter while increasing code complexity or bundle size.
+- **1 star (★☆☆☆☆) — Probably should not fix**: e.g., very few users will encounter the issue (such as nesting 2000 lists), and the fix makes creating extensions harder or slows down `marked`.
+- **0 stars (☆☆☆☆☆) — Should not fix**: e.g., goes against a `marked` policy, such as adding a dependency, not following one of the specs, or adding a core option when it could be an extension.
+
+Explain the rating concisely in the review report (citing the specific user impact and tradeoffs observed in §1–§7) and factor it into the final verdict:
+
+- **4–5 stars**: clearly worth fixing; verdict depends on code, test, and performance quality.
+- **3 stars**: typically `Needs Discussion` so maintainers can weigh the tradeoffs.
+- **1–2 stars**: `Needs Discussion` or `Request Changes` (leaning against merging unless the fix can be simplified to eliminate the downsides).
+- **0 stars**: `Request Changes` (do not merge; violates `marked` policy).
+
+---
+
+## 9. Cleanup
 
 Unlink any `node_modules` junctions **before** removing temporary worktrees (prevents Windows junction removal quirks), then remove all temporary worktrees and verify the main repository is clean:
 
@@ -262,13 +286,14 @@ Run `npm run build:reset` in `<main-repo>` if generated `lib/` or `public/` file
 
 ---
 
-## 9. Output Structured Review Report
+## 10. Output Structured Review Report
 
 Present a concise Markdown report in chat with these sections in order, with **Summary & Verdict** at the bottom (do **not** post to GitHub unless the user explicitly asks):
 
 1. **Checklist**: table covering all checks (`Pass` / `Fail` / `Warn` / `N/A` + concise evidence):
    - No approved open (unmerged) PR already covers the same fix
    - Code review (bugs, security, Marked standards)
+   - No non-spec Markdown limits (no caps on nested blockquotes, lists, or other nestable tokens; only CommonMark-spec limits such as 999 link label characters are allowed)
    - Readability & consistency (no duplicated rules/logic or dead code, allocation-lean regex/loop idioms, guard clauses & try/finally state restoration, consistent `#private` visibility/style, module-level helpers for Tokenizer/Renderer/Hooks)
    - Browser & runtime compatibility (`supportsLookbehind` guard for lookbehinds; no Node-only APIs in `src/`)
    - All new/modified regexes are defined in `src/rules.ts`, composed with `edit()` (not string concatenation), and pass `recheck`
@@ -288,9 +313,11 @@ Present a concise Markdown report in chat with these sections in order, with **S
    - `npm run bench` parity vs `master` (default, plus `--gfm` / `--pedantic` / `--breaks` when applicable)
    - Bundled npm code size vs `master` (`lib/marked.esm.js`, `lib/marked.umd.js`, `npm pack`)
    - New/updated tests fail on `master`
+   - Issue worth fixing (§8: 0–5 star rating — `Pass` for 4–5★, `Warn` for 1–3★, `Fail` for 0★)
    - PR title follows Conventional Commits / `semantic-release` (`fix!:`, `feat!:` for breaking changes)
 2. **Code & Bug Findings**: clearly separate **Blockers** from **Non-Blocking Suggestions / Nits**, with file paths, line numbers, severity, and concrete fix suggestions (or "None"). Explicitly highlight any **Breaking Changes** (changed rule capture groups, potential extension breakage, non-breaking alternatives, and major-version impact).
 3. **Test & Spec Output Findings**: details on any duplicate tests, reference parser diffs, or `master` failure checks.
 4. **Benchmark Comparison**: table comparing `master` vs PR (`marked ms`, `commonmark ms`, `% slower than commonmark`; include GFM / `pedantic` / `breaks` rows when applicable).
 5. **Bundle Size Comparison**: table comparing `master` vs PR (`lib/marked.esm.js` minified & gzipped, `lib/marked.umd.js` minified & gzipped, and `npm pack` tarball & unpacked sizes with deltas).
-6. **Summary & Verdict**: `Approve` / `Request Changes` / `Needs Discussion`, applying the **Maintainer Merge Bar & Verdict Policy**, with a 1-3 sentence rationale (note any non-blocking nits or committer PR-title reminder on `Approve`, and call out any overlapping approved open PRs with PR `#`, URL, and approach comparison — plus unapproved overlapping PRs as context — when found).
+6. **Should-Fix Evaluation**: star rating (`0/5`–`5/5`, e.g., `★★★★☆ (4/5) — Should fix`) from §8 with a brief rationale weighing real-world user impact against fix simplicity, complexity, bundle size, extension ergonomics, speed, and `marked` policies.
+7. **Summary & Verdict**: `Approve` / `Request Changes` / `Needs Discussion`, applying the **Maintainer Merge Bar & Verdict Policy** and the §8 should-fix rating, with a 1-3 sentence rationale (note any non-blocking nits or committer PR-title reminder on `Approve`, and call out any overlapping approved open PRs with PR `#`, URL, and approach comparison — plus unapproved overlapping PRs as context — when found).

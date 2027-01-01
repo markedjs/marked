@@ -3,6 +3,36 @@ import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert';
 
 describe('Marked', () => {
+  for (const fail of [false, true]) {
+    it('keeps the outer renderer context after a nested parse ' + (fail ? 'throws' : 'returns'), () => {
+      const instance = new Marked({
+        renderer: {
+          paragraph({ tokens }) {
+            const parser = this.parser;
+            const options = this.options;
+            if (fail) {
+              assert.throws(() => instance.parseInline('**inner**', { gfm: false }), /inner render failed/);
+            } else {
+              assert.strictEqual(instance.parseInline('**inner**', { gfm: false }), '<strong>inner</strong>');
+            }
+            assert.strictEqual(this.parser, parser);
+            assert.strictEqual(this.options, options);
+            assert.strictEqual(this.options.gfm, true);
+            return '<p>' + this.parser.parseInline(tokens) + '</p>\n';
+          },
+          strong() {
+            assert.strictEqual(this.options.gfm, false);
+            if (fail) {
+              throw new Error('inner render failed');
+            }
+            return false;
+          },
+        },
+      });
+      assert.strictEqual(instance.parse('outer', { gfm: true }), '<p>outer</p>\n');
+    });
+  }
+
   describe('extension errors', () => {
     const cases = [
       { name: 'a string', value: '<hook failed>', message: '<hook failed>', escapedMessage: '&lt;hook failed&gt;' },
@@ -498,5 +528,103 @@ describe('Marked', () => {
 
     assert.strictEqual(instance.parse('# header'), 'custom heading');
     assert.strictEqual(instance.parse('ping'), '<p>PONG</p>\n');
+  });
+
+  it('should keep registered extensions additive when use() receives nullish extension options', () => {
+    const walked = [];
+    const extA = {
+      extensions: [
+        {
+          name: 'alpha',
+          level: 'inline',
+          start(src) {
+            return src.indexOf('ALPHA');
+          },
+          tokenizer(src) {
+            if (src.startsWith('ALPHA')) {
+              return { type: 'alpha', raw: 'ALPHA' };
+            }
+          },
+          renderer() {
+            return 'A_OUT';
+          },
+        },
+      ],
+    };
+    const extB = {
+      extensions: [
+        {
+          name: 'beta',
+          level: 'inline',
+          start(src) {
+            return src.indexOf('BETA');
+          },
+          tokenizer(src) {
+            if (src.startsWith('BETA')) {
+              return { type: 'beta', raw: 'BETA' };
+            }
+          },
+          renderer() {
+            return 'B_OUT';
+          },
+        },
+      ],
+    };
+
+    const separate = new Marked();
+    separate.use(extA);
+    separate.use({ extensions: null });
+    separate.use({ extensions: undefined });
+    separate.use(extB);
+
+    const chained = new Marked(extA, { extensions: null }, { extensions: undefined }, extB);
+
+    assert.strictEqual(separate.parse('ALPHA BETA'), '<p>A_OUT B_OUT</p>\n');
+    assert.strictEqual(chained.parse('ALPHA BETA'), '<p>A_OUT B_OUT</p>\n');
+
+    const withOverrides = new Marked({
+      renderer: {
+        heading() {
+          return 'custom heading';
+        },
+      },
+      tokenizer: {
+        hr(src) {
+          if (src.startsWith('===')) {
+            return { type: 'hr', raw: '===' };
+          }
+        },
+      },
+      hooks: {
+        preprocess(markdown) {
+          return markdown.replace('WORLD', 'EARTH');
+        },
+      },
+      walkTokens(token) {
+        if (token.type === 'text') {
+          walked.push(token.text);
+        }
+      },
+    });
+
+    withOverrides.use({
+      extensions: null,
+      renderer: null,
+      tokenizer: null,
+      hooks: null,
+      walkTokens: null,
+    });
+    withOverrides.use({
+      extensions: undefined,
+      renderer: undefined,
+      tokenizer: undefined,
+      hooks: undefined,
+      walkTokens: undefined,
+    });
+
+    assert.strictEqual(withOverrides.parse('# title'), 'custom heading');
+    assert.strictEqual(withOverrides.parse('==='), '<hr>\n');
+    assert.strictEqual(withOverrides.parse('WORLD'), '<p>EARTH</p>\n');
+    assert.deepStrictEqual(walked, ['title', 'EARTH']);
   });
 });

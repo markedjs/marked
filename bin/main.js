@@ -56,13 +56,13 @@ export async function main(nodeProcess) {
     });
 
     if (fallback) {
-      console.log(helpText);
+      await writeStdout(helpText);
     }
   }
 
   async function version() {
     const pkg = require('../package.json');
-    console.log(pkg.version);
+    await writeStdout(pkg.version);
   }
 
   /**
@@ -276,8 +276,15 @@ export async function main(nodeProcess) {
       }
     }
 
+    await writeStdout(html);
+  }
+
+  /**
+   * Helpers
+   */
+  function writeStdout(text) {
     const { stdout } = nodeProcess;
-    await new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       function onWriteError(err) {
         if (err.code === 'EPIPE') {
           resolve();
@@ -288,7 +295,7 @@ export async function main(nodeProcess) {
 
       // A failed write calls the callback and also emits an 'error' event.
       stdout.once('error', onWriteError);
-      stdout.write(html + '\n', (err) => {
+      stdout.write(text + '\n', (err) => {
         if (err) {
           onWriteError(err);
         } else {
@@ -299,9 +306,6 @@ export async function main(nodeProcess) {
     });
   }
 
-  /**
-   * Helpers
-   */
   function getStdin() {
     return new Promise((resolve, reject) => {
       const stdin = nodeProcess.stdin;
