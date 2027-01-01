@@ -256,6 +256,23 @@ describe('marked unit', () => {
     }
   });
 
+  describe('escaped email autolinks with custom tokenizers', () => {
+    for (const name of ['url', 'inlineText']) {
+      it(`links the full address when ${name} is overridden`, () => {
+        const marked = new Marked({ tokenizer: { [name]: () => false } });
+
+        assert.strictEqual(
+          marked.parse('Email john\\_doe@example.com or \\_john@example.com today.'),
+          '<p>Email <a href="mailto:john_doe@example.com">john_doe@example.com</a> or <a href="mailto:_john@example.com">_john@example.com</a> today.</p>\n',
+        );
+        assert.strictEqual(
+          marked.parse('(a\\.b@example.com)'),
+          '<p>(<a href="mailto:a.b@example.com">a.b@example.com</a>)</p>\n',
+        );
+      });
+    }
+  });
+
   describe('link in link text', () => {
     // the spec fixtures cover the nesting itself, but the differ they run through
     // normalizes entities, so this one needs an exact-string assertion

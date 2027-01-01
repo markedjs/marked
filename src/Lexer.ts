@@ -792,6 +792,27 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
       const c = src.charCodeAt(0);
 
+      // A bare email can start with an escape (`\_john@example.com`), which url must see first.
+      if (c === CHAR_BACKSLASH && !this.state.inLink && other.startsWithEmailEscape.test(src)) {
+        let mayStartEmail: boolean;
+        if (emailRules) {
+          const pos = sourceLength - src.length;
+          while (email && email.index + email[0].length <= pos) {
+            email = emails!.next().value;
+          }
+          mayStartEmail = !!email && email.index + email[1].length === pos;
+        } else {
+          // After a local-part character url was already tried further left, so
+          // rescanning from here would only make long escape runs slower.
+          mayStartEmail = !other.emailLocalChar.test(tokens.at(-1)?.raw.slice(-1) ?? '');
+        }
+        if (mayStartEmail && (token = tokenizer.url(src))) {
+          src = src.substring(token.raw.length);
+          tokens.push(token);
+          continue;
+        }
+      }
+
       // escape
       if ((!useDefaultInline || c === CHAR_BACKSLASH) && (token = tokenizer.escape(src))) {
         src = src.substring(token.raw.length);
