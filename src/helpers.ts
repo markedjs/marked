@@ -66,10 +66,9 @@ function splitEscapedCells(tableRow: string) {
   const cells: string[] = [];
   let start = 0;
   for (let i = tableRow.indexOf('|'); i !== -1; i = tableRow.indexOf('|', i + 1)) {
-    // An odd run of backslashes escapes the pipe.
-    let j = i;
-    while (j > start && tableRow[j - 1] === '\\') j--;
-    if ((i - j) % 2) continue;
+    // Rows are split before inline parsing, so a backslash directly before a
+    // pipe always escapes it, even when another backslash comes before that.
+    if (tableRow[i - 1] === '\\') continue;
     cells.push(tableRow.slice(start, i));
     start = i + 1;
   }
