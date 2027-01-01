@@ -1,6 +1,7 @@
 import { _Tokenizer, defaultBlockLexer, defaultBlockTokenizer, defaultInlineAnyPunctuationOutsideCode, defaultInlineAutolink, defaultInlineTag, tokenizeText } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import { other, block, inline, getEmailRules } from './rules.ts';
+import type { Rules } from './rules.ts';
 import {
   beginInlineCloserScan,
   cachedCloseableEmStrongCharsAfter,
@@ -174,6 +175,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   inlineQueue: { src: string, tokens: Token[] }[];
 
   tokenizer: _Tokenizer<ParserOutput, RendererOutput>;
+  #rules: Rules;
 
   /**
    * The token most recently appended to via #appendRaw, and whether its raw
@@ -223,7 +225,19 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         rules.inline = inline.gfm;
       }
     }
+    this.#rules = rules;
     this.tokenizer.rules = rules;
+  }
+
+  #bindTokenizer() {
+    const tokenizer = this.tokenizer;
+    // Another lexer may have selected a different grammar on this tokenizer.
+    if (tokenizer.lexer !== this) {
+      tokenizer.lexer = this;
+      tokenizer.options = this.options;
+      tokenizer.rules = this.#rules;
+    }
+    return tokenizer;
   }
 
   /**
@@ -298,8 +312,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   blockTokens(src: string, tokens?: Token[], lastParagraphClipped?: boolean): Token[];
   blockTokens(src: string, tokens?: TokensList, lastParagraphClipped?: boolean): TokensList;
   blockTokens(src: string, tokens: Token[] = [], lastParagraphClipped = false) {
-    const tokenizer = this.tokenizer;
-    tokenizer.lexer = this;
+    const tokenizer = this.#bindTokenizer();
     // list items and block quotes lex their contents with a nested call, so
     // restore the outer last token when it returns
     const outerLastToken = this.state.lastToken;
@@ -641,7 +654,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * Lexing/Compiling
    */
   inlineTokens(src: string, tokens: Token[] = []): Token[] {
-    this.tokenizer.lexer = this;
+    this.#bindTokenizer();
     // One paren scan per inline run, shared with Tokenizer.link: without a
     // ')' ahead the link regex cannot match, and skipping it avoids its
     // quadratic backtracking over unterminated-link inputs like
