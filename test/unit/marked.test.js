@@ -22,6 +22,18 @@ describe('marked unit', () => {
     });
   });
 
+  describe('percent signs in link destinations', () => {
+    it('encodes a bare % that is not part of a percent-encoded octet', () => {
+      assert.strictEqual(marked.parse('[x](https://example.com/50%_off)'), '<p><a href="https://example.com/50%25_off">x</a></p>\n');
+      assert.strictEqual(marked.parse('[x](/foo%2g)'), '<p><a href="/foo%252g">x</a></p>\n');
+    });
+
+    it('keeps existing percent-encoded octets as they are', () => {
+      assert.strictEqual(marked.parse('[x](/foo%20bar)'), '<p><a href="/foo%20bar">x</a></p>\n');
+      assert.strictEqual(marked.parse('[x](/foo%2520bar)'), '<p><a href="/foo%2520bar">x</a></p>\n');
+    });
+  });
+
   describe('rejected table paragraph continuation', () => {
     it('keeps one inline queue entry so emphasis can cross the rejected table header', () => {
       assert.strictEqual(marked.parse('*a\nb|c\n-|-|-*'), '<p><em>a\nb|c\n-|-|-</em></p>\n');

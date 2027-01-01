@@ -120,8 +120,11 @@ const _other = {
   escapeTestNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/,
   escapeReplaceNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g,
   caret,
-  percentDecode: /%25/g,
-  unchangedUrl: /^[\w\-.!~*'();/?:@&=+$,#%]*$/,
+  // Only restore %25 when it precedes two hex digits, i.e. it came from
+  // encoding the % of an already percent-encoded octet like %20. A bare %
+  // (not followed by two hex digits) must stay encoded as %25.
+  percentDecode: /%25(?=[0-9a-fA-F]{2})/g,
+  unchangedUrl: /^(?:[\w\-.!~*'();/?:@&=+$,#]|%[0-9a-fA-F]{2})*$/,
   // Custom table tokenizers can still use these rules to split table rows.
   findPipe: /\|/g,
   splitPipe: / \|/,
