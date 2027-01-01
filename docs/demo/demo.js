@@ -487,17 +487,20 @@ function checkForChanges() {
     } catch {}
     $optionsElem.classList.toggle('error', options === undefined);
 
-    const version = markedVersions[$markedVerElem.value];
-    const markdown = $markdownElem.value;
-    if (!lastInput || lastInput.version !== version || lastInput.markdown !== markdown || lastInput.optionsString !== optionsString) {
-      lastInput = { version, markdown, optionsString };
-      delayTime = 100;
-      messageWorker({
-        task: 'parse',
-        version,
-        markdown,
-        options: options ?? {},
-      }).catch(() => {});
+    // The defaults reply schedules a parse with the latest Markdown.
+    if (!activeDefaultsId) {
+      const version = markedVersions[$markedVerElem.value];
+      const markdown = $markdownElem.value;
+      if (!lastInput || lastInput.version !== version || lastInput.markdown !== markdown || lastInput.optionsString !== optionsString) {
+        lastInput = { version, markdown, optionsString };
+        delayTime = 100;
+        messageWorker({
+          task: 'parse',
+          version,
+          markdown,
+          options: options ?? {},
+        }).catch(() => {});
+      }
     }
   }
   checkChangeTimeout = window.setTimeout(checkForChanges, delayTime);

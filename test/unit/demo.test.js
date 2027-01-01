@@ -423,11 +423,18 @@ describe('demo', () => {
       const { elements, workers: [worker], poll } = await loadDemo();
       worker.reply({ parsed: 'Initial preview' });
       elements['#clear'].click();
+      const defaults = worker.request;
+      elements['#markdown'].value = 'Edited';
+      elements['#markdown'].input();
+      poll();
       assert.equal(worker.request.task, 'defaults');
 
       elements['#options'].value = '{"breaks":true}';
       elements['#options'].input();
-      worker.reply({ defaults: { breaks: false } });
+      poll();
+      assert.equal(worker.request.markdown, 'Edited');
+      assert.equal(worker.request.options.breaks, true);
+      worker.reply({ ...defaults, defaults: { breaks: false } });
       await nextTurn();
       assert.equal(elements['#options'].value, '{"breaks":true}');
       poll();
@@ -441,10 +448,18 @@ describe('demo', () => {
       worker.reply({ parsed: 'Initial preview' });
       elements['#clear'].click();
       assert.equal(worker.request.version, '../');
+      const defaults = worker.request;
+      elements['#markdown'].value = 'Edited';
+      elements['#markdown'].input();
+      poll();
+      assert.equal(worker.request.task, 'defaults');
 
       elements['#markedVersion'].value = 'commonmark';
       elements['#markedVersion'].change();
-      worker.reply({ defaults: { gfm: true } });
+      poll();
+      assert.equal(worker.request.markdown, 'Edited');
+      assert.equal(worker.request.version, 'commonmark');
+      worker.reply({ ...defaults, defaults: { gfm: true } });
       await nextTurn();
       poll();
       assert.equal(worker.request.version, 'commonmark');
@@ -452,31 +467,55 @@ describe('demo', () => {
       assert.equal(worker.request.options.gfm, false);
     });
 
-    it('updates the preview when Clear finishes loading defaults after a parse', async() => {
-      const { elements, workers: [worker], poll } = await loadDemo({
-        search: '?text=Hello&options={"gfm":false}',
-      });
-      worker.reply({ parsed: 'Initial preview' });
+    it('retries the latest edit after Clear fails to load defaults', async() => {
+      const { elements, workers, poll } = await loadDemo();
+      workers[0].reply({ parsed: 'Initial preview' });
       elements['#clear'].click();
-      const defaults = worker.request;
-      assert.equal(defaults.task, 'defaults');
-
-      elements['#markdown'].value = '- [x] Item';
+      elements['#markdown'].value = 'Retry';
       elements['#markdown'].input();
       poll();
-      assert.equal(worker.request.task, 'parse');
-      assert.equal(worker.request.options.gfm, false);
-      const oldParse = worker.request;
-      worker.reply({ parsed: 'Old preview' });
-
-      worker.reply({ id: defaults.id, task: defaults.task, defaults: { gfm: true } });
+      assert.equal(workers[0].request.task, 'defaults');
+      workers[0].onerror(new Error('Failed to load defaults'));
       await nextTurn();
+
+      elements['#markdown'].input();
       poll();
-      assert.equal(JSON.parse(elements['#options'].value).gfm, true);
-      assert.notEqual(worker.request.id, oldParse.id);
-      assert.equal(worker.request.markdown, '- [x] Item');
-      assert.equal(worker.request.options.gfm, true);
+      assert.equal(workers[1].request.task, 'parse');
+      assert.equal(workers[1].request.markdown, 'Retry');
+      workers[1].reply({ parsed: 'Recovered' });
+      assert.equal(elements['#html'].value, 'Recovered');
+      assert.ok(!elements['#preview'].classList.contains('error'));
     });
+
+    for (const gfm of [false, true]) {
+      it(`waits for Clear defaults across consecutive edits (initial gfm: ${gfm})`, async() => {
+        const requests = [];
+        const { elements, workers, poll } = await loadDemo({
+          search: '?text=Hello&version=commonmark&options=' + encodeURIComponent(JSON.stringify({ gfm }, null, ' ')),
+          onPost: worker => requests.push(worker.request.task),
+        });
+        const [worker] = workers;
+        worker.reply({ parsed: 'Initial preview' });
+        elements['#clear'].click();
+
+        for (const text of ['- [x]', '- [x] I', '- [x] Item']) {
+          elements['#markdown'].value = text;
+          elements['#markdown'].input();
+          poll();
+          assert.equal(new URLSearchParams(elements['#permalink'].href).get('text'), text);
+        }
+
+        assert.equal(workers.length, 1);
+        assert.deepEqual(requests, ['parse', 'defaults']);
+        worker.reply({ defaults: { gfm: true } });
+        poll();
+        assert.deepEqual(requests, ['parse', 'defaults', 'parse']);
+        assert.equal(worker.request.markdown, '- [x] Item');
+        assert.equal(worker.request.options.gfm, true);
+        worker.reply({ parsed: 'Latest preview' });
+        assert.equal(elements['#html'].value, 'Latest preview');
+      });
+    }
 
     it('keeps a slow request pending and renders its late reply', async() => {
       const { elements, workers, warnings, poll } = await loadDemo();
