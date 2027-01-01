@@ -32,6 +32,7 @@ const CHAR_UPPER_F = 70; // F
 const CHAR_UPPER_H = 72; // H
 const CHAR_LBRACKET = 91; // [
 const CHAR_BACKSLASH = 92; // \
+const CHAR_RBRACKET = 93; // ]
 const CHAR_UNDERSCORE = 95; // _
 const CHAR_BACKTICK = 96; // `
 const CHAR_LOWER_F = 102; // f
@@ -40,6 +41,23 @@ const CHAR_LOWER_M = 109; // m
 const CHAR_LOWER_W = 119; // w
 const CHAR_LOWER_X = 120; // x
 const CHAR_TILDE = 126; // ~
+
+function hasBlankRefLabelAt(str: string, pos: number): boolean {
+  if (str.charCodeAt(pos) !== CHAR_LBRACKET) {
+    return false;
+  }
+  let i = pos + 1;
+  while (str.charCodeAt(i) === CHAR_SPACE || str.charCodeAt(i) === CHAR_TAB) {
+    i++;
+  }
+  if (str.charCodeAt(i) === CHAR_LF) {
+    i++;
+    while (str.charCodeAt(i) === CHAR_SPACE || str.charCodeAt(i) === CHAR_TAB) {
+      i++;
+    }
+  }
+  return str.charCodeAt(i) === CHAR_RBRACKET;
+}
 
 // Snapshot the built-in block/inline rule sets and default tokenizer methods so
 // in-place rule mutations or post-import prototype patches bypass fast paths.
@@ -627,6 +645,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (match0.charAt(0) === '!' || !Object.hasOwn(this.tokens.links, normalizeLabel(match0.slice(refStart + 1, -1), this.options.pedantic))) {
         continue;
       }
+      if (refStart <= 1 && hasBlankRefLabelAt(text, match.index + match0.length)) {
+        continue;
+      }
       // a candidate holding a link is not a link either, so it does not count
       if (refStart > 1 && this.#linkInText(match0.slice(1, refStart - 1))) {
         continue;
@@ -1111,6 +1132,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           }
           const refStart = match0.lastIndexOf('[');
           if (!Object.hasOwn(this.tokens.links, normalizeLabel(match0.slice(refStart + 1, -1), this.options.pedantic))) {
+            continue;
+          }
+          if (refStart <= 1 && hasBlankRefLabelAt(str, match.index + match0.length)) {
             continue;
           }
           let replacement = '[' + 'a'.repeat(match0.length - 2) + ']';
