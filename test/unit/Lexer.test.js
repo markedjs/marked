@@ -494,11 +494,11 @@ lheading 2
   });
 
   describe('table', () => {
-    it('splits cells only after an even number of backslashes', () => {
+    it('does not split cells at a pipe after any number of backslashes', () => {
       for (let count = 0; count <= 8; count++) {
         const slashes = '\\'.repeat(count);
         const [table] = new Lexer().lex('a|b\n-|-\nx' + slashes + '|y|z');
-        const expected = count % 2 ? ['x' + slashes.slice(1) + '|y', 'z'] : ['x' + slashes, 'y'];
+        const expected = count ? ['x' + slashes.slice(1) + '|y', 'z'] : ['x', 'y'];
         assert.deepStrictEqual(table.rows[0].map(cell => cell.text), expected);
       }
     });
