@@ -2,4 +2,6 @@
 
 *<^team@example.com>*
 
+*<a^*b@example.com>*
+
 <a@example^.com>
