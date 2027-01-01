@@ -13,3 +13,21 @@ _see https://example.com/_next/a_
 *foo* https://example.com/*/a *bar*
 
 *foo http://*bar*
+
+_a www.foo_@example.com
+
+*a http://<br>https://example.com/a*b
+
+*a http://foo_bar.com/https://example.com/a*b
+
+*a http://(www.example.com/a*b
+
+*a www.foo_bar.com/(www.example.com/a*b
+
+*a \*www.example.com/a*b
+
+*a \_www.example.com/a*b
+
+*a \~www.example.com/a*b
+
+*a \(www.example.com/a*b

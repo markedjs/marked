@@ -1077,21 +1077,41 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * a closer. Delimiters that end a url are not part of it and stay unmasked.
    */
   #maskUrls(src: string, originalSrc: string): string {
-    const { urlCandidate, urlDelimiter, urlDelimiterGlobal } = this.tokenizer.rules.other;
+    const { urlStart, notBeforeProtocol, notBeforeWww, urlEnd, urlEndOrDelimiter, urlDelimiters } = this.tokenizer.rules.other;
     const { url } = this.tokenizer.rules.inline;
     let masked = '';
     let last = 0;
+    // The next delimiter or url end, and the real end of the text that may be
+    // a url. Both only move forward, to keep the scan linear.
+    let stop: RegExpExecArray | undefined;
+    let runEnd = -1;
     let match: RegExpExecArray | null;
-    urlCandidate.lastIndex = 0;
-    while ((match = urlCandidate.exec(src))) {
-      const start = match.index + (match[1] ?? match[2]).length;
-      if (!urlDelimiter.test(src.slice(start, urlCandidate.lastIndex))) continue;
-      const cap = url.exec(originalSrc.slice(start));
-      if (!cap) continue;
+    urlStart.lastIndex = 0;
+    while ((match = urlStart.exec(src))) {
+      const start = match.index;
+      // Escapes are masked in `src`, so look at the original character
+      const notBefore = match[0] === 'www.' ? notBeforeWww : notBeforeProtocol;
+      if (start > 0 && notBefore.test(originalSrc[start - 1])) continue;
+
+      if (!stop || stop.index < start) {
+        urlEndOrDelimiter.lastIndex = start;
+        stop = urlEndOrDelimiter.exec(src)!;
+      }
+      if (stop[1] !== undefined) continue;
+      if (runEnd < start) {
+        // Masks in `src` hide the whitespace and `<` that end a url
+        urlEnd.lastIndex = start;
+        runEnd = urlEnd.exec(originalSrc)!.index;
+      }
+      if (stop.index >= runEnd) continue;
+
+      // A bare email, like `www.foo_@example.com`, has no first group
+      const cap = url.exec(originalSrc.slice(start, runEnd));
+      if (!cap?.[1]) continue;
       const end = start + findAutolinkEnd(cap[0]);
-      masked += src.slice(last, start) + src.slice(start, end).replace(urlDelimiterGlobal, 'a');
+      masked += src.slice(last, start) + src.slice(start, end).replace(urlDelimiters, 'a');
       last = end;
-      urlCandidate.lastIndex = start + cap[0].length;
+      urlStart.lastIndex = Math.max(urlStart.lastIndex, start + cap[0].length);
     }
     return masked + src.slice(last);
   }
@@ -1200,8 +1220,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     }
 
     // Mask out delimiters in bare urls
-    if (this.options.gfm && !this.state.inLink && this.tokenizer.url === defaultTokenizer.url
-      && (src.includes('://') || src.includes('www.'))) {
+    if (this.options.gfm && !this.options.pedantic && !this.state.inLink && this.tokenizer.url === defaultTokenizer.url
+      && (maskedSrc.includes('://') || maskedSrc.includes('www.'))) {
       maskedSrc = this.#maskUrls(maskedSrc, src);
     }
 
