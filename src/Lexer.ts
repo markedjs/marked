@@ -7,6 +7,7 @@ import {
   cachedLastPossibleDelCloserIndex,
   cachedLastPossibleEmStrongCloserIndex,
   endInlineCloserScan,
+  findAutolinkEnd,
   findCodeCloser,
   hasPossibleTagCloser,
   normalizeLabel,
@@ -1071,6 +1072,31 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   }
 
   /**
+   * Mask the delimiters in GFM autolinks. A url takes precedence over emphasis
+   * and strikethrough, so the `*` in `*.js from https://example.com/*.js` is not
+   * a closer. Delimiters that end a url are not part of it and stay unmasked.
+   */
+  #maskUrls(src: string, originalSrc: string): string {
+    const { urlCandidate, urlDelimiter, urlDelimiterGlobal } = this.tokenizer.rules.other;
+    const { url } = this.tokenizer.rules.inline;
+    let masked = '';
+    let last = 0;
+    let match: RegExpExecArray | null;
+    urlCandidate.lastIndex = 0;
+    while ((match = urlCandidate.exec(src))) {
+      const start = match.index + (match[1] ?? match[2]).length;
+      if (!urlDelimiter.test(src.slice(start, urlCandidate.lastIndex))) continue;
+      const cap = url.exec(originalSrc.slice(start));
+      if (!cap) continue;
+      const end = start + findAutolinkEnd(cap[0]);
+      masked += src.slice(last, start) + src.slice(start, end).replace(urlDelimiterGlobal, 'a');
+      last = end;
+      urlCandidate.lastIndex = start + cap[0].length;
+    }
+    return masked + src.slice(last);
+  }
+
+  /**
    * Mask links, code, html and escapes so emStrong and del do not see their
    * delimiters inside them.
    */
@@ -1171,6 +1197,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // Mask out other blocks
     if (inlineRules.blockSkip !== defaultInlineBlockSkip || maskedSrc.includes('[') || maskedSrc.includes('`') || maskedSrc.includes('<')) {
       maskedSrc = this.#maskBlocks(maskedSrc, src, tagCloserFrame);
+    }
+
+    // Mask out delimiters in bare urls
+    if (this.options.gfm && !this.state.inLink && this.tokenizer.url === defaultTokenizer.url
+      && (src.includes('://') || src.includes('www.'))) {
+      maskedSrc = this.#maskUrls(maskedSrc, src);
     }
 
     // Mask out blocks from extensions

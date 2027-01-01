@@ -149,6 +149,11 @@ const _other = {
   nestedListMarkerSpace: /^([*+-]|\d{1,9}[.)])[ \t]+/,
   // text that might start a block other than a paragraph (or a table) once its indentation is removed
   listTextInterrupt: /^(?:[><]|#{1,6}(?:[ \t]|$)|```|~~~|(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)|(?:=+|-+)[ \t]*$|(?:[-*_][ \t]*){3,}$)|\|/,
+  // text that may be a GFM protocol or www autolink, after the character in the first or second group
+  urlCandidate: /(?:(^|[^a-zA-Z])(?:[hH][tT][tT][pP][sS]?|[fF][tT][pP]):\/\/|(^|[\s*_~(])www\.)[^\s<]*/g,
+  // a delimiter in a url, except for a `_` between letters or digits, which never opens or closes emphasis
+  urlDelimiter: /[*~]|_(?![a-zA-Z0-9])|[^a-zA-Z0-9]_/,
+  urlDelimiterGlobal: /[*_~]/g,
   // an ordered list item with text, which interrupts a paragraph only if it starts at 1
   orderedListText: /^ {0,3}\d{1,9}[.)][ \t]+[^ \t\n]/,
 };
