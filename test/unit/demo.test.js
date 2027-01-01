@@ -708,6 +708,23 @@ describe('demo', () => {
       assert.equal(html.scrollTop, 0);
     });
 
+    it('leaves Quick Reference where the reader scrolls during a slow parse', async() => {
+      const { panes, workers: [worker], edit, warn } = await loadPreview({
+        search: '?text=Hello&options={}&outputType=quickref',
+      });
+      const quickref = panes.find(pane => pane.id === 'quickref');
+      Object.assign(quickref, { clientHeight: 100, scrollHeight: 900, scrollTop: 200 });
+
+      edit('Slow edit');
+      warn();
+      assert.equal(quickref.scrollTop, 200);
+      quickref.scrollTop = 500;
+      warn();
+      assert.equal(quickref.scrollTop, 500);
+      worker.reply({ parsed: 'Updated' });
+      assert.equal(quickref.scrollTop, 500);
+    });
+
     it('discards the saved scroll position when clearing during a warning', async() => {
       const { body, elements, workers } = await startSlowEdit();
       elements['#clear'].click();
