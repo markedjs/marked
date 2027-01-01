@@ -1220,7 +1220,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   def(src: string): Tokens.Def | undefined {
-    const cap = this.rules.block.def.exec(src);
+    // A line right after a definition continues its paragraph, so any indentation is allowed
+    const indent = !this.options.pedantic && this.lexer?.state.lastToken?.type === 'def'
+      ? this.rules.other.leadingSpaceTab.exec(src)?.[0] ?? ''
+      : '';
+    const cap = this.rules.block.def.exec(indent ? src.slice(indent.length) : src);
     if (cap) {
       // outside angle brackets a link destination holds only balanced parentheses
       if (!this.rules.other.startAngleBracket.test(cap[2]) && findClosingBracket(cap[2], '()') !== -1) {
@@ -1233,7 +1237,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       return {
         type: 'def',
         tag,
-        raw: rtrim(cap[0], '\n'),
+        raw: indent + rtrim(cap[0], '\n'),
         href,
         title,
       };
