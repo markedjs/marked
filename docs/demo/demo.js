@@ -487,17 +487,20 @@ function checkForChanges() {
     } catch {}
     $optionsElem.classList.toggle('error', options === undefined);
 
-    const version = markedVersions[$markedVerElem.value];
-    const markdown = $markdownElem.value;
-    if (!lastInput || lastInput.version !== version || lastInput.markdown !== markdown || lastInput.optionsString !== optionsString) {
-      lastInput = { version, markdown, optionsString };
-      delayTime = 100;
-      messageWorker({
-        task: 'parse',
-        version,
-        markdown,
-        options: options ?? {},
-      }).catch(() => {});
+    // The defaults reply schedules a parse with the latest Markdown.
+    if (!activeDefaultsId) {
+      const version = markedVersions[$markedVerElem.value];
+      const markdown = $markdownElem.value;
+      if (!lastInput || lastInput.version !== version || lastInput.markdown !== markdown || lastInput.optionsString !== optionsString) {
+        lastInput = { version, markdown, optionsString };
+        delayTime = 100;
+        messageWorker({
+          task: 'parse',
+          version,
+          markdown,
+          options: options ?? {},
+        }).catch(() => {});
+      }
     }
   }
   checkChangeTimeout = window.setTimeout(checkForChanges, delayTime);
@@ -567,13 +570,7 @@ function showWorkerError(error) {
 
 async function messageWorker(message) {
   if (markedWorker?.working) {
-    const restartDefaults = activeDefaultsId && message.task === 'parse';
     stopWorker(new Error('Worker request superseded'));
-    if (restartDefaults) {
-      // Clear was still loading options. Its reply will parse the latest edit.
-      lastInput = undefined;
-      return setDefaultOptions();
-    }
   }
   if (!markedWorker) {
     let worker;
