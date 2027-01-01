@@ -3083,6 +3083,18 @@ paragraph
       assert.strictEqual(lexer.tokenizer.link('[<!a ](x)>'), undefined);
     });
 
+    it('skips pedantic autolink checks while masking unclosed angle brackets', (t) => {
+      const lexer = new Lexer({ pedantic: true });
+      const exec = t.mock.method(lexer.tokenizer.rules.inline.autolink, 'exec');
+      // Isolate the masking pass from normal tokenization.
+      lexer.tokenizer.autolink = () => undefined;
+      const src = '*a <one <two <three*';
+      const [em] = lexer.inlineTokens(src);
+      assert.strictEqual(em.type, 'em');
+      assert.strictEqual(em.raw, src);
+      assert.strictEqual(exec.mock.callCount(), 0);
+    });
+
     for (const rule of ['tag', 'autolink']) {
       it(`masks custom ${rule} matches without a closing angle bracket`, () => {
         const lexer = new Lexer({ gfm: false });
