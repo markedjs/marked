@@ -162,7 +162,7 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
       if (rendererExt && Object.hasOwn(rendererExt, anyToken.type) && rendererExt[anyToken.type]) {
         const ret = rendererExt[anyToken.type].call({ parser: this }, anyToken);
         if (ret !== false || !['escape', 'html', 'link', 'image', 'checkbox', 'strong', 'em', 'codespan', 'br', 'del', 'text'].includes(anyToken.type)) {
-          out += ret === false ? '' : ret ?? '';
+          out += ret === false ? '' : ('extensionText' in renderer && renderer.extensionText ? renderer.extensionText(anyToken, ret) : ret) ?? '';
           continue;
         }
       }

@@ -584,8 +584,6 @@ The tokenizer function has access to the lexer in the `this` object, which can b
 <dt><code><strong>renderer</strong>(<i>object</i> token)</code></dt>
 <dd>A function that reads a token and returns the generated HTML output string.
 
-The <code>alt</code> of an image is plain text. If the result for a custom token contains an HTML tag or comment, Marked uses the token's <code>raw</code> text there instead. Escape a literal <code>&lt;</code> as <code>&amp;lt;</code>.
-
 The renderer function has access to the parser in the `this` object, which can be used if any part of the token needs needs to be parsed further, such as any child tokens. The key functions that may be useful include:
 
 <dl>

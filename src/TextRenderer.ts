@@ -1,4 +1,4 @@
-import type { Tokens } from './Tokens.ts';
+import type { Token, Tokens } from './Tokens.ts';
 import type { _Parser } from './Parser.ts';
 
 /**
@@ -7,6 +7,8 @@ import type { _Parser } from './Parser.ts';
  */
 export class _TextRenderer<RendererOutput = string> {
   parser!: _Parser<unknown, RendererOutput>;
+  // Turns the output of an extension into text. `Renderer.image` sets it while it renders alt text.
+  extensionText?(token: Token, output: RendererOutput | undefined): RendererOutput | undefined;
   // no need for block level renderers
   strong({ text, tokens }: Tokens.Strong): RendererOutput {
     return (tokens ? this.parser.parseInline(tokens, this) : text) as RendererOutput;

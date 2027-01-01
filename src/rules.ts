@@ -50,6 +50,8 @@ const gfmTableHeader = edit(/^ *([^\n ][^\n]*)\n {0,3}(delimiter)/)
 
 const gfmTaskMarker = /\[[\t\fxX\p{Z}]\]/u;
 
+const _inlineAttribute = /\s+[a-zA-Z:_][\w.:-]*(?:\s*=\s*"[^"]*"|\s*=\s*'[^']*'|\s*=\s*[^\s"'=<>`]+)?/;
+
 const _other = {
   codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm,
   codeTrailingBlankLine: /\n[ \t]+$/,
@@ -109,8 +111,11 @@ const _other = {
   endPreScriptTag: /^<\/(pre|code|kbd|script)(\s|>)/i,
   startAngleBracket: /^</,
   endAngleBracket: />$/,
-  // Excluding `<` keeps the search linear.
-  htmlTag: /<\/?[a-z][^<>]*>|<!--/i,
+  // Not looking for the end of a comment or CDATA section, or past the next `<` for
+  // the end of a declaration or processing instruction, keeps the search linear.
+  htmlTag: edit(/<(?:!(?:--|\[CDATA\[|[a-z][^<>]*>)|\?[a-z][^<]*\?>|\/?[a-z][a-z0-9-]*(?:attribute)*\s*\/?>)/, 'i')
+    .replace('attribute', _inlineAttribute)
+    .getRegex(),
   pedanticHrefTitle: /^([^'"]*[^\s])\s+(['"])(.*)\2/,
   unicodeAlphaNumeric: /[\p{L}\p{N}\p{M}\p{Cf}]/u,
   // backtick runs and the escapes that `inline.anyPunctuationOutsideCode` masks
@@ -542,7 +547,7 @@ const tag = edit(
     + '|^<![a-zA-Z][\\s\\S]*?>' // declaration, e.g. <!DOCTYPE html>
     + '|^<!\\[CDATA\\[[\\s\\S]*?\\]\\]>') // CDATA section
   .replace('comment', _inlineComment)
-  .replace('attribute', /\s+[a-zA-Z:_][\w.:-]*(?:\s*=\s*"[^"]*"|\s*=\s*'[^']*'|\s*=\s*[^\s"'=<>`]+)?/)
+  .replace('attribute', _inlineAttribute)
   .getRegex();
 
 // One matched pair of brackets, holding no bracket of its own.
