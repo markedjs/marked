@@ -168,6 +168,24 @@ describe('Lexer', () => {
         ],
       });
     });
+
+    it('keeps the trailing blank line and stops at the first closing fence', () => {
+      const raw = '```js\nconst x = `a`;\n\n```';
+      const token = new Lexer().tokenizer.fences(raw + '\nnext');
+      assert.deepStrictEqual(token, { type: 'code', raw, text: 'const x = `a`;\n\n', lang: 'js' });
+    });
+
+    it('respects a replaced fence rule for simple backtick fences', () => {
+      const { tokenizer } = new Lexer({ gfm: false });
+      const { block } = tokenizer.rules;
+      const original = block.fences;
+      try {
+        block.fences = /^(~~~)/;
+        assert.strictEqual(tokenizer.fences('```js\nx\n```'), undefined);
+      } finally {
+        block.fences = original;
+      }
+    });
   });
 
   describe('headings', () => {
