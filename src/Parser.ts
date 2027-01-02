@@ -1,4 +1,4 @@
-import { _Renderer } from './Renderer.ts';
+import { _Renderer, imageExtensionText, inlineTypes } from './Renderer.ts';
 import { _TextRenderer } from './TextRenderer.ts';
 import { _defaults } from './defaults.ts';
 import type { MarkedToken, Token, Tokens } from './Tokens.ts';
@@ -161,8 +161,8 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
       // Run any renderer extensions
       if (rendererExt && Object.hasOwn(rendererExt, anyToken.type) && rendererExt[anyToken.type]) {
         const ret = rendererExt[anyToken.type].call({ parser: this }, anyToken);
-        if (ret !== false || !['escape', 'html', 'link', 'image', 'checkbox', 'strong', 'em', 'codespan', 'br', 'del', 'text'].includes(anyToken.type)) {
-          out += ret === false ? '' : ('extensionText' in renderer && renderer.extensionText ? renderer.extensionText(anyToken, ret) : ret) ?? '';
+        if (ret !== false || !inlineTypes.has(anyToken.type)) {
+          out += ret === false ? '' : (renderer === this.renderer ? ret : imageExtensionText(renderer, anyToken, ret)) ?? '';
           continue;
         }
       }

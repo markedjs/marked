@@ -216,6 +216,48 @@ describe('Parser', () => {
     assert.throws(() => parser.parseInline(tokens), /braces failed/);
     parser.options.extensions.renderers.braces = original;
     assert.strictEqual(text(), '<img src="tada.png">');
+    assert.strictEqual(parser.parseInline(tokens), '<img src="a.png" alt="x :tada:">');
+    assert.strictEqual(text(), '<img src="tada.png">');
+  });
+
+  it('adds no properties to parser.textRenderer when it renders an image', () => {
+    for (const options of [{}, { extensions: [imageEmoji] }]) {
+      const { defaults } = new Marked(options);
+      const parser = new Parser(defaults);
+      const keys = Object.keys(parser.textRenderer);
+      parser.parseInline(Lexer.lexInline('![:tada:](a.png)', defaults));
+      assert.deepStrictEqual(Object.keys(parser.textRenderer), keys);
+      assert.doesNotThrow(() => new Marked().use({ renderer: parser.textRenderer }));
+    }
+  });
+
+  it('does not convert a non-string extension result to check it for HTML', () => {
+    let calls = 0;
+    const result = {
+      toString() {
+        calls++;
+        return 'x';
+      },
+    };
+    assert.strictEqual(parseInline('![{x}](a.png)', braces(() => result)), '<img src="a.png" alt="x">');
+    assert.strictEqual(calls, 1);
+    assert.strictEqual(parseInline('![{x}](a.png)', braces(() => undefined)), '<img src="a.png" alt="">');
+  });
+
+  it('uses the raw text of custom tokens after a nested parse in image alt', () => {
+    let nested, inner;
+    const marked = new Marked({
+      extensions: [imageEmoji, braces(() => {
+        inner = nested.parseInline('![:in:](b.png)');
+        return 'x';
+      })],
+    });
+    for (const instance of [new Marked({ extensions: [imageEmoji] }), marked]) {
+      nested = instance;
+      inner = '';
+      assert.strictEqual(marked.parseInline('![{x} :tada:](a.png)'), '<img src="a.png" alt="x :tada:">');
+      assert.strictEqual(inner, '<img src="b.png" alt=":in:">');
+    }
   });
 
   it('does not change extensions for built-in tokens in image alt', () => {
