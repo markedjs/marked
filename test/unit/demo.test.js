@@ -9,7 +9,7 @@ const demo = await readFile(new URL('../../docs/demo/demo.js', import.meta.url),
 const demoHtml = await readFile(new URL('../../docs/demo/index.html', import.meta.url), 'utf8');
 const demoWorker = await readFile(new URL('../../docs/demo/worker.js', import.meta.url), 'utf8');
 
-async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onCreate, onPost, replaceState = () => {} } = {}) {
+async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onCreate, onPost, matchMedia, replaceState = () => {} } = {}) {
   const elements = {};
   const panes = ['preview', 'html', 'lexer', 'quickref'].map(id => ({ id, style: {} }));
   const workers = [];
@@ -75,7 +75,7 @@ async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onCr
         this.terminated = true;
       }
     },
-    window: { setTimeout(callback) { poll = callback; } },
+    window: { matchMedia, setTimeout(callback) { poll = callback; } },
     setTimeout(callback, delay) {
       warnings.add(callback);
       timeouts.push({ callback, delay, cleared: false });
@@ -588,6 +588,28 @@ describe('demo', () => {
       workers[1].reply({ parsed: '<p>Recovered</p>', lexed: '' });
       assert.equal(body.innerHTML, '<p>Recovered</p>');
     });
+  });
+
+  it('updates response time without pulsing when reduced motion is requested', async(t) => {
+    const motion = { matches: true };
+    const { elements, workers: [worker], poll } = await loadDemo({
+      search: '?text=Hello&options={}',
+      matchMedia: query => query === '(prefers-reduced-motion: reduce)' ? motion : { matches: false },
+    });
+    const timer = elements['#responseTime'];
+    const animate = t.mock.method(timer, 'animate');
+
+    worker.reply({ parsed: 'Hello', time: 12 });
+    assert.equal(timer.textContent, '12ms');
+    assert.equal(animate.mock.callCount(), 0);
+
+    motion.matches = false;
+    elements['#markdown'].value = 'Updated';
+    elements['#markdown'].input();
+    poll();
+    worker.reply({ parsed: 'Updated', time: 34 });
+    assert.equal(timer.textContent, '34ms');
+    assert.equal(animate.mock.callCount(), 1);
   });
 
   describe('files', () => {
