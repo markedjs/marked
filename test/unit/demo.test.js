@@ -844,6 +844,27 @@ describe('demo', () => {
     });
   });
 
+  it('explains invalid options from a permalink and clears the message after correction', async() => {
+    const { elements, poll } = await loadDemo({ search: '?text=Hello&options=[]' });
+    const options = elements['#options'];
+    const status = elements['#optionsStatus'];
+    assert.equal(options.ariaInvalid, 'true');
+    assert.match(status.textContent, /JSON object/);
+    assert.match(demoHtml, /<textarea id="options"[^>]*aria-describedby="optionsStatus"/);
+    assert.match(demoHtml, /id="optionsStatus" role="status"/);
+
+    options.value = '{';
+    options.input();
+    poll();
+    assert.equal(options.ariaInvalid, 'true');
+
+    options.value = '{}';
+    options.input();
+    poll();
+    assert.equal(options.ariaInvalid, 'false');
+    assert.equal(status.textContent, '');
+  });
+
   it('updates response time without pulsing when reduced motion is requested', async(t) => {
     const motion = { matches: true };
     const { elements, workers: [worker], poll } = await loadDemo({

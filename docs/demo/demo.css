@@ -140,6 +140,13 @@ header h1 {
 	overflow-y: hidden;
 }
 
+#optionsStatus:not(:empty) {
+	padding: 8px 12px;
+	font-size: 14px;
+	background-color: var(--code-bg-color);
+	color: var(--text-color);
+}
+
 #versionStatus {
 	order: 1;
 	flex-basis: 100%;

@@ -8,6 +8,7 @@ const $markdownElem = document.querySelector('#markdown');
 const $markedVerElem = document.querySelector('#markedVersion');
 const $versionStatusElem = document.querySelector('#versionStatus');
 const $optionsElem = document.querySelector('#options');
+const $optionsStatusElem = document.querySelector('#optionsStatus');
 const $outputTypeElem = document.querySelector('#outputType');
 const $inputTypeElem = document.querySelector('#inputType');
 const $responseTimeElem = document.querySelector('#responseTime');
@@ -490,7 +491,12 @@ function checkForChanges() {
         options = parsedOptions;
       }
     } catch {}
-    $optionsElem.classList.toggle('error', options === undefined);
+    const invalid = options === undefined;
+    $optionsElem.classList.toggle('error', invalid);
+    if ($optionsElem.ariaInvalid !== String(invalid)) {
+      $optionsElem.ariaInvalid = String(invalid);
+      $optionsStatusElem.textContent = invalid ? 'Options ignored. Enter a JSON object.' : '';
+    }
 
     // The defaults reply schedules a parse with the latest Markdown.
     if (!activeDefaultsId) {
