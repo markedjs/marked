@@ -697,9 +697,10 @@ const _invalidUrlDomain = /(?:[\w-]+\.){0,10}?[a-zA-Z0-9-]*_(?:[\w-]*\.[\w-]+|[\
 // single forward scan finds them for the whole run, including in breaks mode.
 function gfmText(withEmails: boolean) {
   return edit(/^(?:emailHead[^a-zA-Z0-9](?=emailProtocol)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|emailAhead[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|protocolStart(?:protocol):\/\/|wwwStart|$)|[^ ](?= {2,}\n)|[^a-zA-Z0-9](?=emailProtocol)emailTail)))/)
-    .replace('emailHead', withEmails ? /[A-Za-z0-9.+-]+(?=@)|/ : '')
-    .replace('emailAhead', withEmails ? /(?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)|/ : '')
-    .replace('emailTail', withEmails ? /|[^a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-](?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)/ : '')
+    .replace('emailHead', withEmails ? /[A-Za-z0-9.+-]+(?=@|\\[._+-])|/ : '')
+    .replace('emailAhead', withEmails ? /(?=emailLocal@)|/ : '')
+    .replace('emailTail', withEmails ? /|[^a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-](?=emailLocal@)/ : '')
+    .replace(/emailLocal/g, /(?:[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]|\\[._+-])+/)
     // GFM: a protocol autolink does not start right after a letter, which would make that letter part of
     // the scheme. Without lookbehind support, keep stopping at every `protocol://`.
     .replace('protocolStart', supportsLookbehind ? '(?<![a-zA-Z])' : '')
