@@ -136,6 +136,7 @@ function outputLink<ParserOutput = string, RendererOutput = string>(cap: string[
 }
 
 const defaultBeginningSpace = other.beginningSpace;
+const { exec: spaceExec, source: spaceSource, flags: spaceFlags } = defaultBeginningSpace;
 
 function indentCodeCompensation(raw: string, text: string, rules: Rules, canExpandTabs: boolean) {
   const matchIndentToCode = rules.other.indentCodeCompensation.exec(raw);
@@ -146,8 +147,14 @@ function indentCodeCompensation(raw: string, text: string, rules: Rules, canExpa
 
   const indent = matchIndentToCode[1].length;
 
-  // Without tabs, remove up to the fence indent in spaces at each LF boundary.
-  if (rules.other.beginningSpace === defaultBeginningSpace && indent <= 3 && !text.includes('\t')) {
+  // Extensions can change exec or recompile the same rule in place.
+  const { beginningSpace } = rules.other;
+  if (indent <= 3 && !text.includes('\t')
+    && beginningSpace === defaultBeginningSpace
+    && beginningSpace.exec === spaceExec
+    && beginningSpace.source === spaceSource
+    && beginningSpace.flags === spaceFlags) {
+    // Remove up to the fence indent in spaces at each LF boundary.
     let result = '';
     let start = 0;
     let line = 0;
