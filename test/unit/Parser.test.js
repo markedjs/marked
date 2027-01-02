@@ -1,4 +1,4 @@
-import { Lexer, Parser, Renderer, TextRenderer } from '../../lib/marked.esm.js';
+import { Lexer, Marked, Parser, Renderer, TextRenderer } from '../../lib/marked.esm.js';
 import { htmlIsEqual, firstDiff } from '@markedjs/testutils';
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
@@ -105,6 +105,176 @@ describe('Parser', () => {
     const nestedBefore = structuredClone(nestedAutolink);
     assert.strictEqual(parser.parseInline(nestedAutolink), '<img src="u" alt="&amp;amp;&amp;copy;">');
     assert.deepStrictEqual(nestedAutolink, nestedBefore);
+  });
+
+  const inlineExtension = (name, marker, rule, renderer, childTokens) => ({
+    name,
+    level: 'inline',
+    start: (src) => src.indexOf(marker),
+    tokenizer(src) {
+      const match = rule.exec(src);
+      if (match) {
+        return { type: name, raw: match[0], text: match[1], tokens: childTokens?.call(this, match[1]) };
+      }
+    },
+    renderer,
+  });
+  const emoji = (renderer) => inlineExtension('emoji', ':', /^:(\w+):/, renderer);
+  const imageEmoji = emoji(({ text }) => `<img src="${text}.png">`);
+  const braces = (renderer, childTokens) => inlineExtension('braces', '{', /^\{([^}]*)\}/, renderer, childTokens);
+  const parseInline = (markdown, ...extensions) => new Marked({ extensions }).parseInline(markdown);
+  const setup = (markdown, ...extensions) => {
+    const { defaults } = new Marked({ extensions });
+    return { parser: new Parser(defaults), tokens: Lexer.lexInline(markdown, defaults) };
+  };
+
+  it('uses the raw text of a custom token that renders HTML in image alt', () => {
+    assert.strictEqual(parseInline('![done :tada:](a.png) :tada:', imageEmoji), '<img src="a.png" alt="done :tada:"> <img src="tada.png">');
+    assert.strictEqual(parseInline('![**:tada:** [:tada:](u)](a.png)', imageEmoji), '<img src="a.png" alt=":tada: :tada:">');
+    assert.strictEqual(parseInline('![{"<&}](a.png)', braces(() => '<b></b>')), '<img src="a.png" alt="{&quot;&lt;&amp;}">');
+  });
+
+  it('recognizes HTML in an extension result in image alt', () => {
+    for (const html of ['<img alt="a < b" src="x.png">', '<input value="x < y">', '<?xml version="1.0"?>', '<!DOCTYPE html>', '<![CDATA[x]]>', '<!-- x -->', '<BR>', '<br/>', '</b>']) {
+      assert.strictEqual(parseInline('![{x}](a.png)', braces(() => html)), '<img src="a.png" alt="{x}">', html);
+    }
+  });
+
+  it('keeps an extension result without HTML in image alt', () => {
+    for (const [text, alt] of [
+      ['🎉', '🎉'],
+      ['', ''],
+      ['a <b', 'a &lt;b'],
+      ['x<a && b>y', 'x&lt;a &amp;&amp; b&gt;y'],
+      ['f(x<y, z>w)', 'f(x&lt;y, z&gt;w)'],
+      ['List<?>', 'List&lt;?&gt;'],
+      ['List<?extends T>', 'List&lt;?extends T&gt;'],
+      ['a<!b', 'a&lt;!b'],
+    ]) {
+      assert.strictEqual(parseInline('![{x}](a.png)', braces(() => text)), `<img src="a.png" alt="${alt}">`, text);
+    }
+  });
+
+  it('keeps extension results in image alt away from escape extensions and custom text renderers', () => {
+    const escape = { name: 'escape', renderer: ({ text }) => `[${text}]` };
+    assert.strictEqual(parseInline('![\\* :tada:](a.png)', imageEmoji, escape), '<img src="a.png" alt="[*] :tada:">');
+    assert.strictEqual(parseInline('![\\* :tada:](a.png)', emoji(() => '🎉'), escape), '<img src="a.png" alt="[*] 🎉">');
+
+    const { parser, tokens } = setup('![done :tada:](a.png)', emoji(() => '🎉'));
+    parser.textRenderer.text = ({ text }) => `${text.toUpperCase()}!`;
+    assert.strictEqual(parser.parseInline(tokens), '<img src="a.png" alt="DONE !🎉">');
+  });
+
+  it('uses the parser extensions for image alt with a fresh renderer', () => {
+    const { parser, tokens } = setup('![:tada:](a.png)', imageEmoji);
+    assert.strictEqual(parser.parseInline(tokens, new Renderer()), '<img src="a.png" alt=":tada:">');
+  });
+
+  it('supports extension names that are object properties in image alt', () => {
+    for (const name of ['toString', 'constructor', 'valueOf', 'hasOwnProperty', '__proto__', 'parser']) {
+      const extension = inlineExtension(name, '{', /^\{([^}]*)\}/, () => '<b>x</b>');
+      assert.strictEqual(parseInline('![a {x}](a.png)', extension), '<img src="a.png" alt="a {x}">', name);
+    }
+  });
+
+  it('handles custom tokens without a renderer or raw text in image alt', (t) => {
+    const render = (custom, options) => new Parser(options).parseInline([
+      { type: 'image', href: 'a.png', tokens: [{ type: 'text', text: 'a ' }, custom] },
+    ]);
+    t.mock.method(console, 'error', () => {});
+    assert.strictEqual(render({ type: 'custom', raw: '{x}' }, { silent: true, extensions: { renderers: { custom: undefined } } }), '<img src="a.png" alt="">');
+    assert.strictEqual(render({ type: 'custom' }, { extensions: { renderers: { custom: () => '<b>x</b>' } } }), '<img src="a.png" alt="a ">');
+  });
+
+  it('calls extensions in image alt once and only when their token is rendered', () => {
+    const rendered = [];
+    const { parser, tokens } = setup('![:a: **:b:**](a.png)', emoji(({ text }) => {
+      rendered.push(text);
+      return '<i></i>';
+    }));
+    const before = structuredClone(tokens);
+    assert.strictEqual(parser.parseInline(tokens), '<img src="a.png" alt=":a: :b:">');
+    assert.deepStrictEqual(rendered, ['a', 'b']);
+    parser.textRenderer.strong = () => 'custom';
+    assert.strictEqual(parser.parseInline(tokens), '<img src="a.png" alt=":a: custom">');
+    assert.deepStrictEqual(rendered, ['a', 'b', 'a']);
+    assert.deepStrictEqual(tokens, before);
+  });
+
+  it('uses the raw text of custom tokens only in image alt', () => {
+    const { parser, tokens } = setup('![{x} :tada:](a.png)', imageEmoji, braces(function() {
+      return this.parser.parseInline([{ type: 'image', href: 'b.png', tokens: [] }]) && 'x';
+    }));
+    const text = () => parser.parseInline(tokens[0].tokens.slice(-1), parser.textRenderer);
+    assert.strictEqual(parser.parseInline(tokens), '<img src="a.png" alt="x :tada:">');
+    assert.strictEqual(text(), '<img src="tada.png">');
+
+    const { braces: original } = parser.options.extensions.renderers;
+    parser.options.extensions.renderers.braces = () => {
+      throw new Error('braces failed');
+    };
+    assert.throws(() => parser.parseInline(tokens), /braces failed/);
+    parser.options.extensions.renderers.braces = original;
+    assert.strictEqual(text(), '<img src="tada.png">');
+    assert.strictEqual(parser.parseInline(tokens), '<img src="a.png" alt="x :tada:">');
+    assert.strictEqual(text(), '<img src="tada.png">');
+  });
+
+  it('adds no properties to parser.textRenderer when it renders an image', () => {
+    for (const options of [{}, { extensions: [imageEmoji] }]) {
+      const { defaults } = new Marked(options);
+      const parser = new Parser(defaults);
+      const keys = Object.keys(parser.textRenderer);
+      parser.parseInline(Lexer.lexInline('![:tada:](a.png)', defaults));
+      assert.deepStrictEqual(Object.keys(parser.textRenderer), keys);
+      assert.doesNotThrow(() => new Marked().use({ renderer: parser.textRenderer }));
+    }
+  });
+
+  it('does not convert a non-string extension result to check it for HTML', () => {
+    let calls = 0;
+    const result = {
+      toString() {
+        calls++;
+        return 'x';
+      },
+    };
+    assert.strictEqual(parseInline('![{x}](a.png)', braces(() => result)), '<img src="a.png" alt="x">');
+    assert.strictEqual(calls, 1);
+    assert.strictEqual(parseInline('![{x}](a.png)', braces(() => undefined)), '<img src="a.png" alt="">');
+  });
+
+  it('uses the raw text of custom tokens after a nested parse in image alt', () => {
+    let nested, inner;
+    const marked = new Marked({
+      extensions: [imageEmoji, braces(() => {
+        inner = nested.parseInline('![:in:](b.png)');
+        return 'x';
+      })],
+    });
+    for (const instance of [new Marked({ extensions: [imageEmoji] }), marked]) {
+      nested = instance;
+      inner = '';
+      assert.strictEqual(marked.parseInline('![{x} :tada:](a.png)'), '<img src="a.png" alt="x :tada:">');
+      assert.strictEqual(inner, '<img src="b.png" alt=":in:">');
+    }
+  });
+
+  it('does not change extensions for built-in tokens in image alt', () => {
+    const strong = { name: 'strong', renderer: ({ text }) => `<b>${text}</b>` };
+    assert.strictEqual(parseInline('![**a** :tada:](a.png)', imageEmoji, strong), '<img src="a.png" alt="&lt;b&gt;a&lt;/b&gt; :tada:">');
+  });
+
+  it('uses the raw text of a custom token inside another custom token in image alt', () => {
+    const wrapper = braces(
+      function({ tokens }) {
+        return this.parser.parseInline(tokens, this.parser.textRenderer);
+      },
+      function(text) {
+        return this.lexer.inlineTokens(text);
+      },
+    );
+    assert.strictEqual(parseInline('![{:tada:}](a.png)', imageEmoji, wrapper), '<img src="a.png" alt=":tada:">');
   });
 
   describe('block', () => {

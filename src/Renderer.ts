@@ -52,6 +52,33 @@ function imageTextTokens(tokens: Token[], literal = false): Token[] {
   return copy || tokens;
 }
 
+// Inline tokens with a built-in renderer. All others come from extensions.
+export const inlineTypes = new Set(['escape', 'html', 'link', 'image', 'checkbox', 'strong', 'em', 'codespan', 'br', 'del', 'text']);
+
+// The text renderers that are rendering image alt text.
+const imageTextRenderers = new WeakSet<object>();
+
+function parseImageText<ParserOutput, RendererOutput>(parser: _Parser<ParserOutput, RendererOutput>, tokens: Token[], renderer: typeof parser.textRenderer): ParserOutput {
+  // An extension in the alt text can render another image with the same text renderer.
+  if (!parser.options.extensions?.renderers || imageTextRenderers.has(renderer)) {
+    return parser.parseInline(tokens, renderer);
+  }
+  imageTextRenderers.add(renderer);
+  try {
+    return parser.parseInline(tokens, renderer);
+  } finally {
+    imageTextRenderers.delete(renderer);
+  }
+}
+
+// Image alt is plain text. Use the source of a custom token that renders as HTML.
+export function imageExtensionText<RendererOutput>(renderer: object, { type, raw }: Token, output: RendererOutput): RendererOutput {
+  return imageTextRenderers.has(renderer) && !inlineTypes.has(type)
+    && typeof output === 'string' && output.includes('<') && other.htmlTag.test(output)
+    ? raw as RendererOutput
+    : output;
+}
+
 /**
  * Renderer
  */
@@ -224,7 +251,7 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
 
   image({ href, title, text, tokens }: Tokens.Image): RendererOutput {
     if (tokens) {
-      text = this.parser.parseInline(imageTextTokens(tokens), this.parser.textRenderer) as string;
+      text = parseImageText(this.parser, imageTextTokens(tokens), this.parser.textRenderer) as string;
     }
     const cleanHref = cleanUrl(href);
     if (cleanHref === null) {
