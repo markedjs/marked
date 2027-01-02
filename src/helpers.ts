@@ -31,6 +31,17 @@ export function escapeHtmlEntities(html: string, encode?: boolean) {
  * character they name. Values that are zero, out of range, or a surrogate become the
  * replacement character.
  */
+export function decodeNumericReferenceOrAmpersand(dec?: string, hex?: string) {
+  if (dec === undefined && hex === undefined) {
+    return '&';
+  }
+  const code = dec === undefined ? Number.parseInt(hex!, 16) : Number.parseInt(dec, 10);
+  if (code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
+    return '�';
+  }
+  return String.fromCodePoint(code);
+}
+
 export function decodeNumericCharacterReferences(text: string) {
   if (!other.numericCharacterReference.test(text)) {
     return text;
@@ -38,14 +49,8 @@ export function decodeNumericCharacterReferences(text: string) {
   // A decoded character must not join its neighbours into a new reference,
   // so every `&` that is not already one is escaped here.
   return text.replace(other.numericCharacterReferenceOrAmpersand, (ref: string, dec?: string, hex?: string) => {
-    if (dec === undefined && hex === undefined) {
-      return '&amp;';
-    }
-    const code = dec === undefined ? Number.parseInt(hex!, 16) : Number.parseInt(dec, 10);
-    if (code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
-      return '�';
-    }
-    return code === 38 ? '&amp;' : String.fromCodePoint(code);
+    const ch = decodeNumericReferenceOrAmpersand(dec, hex);
+    return ch === '&' ? '&amp;' : ch;
   });
 }
 

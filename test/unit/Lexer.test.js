@@ -2304,6 +2304,16 @@ paragraph
   });
 
   describe('def', () => {
+    it('decodes numeric references once in link destinations before URL encoding', () => {
+      const md = '[file]: /a&#32;b?q=1&n=&#x32;';
+      const tokens = Lexer.lex(md);
+      assert.strictEqual(tokens[0].raw, md);
+      assert.strictEqual(tokens[0].href, '/a b?q=1&n=2');
+      assert.strictEqual(tokens.links.file.href, tokens[0].href);
+      assert.strictEqual(Lexer.lex('[file]: </a&#x20;b?x=1&amp;y=2>')[0].href, '/a b?x=1&amp;y=2');
+      assert.strictEqual(Lexer.lex(md, { pedantic: true })[0].href, '/a&#32;b?q=1&n=&#x32;');
+    });
+
     it('link', () => {
       expectTokens({
         md: '[link]: https://example.com',
@@ -2466,6 +2476,25 @@ paragraph
             },
           ],
         });
+      });
+
+      it('keeps pedantic and custom escape rules for link destinations', () => {
+        const md = '[x](/a\\q&#32;b\\!)';
+        const lexer = new Lexer({ gfm: false });
+        assert.strictEqual(lexer.inlineTokens(md)[0].href, '/a\\q b!');
+        assert.strictEqual(new Lexer({ pedantic: true }).inlineTokens(md)[0].href, '/a\\q&#32;b!');
+
+        const { inline } = lexer.tokenizer.rules;
+        const original = inline.anyPunctuation;
+        try {
+          inline.anyPunctuation = new RegExp(original);
+          assert.strictEqual(lexer.inlineTokens(md)[0].href, '/a\\q b!');
+          inline.anyPunctuation = /\\(q)/g;
+          assert.strictEqual(lexer.inlineTokens(md)[0].href, '/aq b\\!');
+          assert.strictEqual(lexer.tokenizer.def('[file]: /a\\q&#32;b')?.href, '/aq b');
+        } finally {
+          inline.anyPunctuation = original;
+        }
       });
 
       it('link title', () => {
