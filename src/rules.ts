@@ -585,7 +585,7 @@ const reflink = edit(/^!?\[(label)\]\[(ref)\]/)
   .replace('ref', _blockLabel)
   .getRegex();
 
-const nolink = edit(/^!?\[(ref)\](?:\[\])?/)
+const nolink = edit(/^!?\[(ref)\](?:\[\]|(?!\[[ \t]*(?:\n[ \t]*)?\]))/)
   .replace('ref', _blockLabel)
   .getRegex();
 
