@@ -367,6 +367,29 @@ const inlineCloserHintStacks = new WeakMap<object, InlineCloserHintFrame[]>();
 let activeCodeCloserFrames = 0;
 
 /**
+ * Start index of the last `delim` run in `src` that is preceded by something
+ * other than ASCII whitespace, or -1. Searches from the end with the native
+ * `lastIndexOf`, so text without delimiters is not read character by character.
+ */
+function findLastPossibleCloser(src: string, delim: '*' | '_' | '~'): number {
+  let i = src.lastIndexOf(delim);
+  while (i > 0) {
+    while (i > 0 && src[i - 1] === delim) {
+      i--;
+    }
+    if (i === 0) {
+      return -1;
+    }
+    const prev = src[i - 1];
+    if (prev !== ' ' && prev !== '\t' && prev !== '\n' && prev !== '\r' && prev !== '\f') {
+      return i;
+    }
+    i = src.lastIndexOf(delim, i - 1);
+  }
+  return -1;
+}
+
+/**
  * Last indexes of `*` / `_` runs that can close emphasis or strong, and of
  * a `~` run that can close strikethrough.
  *
@@ -378,33 +401,13 @@ let activeCodeCloserFrames = 0;
  * openers are still applied in the loop (#4099).
  */
 function scanLastPossibleEmStrongDelClosers(src: string): EmStrongDelCloserHintFrame {
-  const lastPossibleEmStrongCloserIndex: LastPossibleEmStrongCloserIndex = { '*': -1, _: -1 };
-  let lastPossibleDelCloserIndex = -1;
-  const len = src.length;
-  for (let i = 0; i < len; i++) {
-    const ch = src[i];
-    if (ch !== '*' && ch !== '_' && ch !== '~') {
-      continue;
-    }
-    // A leading run has no predecessor, same as one after a line break.
-    const prev = i === 0 ? '\n' : src[i - 1];
-    let j = i + 1;
-    while (j < len && src[j] === ch) {
-      j++;
-    }
-    if (prev !== ' ' && prev !== '\t' && prev !== '\n' && prev !== '\r' && prev !== '\f') {
-      if (ch === '~') {
-        lastPossibleDelCloserIndex = i;
-      } else {
-        lastPossibleEmStrongCloserIndex[ch] = i;
-      }
-    }
-    i = j - 1;
-  }
   return {
     maskedSrc: src,
-    lastPossibleEmStrongCloserIndex,
-    lastPossibleDelCloserIndex,
+    lastPossibleEmStrongCloserIndex: {
+      '*': findLastPossibleCloser(src, '*'),
+      _: findLastPossibleCloser(src, '_'),
+    },
+    lastPossibleDelCloserIndex: findLastPossibleCloser(src, '~'),
   };
 }
 
