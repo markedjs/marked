@@ -469,7 +469,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // def
-      if ((!useDefaultBlock || (pedantic ? (p === 4 || c === CHAR_LBRACKET) : (p < 4 && c === CHAR_LBRACKET))) && (token = tokenizer.def(src))) {
+      if ((!useDefaultBlock || (pedantic ? (p === 4 || c === CHAR_LBRACKET) : ((p < 4 && c === CHAR_LBRACKET) || ((p === 4 || c === CHAR_TAB) && this.state.lastToken?.type === 'def')))) && (token = tokenizer.def(src))) {
         src = src.substring(token.raw.length);
         const lastToken = tokens.at(-1);
         if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {

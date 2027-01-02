@@ -1308,6 +1308,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   def(src: string): Tokens.Def | undefined {
+    // A line right after a definition continues its paragraph, so any indentation is allowed
+    const indent = !this.options.pedantic && this.lexer?.state.lastToken?.type === 'def'
+      ? this.rules.other.leadingSpaceTab.exec(src)?.[0] ?? ''
+      : '';
+    src = src.slice(indent.length);
     let cap = this.rules.block.def.exec(src);
     let raw = cap ? rtrim(cap[0], '\n') : '';
     if (!this.options.pedantic && raw.includes('\n')) {
@@ -1334,7 +1339,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       return {
         type: 'def',
         tag,
-        raw,
+        raw: indent + raw,
         href,
         title,
       };
