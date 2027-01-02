@@ -105,6 +105,7 @@ Marked can be extended using [custom extensions](/using_pro#extensions). This is
 |:---|:-----------|:----------|
 |[ABCjs](https://www.npmjs.com/package/marked-abc)|[`marked-abc`](https://www.npmjs.com/package/marked-abc)|[ABCjs](https://www.abcjs.net/) sheet music rendering|
 |[Admonition](https://www.npmjs.com/package/marked-admonition-extension)|[`marked-admonition-extension`](https://www.npmjs.com/package/marked-admonition-extension)| Admonition extension |
+|[AI Picture Label](https://github.com/alexadams6ix/marked-ai-picture-label)|[`marked-ai-picture-label`](https://www.npmjs.com/package/marked-ai-picture-label)|Label pictures whose own file says that AI made them, like those of ChatGPT, Gemini and [Imagera](https://imagera.ai/)|
 |[Alert](https://github.com/bent10/marked-extensions/tree/main/packages/alert)|[`marked-alert`](https://www.npmjs.com/package/marked-alert)|Enables [GFM alerts](https://github.com/orgs/community/discussions/16925)|
 |[Base URL](https://github.com/markedjs/marked-base-url)|[`marked-base-url`](https://www.npmjs.com/package/marked-base-url)|Prefix relative urls with a base URL|
 |[Bidi](https://github.com/markedjs/marked-bidi)|[`marked-bidi`](https://www.npmjs.com/package/marked-bidi)|Add Bidirectional text support to the HTML|
