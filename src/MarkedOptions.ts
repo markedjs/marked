@@ -4,6 +4,7 @@ import type { _Lexer } from './Lexer.ts';
 import type { _Renderer } from './Renderer.ts';
 import type { _Tokenizer } from './Tokenizer.ts';
 import type { _Hooks } from './Hooks.ts';
+import type { Marked } from './Instance.ts';
 
 export interface TokenizerThis<ParserOutput = string, RendererOutput = string> {
   lexer: _Lexer<ParserOutput, RendererOutput>;
@@ -114,7 +115,7 @@ export interface MarkedExtension<ParserOutput = string, RendererOutput = string>
    * Each token is passed by reference so updates are persisted when passed to the parser.
    * When async is true, returned promises, including arrays of promises, are awaited before parsing.
    */
-  walkTokens?: ((token: Token) => void | Promise<void> | (void | Promise<void>)[]) | null;
+  walkTokens?: ((this: Marked<ParserOutput, RendererOutput>, token: Token) => void | Promise<void> | (void | Promise<void>)[]) | null;
 }
 
 export interface MarkedOptions<ParserOutput = string, RendererOutput = string> extends Omit<MarkedExtension<ParserOutput, RendererOutput>, 'hooks' | 'renderer' | 'tokenizer' | 'extensions'> {

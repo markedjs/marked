@@ -46,3 +46,18 @@ custom.walkTokens(custom.lexer('text'), function(token) {
   // @ts-expect-error The custom parser does not return a string.
   token.raw = this.parse(token.raw, { async: false });
 });
+
+custom.use({
+  walkTokens(token) {
+    const output: number[] = this.parser([token]);
+    token.raw = output.join('');
+    // @ts-expect-error The custom parser does not return a string.
+    token.raw = this.parser([token]);
+  },
+});
+
+marked.parse('text', {
+  walkTokens(token) {
+    this.lexer(token.raw);
+  },
+});

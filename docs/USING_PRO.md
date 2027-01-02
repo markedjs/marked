@@ -253,7 +253,7 @@ The walkTokens function gets called with every token. Child tokens are called be
 
 Returning a token or an array from `walkTokens` does not replace the current token. To insert, remove, or replace tokens before the walk, use the [`processAllTokens` hook](#hooks).
 
-When calling `instance.walkTokens(tokens, callback)` directly, use a regular function to access the `Marked` instance as `this` inside the callback. With `marked.walkTokens(tokens, callback)`, `this` is the default instance. Arrow functions keep their enclosing `this`.
+When calling `instance.walkTokens(tokens, callback)` directly, use a regular function to access the `Marked` instance as `this` inside the callback. The same applies to `walkTokens` methods registered with `use()` or passed in parse options. With `marked.walkTokens(tokens, callback)`, `this` is the default instance. Arrow functions keep their enclosing `this`.
 
 `marked.use()` can be called multiple times with different `walkTokens` functions. Each function will be called in order, starting with the function that was assigned *last*.
 
