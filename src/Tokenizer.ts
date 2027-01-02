@@ -1717,7 +1717,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         // own span, and a later closer pairs with it first: `*a**b**` must be
         // `*a<strong>b</strong>`, not `<em>a**b*</em>` (rule 11: emphasis
         // cannot end with a literal `*`). A span of the other delimiter
-        // character can remove that opener, so then keep the old pairing.
+        // character can remove that opener, so then keep the old pairing
+        // unless `innerClosed` is set (below).
         let closesMid = rLength <= midOpenTotal && canPairRuns(midOpenLength, rLength);
 
         // A left-and-right delimiter that a span opened inside this run can
@@ -1732,7 +1733,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         if (closesMid || closesInner) {
           while (otherDelimIndex < match.index && maskedSrc[otherDelimIndex] !== otherDelim) otherDelimIndex++;
           if (otherDelimIndex < match.index) {
-            closesMid = false;
+            // After a left-and-right delimiter closed an inner span, assume the
+            // opener after it is still there, so this closer takes that span,
+            // not this run (`*a **b**c d**e_f** g*`)
+            closesMid &&= innerClosed;
             closesInner = false;
           }
         }
