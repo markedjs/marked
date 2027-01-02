@@ -198,15 +198,46 @@ const lheadingAfterDefCore = /^(?!listInterrupt|fences|blockquote|heading|html)(
 const lheadingStartBlockerCore = /^(?:bull |blockCode)/;
 const lheadingInterruptCore = /^(?:[ \t]*(?:\n|$)|listInterrupt|fences|blockquote|heading|hr|html)/;
 const lheadingContInterruptCore = /\n(?:[ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html)/;
+const _blockLabel = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\\n]|\n(?![ \t]*\n))+/;
+// Bare link destinations allow balanced parentheses (CommonMark asks for at
+// least three levels of nesting) and backslash escapes, but must stop before
+// an unmatched ')' so adjacent links like `[a](b)[a](b)...` don't scan to the
+// end of the paragraph on every link.
+const _bareHrefChar = /\\[^ \t\n\x00-\x1f]|\\(?=[ \t\n])|[^ \t\n\x00-\x1f\\()]/;
+const _bareHrefParens1 = edit(/\((?:char)*\)/)
+  .replace('char', _bareHrefChar)
+  .getRegex();
+const _bareHrefParens2 = edit(/\((?:char|p1)*\)/)
+  .replace('char', _bareHrefChar)
+  .replace('p1', _bareHrefParens1)
+  .getRegex();
+const _bareHrefParens3 = edit(/\((?:char|p2)*\)/)
+  .replace('char', _bareHrefChar)
+  .replace('p2', _bareHrefParens2)
+  .getRegex();
+const _bareHref = edit(/(?!<)(?:char|p3)+/)
+  .replace('char', _bareHrefChar)
+  .replace('p3', _bareHrefParens3)
+  .getRegex();
+const linkTail = edit(/^\]\([ \t\n]*(href)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(title))?[ \t\n]*\)/)
+  .replace('href', edit(/<(?:\\.|[^\n<>\\])*>|bareHref|(?=\))/).replace('bareHref', _bareHref).getRegex())
+  // Same as the definition title: the escaped character is not the closer.
+  .replace('title', /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\)/)
+  .getRegex();
+const reflinkTail = edit(/^\]\[(ref)\]/)
+  .replace('ref', _blockLabel)
+  .getRegex();
+
 export const other = {
   ..._other,
   lheadingStartBlocker: createLheading(lheadingStartBlockerCore, headingInterrupt),
   lheadingLineInterrupt: createLheading(lheadingInterruptCore, headingInterrupt),
   lheadingContInterrupt: createLheading(lheadingContInterruptCore, headingInterrupt),
+  linkTail,
+  reflinkTail,
 };
 const _paragraph = /^([^\n]+(?:\n(?!hr|heading|lheading|blockquote|fences|list|html|table|[ \t]+\n)[^\n]+)*)/;
 const blockText = /^[^\n]+/;
-const _blockLabel = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\\n]|\n(?![ \t]*\n))+/;
 // CommonMark allows non-ASCII whitespace in bare reference destinations.
 const def = edit(/^ {0,3}\[(label)\]:[ \t]*(?:\n[ \t]*)?([^<\x00-\x20\x7f][^\x00-\x20\x7f]*|<(?:\\.|[^\n<>\\])*>)(?:(?:[ \t]+(?:\n[ \t]*)?|[ \t]*\n[ \t]*)(title))?[ \t]*(?:\n+|$)/)
   .replace('label', _blockLabel)
@@ -552,37 +583,14 @@ const _inlineLabel = edit(/(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|`+(?
   .replace('brackets', _inlineLabelBrackets)
   .getRegex();
 
-// Bare link destinations allow balanced parentheses (CommonMark asks for at
-// least three levels of nesting) and backslash escapes, but must stop before
-// an unmatched ')' so adjacent links like `[a](b)[a](b)...` don't scan to the
-// end of the paragraph on every link.
-const _bareHrefChar = /\\[^ \t\n\x00-\x1f]|\\(?=[ \t\n])|[^ \t\n\x00-\x1f\\()]/;
-const _bareHrefParens1 = edit(/\((?:char)*\)/)
-  .replace('char', _bareHrefChar)
-  .getRegex();
-const _bareHrefParens2 = edit(/\((?:char|p1)*\)/)
-  .replace('char', _bareHrefChar)
-  .replace('p1', _bareHrefParens1)
-  .getRegex();
-const _bareHrefParens3 = edit(/\((?:char|p2)*\)/)
-  .replace('char', _bareHrefChar)
-  .replace('p2', _bareHrefParens2)
-  .getRegex();
-const _bareHref = edit(/(?!<)(?:char|p3)+/)
-  .replace('char', _bareHrefChar)
-  .replace('p3', _bareHrefParens3)
+const link = edit(/^!?\[(label)tail/)
+  .replace('label', _inlineLabel)
+  .replace('tail', linkTail)
   .getRegex();
 
-const link = edit(/^!?\[(label)\]\([ \t\n]*(href)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(title))?[ \t\n]*\)/)
+const reflink = edit(/^!?\[(label)tail/)
   .replace('label', _inlineLabel)
-  .replace('href', edit(/<(?:\\.|[^\n<>\\])*>|bareHref|(?=\))/).replace('bareHref', _bareHref).getRegex())
-  // Same as the definition title: the escaped character is not the closer.
-  .replace('title', /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\)/)
-  .getRegex();
-
-const reflink = edit(/^!?\[(label)\]\[(ref)\]/)
-  .replace('label', _inlineLabel)
-  .replace('ref', _blockLabel)
+  .replace('tail', reflinkTail)
   .getRegex();
 
 const nolink = edit(/^!?\[(ref)\](?:\[\])?/)

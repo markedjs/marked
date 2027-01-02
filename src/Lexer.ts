@@ -662,9 +662,16 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // ~ to start. Skip building it for a run without one, unless a custom
     // tokenizer or an emStrongMask hook may read it.
     const hasDelimiter = src.includes('*') || src.includes('_') || src.includes('~');
-    // Only repeated openers can reuse a closer scan.
+    // Only repeated openers, or an opener preceded by `[`, can reuse a closer scan.
     const firstLt = src.indexOf('<');
-    const tagCloserFrame = firstLt !== -1 && src.indexOf('<', firstLt + 1) !== -1 ? { src, currentSrc: src } : undefined;
+    let tagCloserFrame: TagCloserHintFrame | undefined;
+    if (firstLt !== -1) {
+      const secondLt = src.indexOf('<', firstLt + 1);
+      const firstBracket = secondLt === -1 ? src.indexOf('[') : -1;
+      if (secondLt !== -1 || (firstBracket !== -1 && firstBracket < firstLt)) {
+        tagCloserFrame = { src, currentSrc: src };
+      }
+    }
     // An escape can cut a backtick run short, and only a run cut short can
     // miss its closer again after a run of the same length already did.
     const codeCloserFrame: CodeCloserHintFrame | undefined = src.includes('\\`') ? { currentSrc: src } : undefined;

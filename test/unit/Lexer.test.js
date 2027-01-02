@@ -2468,6 +2468,44 @@ paragraph
         });
       });
 
+      it('handles HTML brackets in direct tokenizer calls and respects pedantic and rule overrides', () => {
+        const linkMd = '[a <span title="]">b</span>](/1)';
+        const refMd = '[a <span title="]">b</span>][r]';
+        const links = { r: { href: '/r', title: null } };
+
+        const lexer = new Lexer({ gfm: false });
+        assert.strictEqual(lexer.tokenizer.link(linkMd)?.href, '/1');
+        assert.strictEqual(lexer.tokenizer.reflink(refMd, links)?.href, '/r');
+
+        // Pedantic mode keeps its legacy regex behavior.
+        const pedanticLexer = new Lexer({ pedantic: true });
+        assert.strictEqual(pedanticLexer.tokenizer.link(linkMd), undefined);
+        assert.strictEqual(pedanticLexer.tokenizer.reflink(refMd, links)?.type, 'text');
+
+        // Overriding inline.link / inline.reflink disables the built-in HTML fallback.
+        const { inline } = lexer.tokenizer.rules;
+        const origLink = inline.link;
+        const origReflink = inline.reflink;
+        const origTag = inline.tag;
+        try {
+          inline.link = new RegExp(origLink);
+          inline.reflink = new RegExp(origReflink);
+          assert.strictEqual(lexer.tokenizer.link(linkMd), undefined);
+          assert.strictEqual(lexer.tokenizer.reflink(refMd, links), undefined);
+
+          // Custom inline.tag rules are honored when scanning brackets.
+          inline.link = origLink;
+          inline.reflink = origReflink;
+          inline.tag = /^<custom\][^>]*>/;
+          assert.strictEqual(lexer.inlineTokens('[a <custom]>b](/1)')[0].href, '/1');
+          assert.strictEqual(lexer.inlineTokens(linkMd)[0].type, 'text');
+        } finally {
+          inline.link = origLink;
+          inline.reflink = origReflink;
+          inline.tag = origTag;
+        }
+      });
+
       it('link title', () => {
         expectInlineTokens({
           md: '[link](https://example.com "title")',
