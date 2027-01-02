@@ -358,6 +358,14 @@ describe('marked unit', () => {
       });
     }
 
+    it('should not retry a rejected XMPP address as an email when a url override falls back', () => {
+      marked.use({ tokenizer: { url() { return false; } } });
+      assert.strictEqual(
+        marked.parseInline('xmpp:john\\_doe@example.org/home-. Try jane@example.org'),
+        'xmpp:john_doe@example.org/home-. Try <a href="mailto:jane@example.org">jane@example.org</a>',
+      );
+    });
+
     it('should skip opener matching when inline overrides fall back without a possible closer', (t) => {
       const { emStrongLDelim, delLDelim } = marked.Lexer.rules.inline.gfm;
       const emphasis = t.mock.method(emStrongLDelim, 'exec');

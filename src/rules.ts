@@ -632,8 +632,9 @@ const _emailDomain = edit(/(?:char+dot)+char*[a-zA-Z0-9](?!char|dot)/)
 // part (`john\_doe@example.com`, #4466). The escape tokenizer runs before url, so
 // only escapes after the first character can reach it.
 const _extendedEmailBare = edit(/(?:[A-Za-z0-9._+-]|\\[._+-])+(@)domain/).replace('domain', _emailDomain).getRegex();
-// GitHub allows hyphens and underscores in XMPP resources. Leave trailing separators outside the link.
-const _extendedEmailProtocol = edit(/(?:mailto:email|xmpp:email(?:\/[\w@.-]*[A-Za-z0-9@.])?)/)
+// GitHub accepts internal - and _ in XMPP resources, but a trailing one
+// invalidates the address, even when followed by sentence punctuation.
+const _extendedEmailProtocol = edit(/(?:mailto:email|xmpp:email(?!\/[\w@.-]*[-_]\.*(?![\w@.-]))(?:\/[\w@.-]*[A-Za-z0-9@])?)/)
   .replace(/email/g, /(?:[A-Za-z0-9._+-]|\\[._+-])+@domain/)
   .replace(/domain/g, _emailDomain)
   .getRegex();
@@ -756,6 +757,7 @@ const gfmEmail = {
   urlStart: edit(/^(?:(?:protocol):\/\/|www\.[a-zA-Z0-9-]|(?:mailto|xmpp):)/)
     .replace('protocol', _caseInsensitiveProtocol)
     .getRegex(),
+  xmppLocal: /^xmpp:(?:[A-Za-z0-9._+-]|\\[._+-])+@/,
   text: gfmText(false),
 };
 const breaksEmail = { ...gfmEmail, text: breaksText(gfmEmail.text) };
