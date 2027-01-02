@@ -1215,6 +1215,21 @@ used extension2 walked</p>
       assert.strictEqual(typeof marked.parse('test', { async: false }), 'string');
     });
 
+    it('should wait for async extensions when the parse option is undefined', async() => {
+      marked.use({
+        async: true,
+        async walkTokens(token) {
+          if (token.type === 'text') {
+            await timeout();
+            token.text = token.text.toUpperCase();
+          }
+        },
+      });
+
+      assert.strictEqual(await marked.parse('test', { async: undefined }), '<p>TEST</p>\n');
+      assert.strictEqual(await marked.parseInline('test', { async: undefined }), 'TEST');
+    });
+
     it('should throw an error if async is set by extension', () => {
       marked.use({ async: true });
 
