@@ -179,6 +179,7 @@ if ($themeToggle) {
   });
 }
 
+const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 const systemMatcher = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 if (systemMatcher) {
   const handleSystemChange = function() {
@@ -526,6 +527,9 @@ function setResponseTime(ms) {
     suffix = 's';
   }
   $responseTimeElem.textContent = amount + suffix;
+  if (reducedMotion?.matches) {
+    return;
+  }
   $responseTimeElem.animate(
     [{ transform: 'scale(1.2)' }, { transform: 'scale(1)' }],
     200,
