@@ -206,6 +206,8 @@ const lheadingContInterruptCore = /\n(?:[ \t]*\n|listInterrupt|fences|blockquote
 // the definition. A setext underline turns the lines before it into a heading.
 const defInterruptCore = /\n(?:listInterrupt|fences|blockquote|heading|hr|html| {0,3}(?:=+|-+)[ \t]*(?:\n|$))/;
 export const other = {
+  emailLocalChar: /[A-Za-z0-9._+-]/,
+  startsWithEmailEscape: /^\\[._+-]/,
   ..._other,
   lheadingStartBlocker: createLheading(lheadingStartBlockerCore, headingInterrupt),
   lheadingLineInterrupt: createLheading(lheadingInterruptCore, headingInterrupt),
@@ -648,8 +650,8 @@ const _emailDomain = edit(/(?:char+dot)+char*[a-zA-Z0-9](?!char|dot)/)
   .replace(/dot/g, _emailDomainDot)
   .getRegex();
 // GFM: a backslash-escaped `.`, `_`, `+` or `-` stays in a bare email's local
-// part (`john\_doe@example.com`, #4466). The escape tokenizer runs before url, so
-// only escapes after the first character can reach it.
+// part (`john\_doe@example.com`, #4466). The lexer runs url before escape where an
+// address starts with one (`\_john@example.com`, #4471).
 const _extendedEmailBare = edit(/(?:[A-Za-z0-9._+-]|\\[._+-])+(@)domain/).replace('domain', _emailDomain).getRegex();
 const _extendedEmailProtocol = edit(/(?:mailto:email|xmpp:email(?:\/[A-Za-z0-9@.]+)?)/)
   .replace(/email/g, /(?:[A-Za-z0-9._+-]|\\[._+-])+@domain/)
@@ -717,8 +719,8 @@ const _invalidUrlDomain = /(?:[\w-]+\.){0,10}?[a-zA-Z0-9-]*_(?:[\w-]*\.[\w-]+|[\
 function gfmText(withEmails: boolean) {
   return edit(/^(?:emailHead[^a-zA-Z0-9](?=emailProtocol)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|emailAhead[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|protocolStart(?:protocol):\/\/|wwwStart|$)|[^ ](?= {2,}\n)|[^a-zA-Z0-9](?=emailProtocol)emailTail)))/)
     .replace('emailHead', withEmails ? /[A-Za-z0-9.+-]+(?=@)|/ : '')
-    .replace('emailAhead', withEmails ? /(?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)|/ : '')
-    .replace('emailTail', withEmails ? /|[^a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-](?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)/ : '')
+    .replace('emailAhead', withEmails ? /(?=(?:[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]|\\[._+-])+@)|/ : '')
+    .replace('emailTail', withEmails ? /|[^a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-](?=(?:[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]|\\[._+-])+@)/ : '')
     // GFM: a protocol autolink does not start right after a letter, which would make that letter part of
     // the scheme. Without lookbehind support, keep stopping at every `protocol://`.
     .replace('protocolStart', supportsLookbehind ? '(?<![a-zA-Z])' : '')
