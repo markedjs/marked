@@ -543,11 +543,14 @@ const tag = edit(
   .replace('attribute', /\s+[a-zA-Z:_][\w.:-]*(?:\s*=\s*"[^"]*"|\s*=\s*'[^']*'|\s*=\s*[^\s"'=<>`]+)?/)
   .getRegex();
 
-// One matched pair of brackets, holding no bracket of its own.
-const _inlineLabelBrackets = /\[(?:\\[\s\S]|[^\[\]\\])*\]/;
+// One matched pair of brackets, holding at most one more level of them.
+const _inlineLabelBrackets = edit(/\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]/)
+  .replace('brackets', /\[(?:\\[\s\S]|[^\[\]\\])*\]/)
+  .getRegex();
 // CommonMark lets the brackets in a link label nest to any depth, which a regex
 // cannot follow, so it stops at a fixed one. Two levels is what the spec suite
-// asks for: a third and a fourth flip no further example.
+// asks for. Three is what a function signature with nested optional arguments
+// needs in link text, as in `[listen([port[, host[, backlog]]])](#listen)`.
 const _inlineLabel = edit(/(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|`+(?!`)[^`]*?`+(?!`)|``+(?=\])|[^\[\]\\`])*?/)
   .replace('brackets', _inlineLabelBrackets)
   .getRegex();
