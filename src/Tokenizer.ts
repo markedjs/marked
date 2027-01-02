@@ -20,7 +20,7 @@ import {
   findCodeCloser,
   hasPossibleTagCloser,
 } from './helpers.ts';
-import { getParagraphRule, inline, type Rules } from './rules.ts';
+import { getParagraphRule, inline, other, type Rules } from './rules.ts';
 import type { _Lexer } from './Lexer.ts';
 import type { Links, Tokens, Token } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
@@ -135,6 +135,8 @@ function outputLink<ParserOutput = string, RendererOutput = string>(cap: string[
   };
 }
 
+const defaultBeginningSpace = other.beginningSpace;
+
 function indentCodeCompensation(raw: string, text: string, rules: Rules, canExpandTabs: boolean) {
   const matchIndentToCode = rules.other.indentCodeCompensation.exec(raw);
 
@@ -143,6 +145,23 @@ function indentCodeCompensation(raw: string, text: string, rules: Rules, canExpa
   }
 
   const indent = matchIndentToCode[1].length;
+
+  // Without tabs, remove up to the fence indent in spaces at each LF boundary.
+  if (rules.other.beginningSpace === defaultBeginningSpace && indent <= 3 && !text.includes('\t')) {
+    let result = '';
+    let start = 0;
+    let line = 0;
+    do {
+      let end = line;
+      while (end < line + indent && text[end] === ' ') end++;
+      if (end > line) {
+        result += text.slice(start, line);
+        start = end;
+      }
+      line = text.indexOf('\n', end) + 1;
+    } while (line);
+    return result + text.slice(start);
+  }
 
   return text
     .split('\n')
