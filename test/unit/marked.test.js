@@ -321,6 +321,24 @@ describe('marked unit', () => {
   });
 
   describe('use extension', () => {
+    it('should try inline extensions at an uppercase protocol inside text', () => {
+      marked.use({
+        extensions: [{
+          name: 'fileServer',
+          level: 'inline',
+          tokenizer(src) {
+            const match = /^FTP:\/\/\S+/.exec(src);
+            if (match) {
+              return { type: 'fileServer', raw: match[0] };
+            }
+          },
+          renderer: () => '<kbd>file server</kbd>',
+        }],
+      });
+
+      assert.strictEqual(marked.parseInline('Visit FTP://files.example.com today.'), 'Visit <kbd>file server</kbd> today.');
+    });
+
     for (const [method, type] of [['emStrong', 'em'], ['del', 'del']]) {
       it(`should let a custom ${method} tokenizer match delimiters without a closer`, () => {
         marked.use({
