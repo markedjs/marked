@@ -706,8 +706,8 @@ function gfmText(withEmails: boolean) {
     .replace('protocol', _caseInsensitiveProtocol)
     .replace(/emailProtocol/g, /(?:mailto|xmpp):/)
     // GFM: a www autolink starts only at the beginning of a line, after whitespace or after
-    // `*`, `_`, `~` or `(`. Without lookbehind support, keep stopping at every `www.`.
-    .replace('wwwStart', supportsLookbehind ? '(?<![^\\s*_~(])www\\.' : 'www\\.')
+    // `*`, `_`, `~`, `(` or `[`. Without lookbehind support, keep stopping at every `www.`.
+    .replace('wwwStart', supportsLookbehind ? '(?<![^\\s*_~(\\[])www\\.' : 'www\\.')
     .getRegex();
 }
 
@@ -746,6 +746,8 @@ const inlineBreaks: Record<InlineKeys, RegExp> = {
 
 // Internal companions to the public GFM rules. Only try the start of each
 // local-part run, leaving the domain available to start another address.
+const gfmEmailText = gfmText(false);
+const breaksEmailText = breaksText(gfmEmailText);
 const gfmEmail = {
   // A `\` only starts a run when it does not escape a local-part character, so
   // a long run of escapes is scanned once rather than from every backslash.
@@ -755,9 +757,9 @@ const gfmEmail = {
   urlStart: edit(/^(?:(?:protocol):\/\/|www\.[a-zA-Z0-9-]|(?:mailto|xmpp):)/)
     .replace('protocol', _caseInsensitiveProtocol)
     .getRegex(),
-  text: gfmText(false),
+  inline: { ...inlineGfm, text: gfmEmailText },
 };
-const breaksEmail = { ...gfmEmail, text: breaksText(gfmEmail.text) };
+const breaksEmail = { ...gfmEmail, inline: { ...inlineBreaks, text: breaksEmailText } };
 
 export function getEmailRules(rules: Rules['inline']) {
   if (rules.url !== inlineGfm.url) return;

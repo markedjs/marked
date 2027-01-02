@@ -464,6 +464,173 @@ function tableColumns(header: RegExpExecArray | null, rules: Rules) {
 
 const quoteEnd = new Set(['code', 'heading', 'hr', 'html', 'table']);
 
+interface LiteralDepth {
+  map: WeakMap<object, number>;
+  active: number;
+}
+
+const literalInlineText: LiteralDepth = { map: new WeakMap(), active: 0 };
+const literalParagraph: LiteralDepth = { map: new WeakMap(), active: 0 };
+
+function enterLiteral(state: LiteralDepth, key: object): void {
+  state.active++;
+  state.map.set(key, (state.map.get(key) ?? 0) + 1);
+}
+
+function exitLiteral(state: LiteralDepth, key: object): void {
+  const depth = (state.map.get(key) ?? 0) - 1;
+  if (depth > 0) {
+    state.map.set(key, depth);
+  } else {
+    state.map.delete(key);
+  }
+  state.active--;
+}
+
+function suspendLiteral(state: LiteralDepth, key: object): number {
+  if (state.active === 0) return 0;
+  const depth = state.map.get(key) ?? 0;
+  if (depth > 0) {
+    state.map.delete(key);
+    state.active -= depth;
+  }
+  return depth;
+}
+
+function resumeLiteral(state: LiteralDepth, key: object, depth: number): void {
+  if (depth > 0) {
+    state.map.set(key, (state.map.get(key) ?? 0) + depth);
+    state.active += depth;
+  }
+}
+
+export function suspendLiteralParagraph(tokenizer: object): number {
+  return suspendLiteral(literalParagraph, tokenizer);
+}
+
+export function resumeLiteralParagraph(tokenizer: object, depth: number): void {
+  resumeLiteral(literalParagraph, tokenizer, depth);
+}
+
+export function suspendLiteralInlineText(tokenizer: object): number {
+  return suspendLiteral(literalInlineText, tokenizer);
+}
+
+export function resumeLiteralInlineText(tokenizer: object, depth: number): void {
+  resumeLiteral(literalInlineText, tokenizer, depth);
+}
+
+export function tokenizeLiteralInlineText<P, R>(tokenizer: _Tokenizer<P, R>, text: string, literalInRawBlock?: boolean): Tokens.Text[] {
+  const result: Tokens.Text[] = [];
+  if (!text) {
+    return result;
+  }
+  const state = tokenizer.lexer?.state;
+  const hasRawBlockOverride = literalInRawBlock !== undefined && state !== undefined;
+  const prevInRawBlock = hasRawBlockOverride ? state.inRawBlock : false;
+  if (hasRawBlockOverride) {
+    state.inRawBlock = literalInRawBlock;
+  }
+  enterLiteral(literalInlineText, tokenizer);
+  try {
+    let remaining = text;
+    while (remaining) {
+      const token = tokenizer.inlineText(remaining);
+      if (!token || !token.raw) {
+        break;
+      }
+      remaining = remaining.slice(token.raw.length);
+      const lastToken = result.at(-1);
+      if (token.type === 'text' && lastToken?.type === 'text' && Boolean(lastToken.escaped) === Boolean(token.escaped)) {
+        lastToken.raw += token.raw;
+        lastToken.text += token.text;
+      } else {
+        result.push(token);
+      }
+    }
+  } finally {
+    exitLiteral(literalInlineText, tokenizer);
+    if (hasRawBlockOverride) {
+      state.inRawBlock = prevInRawBlock;
+    }
+  }
+  return result;
+}
+
+function callLiteralParagraph<P, R>(tokenizer: _Tokenizer<P, R>, text: string): Tokens.Paragraph | undefined {
+  enterLiteral(literalParagraph, tokenizer);
+  try {
+    return tokenizer.paragraph(text);
+  } finally {
+    exitLiteral(literalParagraph, tokenizer);
+  }
+}
+
+function discardQueuedInlineTokens(
+  inlineQueue: { src: string; tokens: Token[] }[],
+  fromIndex: number,
+  targetTokens: Token[] | undefined,
+): void {
+  if (!targetTokens) {
+    return;
+  }
+  if (inlineQueue.length === fromIndex + 1 && inlineQueue[fromIndex].tokens === targetTokens) {
+    inlineQueue.length = fromIndex;
+    return;
+  }
+  for (let q = fromIndex; q < inlineQueue.length; q++) {
+    if (inlineQueue[q].tokens === targetTokens) {
+      inlineQueue[q].src = '';
+      break;
+    }
+  }
+}
+
+function tokenizeLooseParagraph<P, R>(
+  tokenizer: _Tokenizer<P, R>,
+  itemTokens: Token[],
+  index: number,
+  token: Tokens.Text,
+  inlineQueue: { src: string; tokens: Token[] }[],
+  queueCursor: number,
+): number {
+  const { raw, text, tokens: existingTokens } = token;
+  const prevQueueLen = inlineQueue.length;
+  const paragraphToken = callLiteralParagraph(tokenizer, text);
+  if (!paragraphToken) {
+    return queueCursor;
+  }
+  if (existingTokens !== undefined) {
+    const truncated = paragraphToken.raw.length < text.length;
+    const queuedDefault = paragraphToken.text === text
+      && inlineQueue.length === prevQueueLen + 1
+      && inlineQueue[prevQueueLen].tokens === paragraphToken.tokens
+      && inlineQueue[prevQueueLen].src === text
+      && paragraphToken.tokens.length === 0;
+    if (truncated || queuedDefault) {
+      discardQueuedInlineTokens(inlineQueue, prevQueueLen, paragraphToken.tokens);
+      paragraphToken.raw = raw;
+      paragraphToken.text = text;
+      paragraphToken.tokens = existingTokens;
+    } else {
+      if (paragraphToken.raw === text && raw !== text) {
+        paragraphToken.raw = raw;
+      }
+      for (let q = queueCursor; q < prevQueueLen; q++) {
+        if (inlineQueue[q].tokens === existingTokens) {
+          inlineQueue[q].src = '';
+          queueCursor = q + 1;
+          break;
+        }
+      }
+    }
+  } else if (paragraphToken.raw === text && raw !== text) {
+    paragraphToken.raw = raw;
+  }
+  itemTokens[index] = paragraphToken;
+  return queueCursor;
+}
+
 /**
  * Tokenizer
  */
@@ -1131,10 +1298,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         }
       }
 
-      // Second pass: place task checkboxes using the final list.loose
+      // Second pass: convert loose list text tokens and place task checkboxes using the final list.loose
       for (let i = 0; i < list.items.length; i++) {
         const item = list.items[i];
         const itemToken = item.tokens[0];
+        let taskRaw: RegExpExecArray | null = null;
         if (item.task && (itemToken?.type === 'text' || itemToken?.type === 'paragraph')) {
           // Remove checkbox markdown from item tokens
           item.text = item.text.replace(other.listReplaceTask, '');
@@ -1147,41 +1315,46 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               break;
             }
           }
-
-          const taskRaw = other.listTaskCheckbox.exec(item.raw);
-          if (taskRaw) {
-            const checkboxToken: Tokens.Checkbox = {
-              type: 'checkbox',
-              raw: taskRaw[0] + ' ',
-              checked: taskRaw[0][1] === 'x' || taskRaw[0][1] === 'X',
-            };
-            item.checked = checkboxToken.checked;
-            if (list.loose) {
-              if (itemToken.tokens) {
-                itemToken.raw = checkboxToken.raw + itemToken.raw;
-                itemToken.text = checkboxToken.raw + itemToken.text;
-                itemToken.tokens.unshift(checkboxToken);
-              } else {
-                item.tokens.unshift({
-                  type: 'paragraph',
-                  raw: checkboxToken.raw,
-                  text: checkboxToken.raw,
-                  tokens: [checkboxToken],
-                });
-              }
-            } else {
-              item.tokens.unshift(checkboxToken);
-            }
-          }
+          taskRaw = other.listTaskCheckbox.exec(item.raw);
         } else if (item.task) {
           item.task = false;
         }
         if (list.loose) {
           item.loose = true;
-          for (const token of item.tokens) {
+          let queueCursor = queueStarts[i];
+          for (let k = 0; k < item.tokens.length; k++) {
+            const token = item.tokens[k];
             if (token.type === 'text') {
-              token.type = 'paragraph';
+              queueCursor = tokenizeLooseParagraph(this, item.tokens, k, token as Tokens.Text, inlineQueue, queueCursor);
             }
+          }
+        }
+        if (taskRaw) {
+          const checkboxToken: Tokens.Checkbox = {
+            type: 'checkbox',
+            raw: taskRaw[0] + ' ',
+            checked: taskRaw[0][1] === 'x' || taskRaw[0][1] === 'X',
+          };
+          item.checked = checkboxToken.checked;
+          if (list.loose) {
+            const currentItemToken = item.tokens[0] as Tokens.Text | Tokens.Paragraph;
+            if (currentItemToken.tokens) {
+              currentItemToken.raw = checkboxToken.raw + currentItemToken.raw;
+              currentItemToken.text = checkboxToken.raw + currentItemToken.text;
+              currentItemToken.tokens.unshift(checkboxToken);
+            } else {
+              const prevQueueLen = inlineQueue.length;
+              const paragraphToken = callLiteralParagraph(this, checkboxToken.raw);
+              discardQueuedInlineTokens(inlineQueue, prevQueueLen, paragraphToken?.tokens);
+              if (paragraphToken) {
+                paragraphToken.tokens = [checkboxToken];
+                item.tokens.unshift(paragraphToken);
+              } else {
+                item.tokens.unshift(checkboxToken);
+              }
+            }
+          } else {
+            item.tokens.unshift(checkboxToken);
           }
         }
       }
@@ -1321,6 +1494,14 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   paragraph(src: string): Tokens.Paragraph | undefined {
+    if (literalParagraph.active > 0 && literalParagraph.map.has(this)) {
+      return {
+        type: 'paragraph',
+        raw: src,
+        text: src,
+        tokens: this.lexer.inline(src),
+      };
+    }
     const { block, other } = this.rules;
     const rejected = this.lexer.state.rejectedTable;
     const rule = rejected && src.startsWith(rejected)
@@ -1510,7 +1691,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     }
   }
 
-  reflink(src: string, links: Links): Tokens.Link | Tokens.Image | Tokens.Text | undefined {
+  reflink(src: string, links: Links): Tokens.Link | Tokens.Image | undefined {
     const first = src.charCodeAt(0);
     if (first !== 91 && first !== 33) return; // [ or !
     let cap;
@@ -1521,21 +1702,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         return;
       }
 
-      const link = links[normalizeLabel(cap[2] || cap[1], this.options.pedantic)];
+      const key = normalizeLabel(cap[2] || cap[1], this.options.pedantic);
+      const link = Object.hasOwn(links, key) ? links[key] : undefined;
       if (!link) {
-        const text = cap[0].charAt(0);
-        return this.lexer.state.inRawBlock
-          ? {
-            type: 'text',
-            raw: text,
-            text,
-            escaped: true,
-          }
-          : {
-            type: 'text',
-            raw: text,
-            text,
-          };
+        return;
       }
       return outputLink(cap, link, cap[0], this.lexer, this.rules);
     }
@@ -1849,13 +2019,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         text,
         href,
         autolink: true,
-        tokens: [
-          {
-            type: 'text',
-            raw: text,
-            text,
-          },
-        ],
+        tokens: tokenizeLiteralInlineText(this, text, false),
       };
     }
   }
@@ -1878,19 +2042,34 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         text,
         href,
         autolink: true,
-        tokens: [
-          {
-            type: 'text',
-            raw: text,
-            text,
-          },
-        ],
+        tokens: tokenizeLiteralInlineText(this, text, false),
       };
     }
   }
 
   inlineText(src: string): Tokens.Text | undefined {
-    return tokenizeText(src, this.rules.inline.text, this.lexer.state.inRawBlock);
+    const escaped = Boolean(this.lexer?.state.inRawBlock);
+    if (literalInlineText.active > 0 && literalInlineText.map.has(this)) {
+      return src
+        ? {
+          type: 'text',
+          raw: src,
+          text: src,
+          escaped,
+        }
+        : undefined;
+    }
+    const cap = this.rules.inline.text.exec(src);
+    if (cap) {
+      return {
+        type: 'text',
+        raw: cap[0],
+        // raw HTML keeps whatever it was written with, everywhere else a numeric
+        // character reference stands for the character itself
+        text: escaped ? cap[0] : decodeNumericCharacterReferences(cap[0]),
+        escaped,
+      };
+    }
   }
 }
 
@@ -1927,18 +2106,4 @@ function hasDefaultBlocks<P, R>(tokenizer: _Tokenizer<P, R>) {
     if (tokenizer[method] !== defaultBlockTokenizer[method]) return false;
   }
   return true;
-}
-
-export function tokenizeText(src: string, rule: RegExp, escaped: boolean): Tokens.Text | undefined {
-  const cap = rule.exec(src);
-  if (cap) {
-    return {
-      type: 'text',
-      raw: cap[0],
-      // raw HTML keeps whatever it was written with, everywhere else a numeric
-      // character reference stands for the character itself
-      text: escaped ? cap[0] : decodeNumericCharacterReferences(cap[0]),
-      escaped,
-    };
-  }
 }

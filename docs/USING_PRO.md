@@ -234,7 +234,7 @@ console.log(marked.parse('$ latex code $\n\n` other code `'));
 - <code>**escape**(src: *string*): *Tokens.Escape*</code>
 - <code>**tag**(src: *string*): *Tokens.Tag*</code>
 - <code>**link**(src: *string*): *Tokens.Link | Tokens.Image*</code>
-- <code>**reflink**(src: *string*, links: *object*): *Tokens.Link | Tokens.Image | Tokens.Text*</code>
+- <code>**reflink**(src: *string*, links: *object*): *Tokens.Link | Tokens.Image*</code>
 - <code>**emStrong**(src: *string*, maskedSrc: *string*, prevChar: *string*): *Tokens.Em | Tokens.Strong*</code>
 - <code>**codespan**(src: *string*): *Tokens.Codespan*</code>
 - <code>**br**(src: *string*): *Tokens.Br*</code>
