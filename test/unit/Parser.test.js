@@ -1,4 +1,4 @@
-import { Lexer, Parser, Renderer, TextRenderer } from '../../lib/marked.esm.js';
+import { Lexer, Marked, Parser, Renderer, TextRenderer } from '../../lib/marked.esm.js';
 import { htmlIsEqual, firstDiff } from '@markedjs/testutils';
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
@@ -41,6 +41,57 @@ describe('Parser', () => {
     assert.strictEqual(parser.parseInline(tokens), '<img src="u" alt="custom &amp;amp; &amp;amp;">');
     assert.deepStrictEqual(tokens, before);
     assert.strictEqual(parser.textRenderer.codespan(tokens[0].tokens[2]), '&amp;');
+  });
+
+  it('escapes split entities without mutating image text tokens', () => {
+    const tokens = Lexer.lexInline('![Use &**copy**;](u)');
+    const before = structuredClone(tokens);
+    assert.strictEqual(new Parser().parseInline(tokens), '<img src="u" alt="Use &amp;copy;">');
+    assert.deepStrictEqual(tokens, before);
+  });
+
+  it('passes raw image text to custom text renderers', (t) => {
+    const tokens = Lexer.lexInline('![Use &**copy**;](u)');
+    const custom = ({ text }) => text === 'Use &' ? 'raw ' : text;
+    const parser = new Parser();
+    parser.textRenderer.text = custom;
+    assert.strictEqual(parser.parseInline(tokens), '<img src="u" alt="raw copy;">');
+    t.mock.method(TextRenderer.prototype, 'text', custom);
+    assert.strictEqual(new Parser().parseInline(tokens), '<img src="u" alt="raw copy;">');
+  });
+
+  it('escapes image text only when a text extension falls back', () => {
+    const md = '![Use &**copy**;](u)';
+    const marked = new Marked({
+      extensions: [{
+        name: 'text',
+        renderer({ text }) {
+          return text === 'Use &' ? 'raw ' : false;
+        },
+      }],
+    });
+    assert.strictEqual(marked.parseInline(md), '<img src="u" alt="raw copy;">');
+    const fallback = new Marked({ extensions: [{ name: 'text', renderer: () => false }] });
+    assert.strictEqual(fallback.parseInline(md), '<img src="u" alt="Use &amp;copy;">');
+  });
+
+  it('uses parser text extensions for image alt with a fresh renderer', () => {
+    const renderers = { text: ({ text }) => text === 'Use &' ? 'raw ' : false };
+    const parser = new Parser({ extensions: { renderers } });
+    const tokens = Lexer.lexInline('![Use &**copy**;](u)');
+    assert.strictEqual(parser.parseInline(tokens, new Renderer()), '<img src="u" alt="raw copy;">');
+  });
+
+  it('ignores inherited text extensions for image alt', () => {
+    const renderers = Object.create({ text: () => 'inherited' });
+    const parser = new Parser({ extensions: { renderers } });
+    assert.strictEqual(parser.parseInline(Lexer.lexInline('![Use &**copy**;](u)')), '<img src="u" alt="Use &amp;copy;">');
+  });
+
+  it('preserves legacy pedantic image text', () => {
+    const options = { pedantic: true };
+    const tokens = Lexer.lexInline('![Use &**copy**;](u)', options);
+    assert.strictEqual(new Parser(options).parseInline(tokens), '<img src="u" alt="Use &copy;">');
   });
 
   it('keeps autolink entities literal in image alt without mutating tokens or TextRenderer', () => {
