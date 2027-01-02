@@ -1920,4 +1920,12 @@ br
       assert.strictEqual(marked.parse(md), '<ul>\n<li><div>  x</div>\n<pre>\n\ty\n</pre></li>\n</ul>\n');
     });
   });
+
+  describe('list html tabs', () => {
+    it('does not add the line after an html block to its text', () => {
+      const [html] = marked.lexer('1. <pre>\n   a\n   </pre>\nb\tc\n')[0].items[0].tokens;
+      assert.strictEqual(html.type, 'html');
+      assert.strictEqual(html.text, '<pre>\na\n</pre>\n');
+    });
+  });
 });
