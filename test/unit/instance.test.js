@@ -45,6 +45,42 @@ describe('Marked', () => {
     ];
     const reportMessage = '\nPlease report this to https://github.com/markedjs/marked.';
 
+    it('should append the report message only once for a nested parse', () => {
+      const error = new Error('inner failure');
+      const inner = new Marked({
+        hooks: {
+          preprocess() {
+            throw error;
+          },
+        },
+      });
+      const outer = new Marked({
+        hooks: {
+          preprocess(src) {
+            return inner.parseInline(src);
+          },
+        },
+      });
+
+      assert.throws(() => outer.parse('hello'), err => err === error);
+      assert.strictEqual(error.message, `inner failure${reportMessage}`);
+    });
+
+    it('should not repeat the report message for a cached hook rejection', async() => {
+      const error = new Error('cached failure');
+      const cached = Promise.reject(error);
+      const parser = new Marked({
+        async: true,
+        hooks: { preprocess: () => cached },
+      });
+
+      await assert.rejects(parser.parse('one'), err => err === error);
+      const result = await parser.parseInline('two', { silent: true });
+      assert.strictEqual(result, `<p>An error occurred:</p><pre>cached failure${reportMessage}</pre>`);
+      await assert.rejects(parser.parse('three'), err => err === error);
+      assert.strictEqual(error.message, `cached failure${reportMessage}`);
+    });
+
     for (const async of [false, true]) {
       for (const method of ['parse', 'parseInline']) {
         for (const { name, value, message, escapedMessage = message, frozen } of cases) {
