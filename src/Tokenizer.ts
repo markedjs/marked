@@ -211,15 +211,17 @@ function trackFence(fence: string, line: string, { other }: Rules) {
 }
 
 // List item contents are lexed with leading tabs expanded to spaces, which
-// shrinks a tab that is fenced code content to the spaces past the item
+// shrinks a tab that is fenced code or HTML content to the spaces past the item
 // indent. The item's raw source keeps continuation lines verbatim, line for
 // line with the lexed contents (the first line holds the marker, so it is
-// never fence content), so once blockTokens has resolved which lines are
-// really fenced code (not HTML, a nested container, or paragraph text), the
-// code text can be restored from it. Only fences at the top level of the
-// item are restored: a fence inside a nested list or blockquote is lexed
+// left as lexed), so once blockTokens has resolved which lines are
+// really fenced code or HTML (not a nested container or paragraph text), the
+// text can be restored from it. Only blocks at the top level of the
+// item are restored: a block inside a nested list or blockquote is lexed
 // from the already-expanded contents, so its leading tabs stay expanded.
-function restoreFenceTabs(tokens: Token[], text: string, itemRaw: string, itemIndent: number, other: Rules['other']) {
+// Tokens from a custom fences or html tokenizer are left alone, as their text
+// is their own.
+function restoreFenceTabs(tokens: Token[], text: string, itemRaw: string, itemIndent: number, restoreFences: boolean, restoreHtml: boolean, other: Rules['other']) {
   const tabLines = itemRaw.split('\n');
   let cursor = 0;
   let cursorLine = 0;
@@ -231,7 +233,30 @@ function restoreFenceTabs(tokens: Token[], text: string, itemRaw: string, itemIn
     const lines = token.raw.split('\n');
     cursor += token.raw.length;
     cursorLine += lines.length - 1;
-    if (token.type !== 'code' || token.codeBlockStyle === 'indented') {
+    // Other custom tokenizers can return html tokens too, so check for the text that html() sets.
+    // blockTokens can add one space to raw from a blank line after the block
+    if (restoreHtml && token.type === 'html' && token.block && token.raw.trimStart()[0] === '<'
+      && (token.text === token.raw || token.text === token.raw + '\n' || token.text + ' ' === token.raw)) {
+      const textLines = token.text.split('\n');
+      // After a trailing newline comes the first line of the next token
+      const end = textLines.at(-1) ? textLines.length : textLines.length - 1;
+      let changed = false;
+      for (let i = startLine ? 0 : 1; i < end; i++) {
+        const line = tabLines[startLine + i];
+        if (line?.includes('\t') && expandIndent(line, 0, other).slice(itemIndent) === textLines[i]) {
+          const restored = dedentColumns(line, itemIndent);
+          if (restored !== textLines[i]) {
+            textLines[i] = restored;
+            changed = true;
+          }
+        }
+      }
+      if (changed) {
+        token.text = textLines.join('\n');
+      }
+      continue;
+    }
+    if (!restoreFences || token.type !== 'code' || token.codeBlockStyle === 'indented') {
       continue;
     }
     const rawLines = lines.at(-1) ? lines : lines.slice(0, -1);
@@ -745,14 +770,14 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const { lineColumn, top, ahead: outerAhead } = state as LookaheadState;
       const itemIndents: _Lexer['state']['lineColumn'][] = [];
       let endsWithBlankLine = false;
-      // Fenced code tabs can be restored from each item's raw source (see
-      // restoreFenceTabs), but never over a custom fences tokenizer or
-      // block extension, whose code text is its own. Only the item indents
-      // are recorded here; whether an item needs restoring is decided from
-      // the item itself once it is tokenized.
-      const canRestoreTabs = !this.options.pedantic
-        && this.fences === _Tokenizer.prototype.fences
-        && !this.options.extensions?.block?.length;
+      // Fenced code and HTML tabs can be restored from each item's raw source
+      // (see restoreFenceTabs), but never over a custom fences or html
+      // tokenizer or block extension, whose text is its own. Only the item
+      // indents are recorded here; whether an item needs restoring is decided
+      // from the item itself once it is tokenized.
+      const canRestoreTabs = !this.options.pedantic && !this.options.extensions?.block?.length;
+      const restoreFences = canRestoreTabs && this.fences === defaultBlockTokenizer.fences;
+      const restoreHtml = canRestoreTabs && this.html === defaultBlockTokenizer.html;
       const fenceTabIndents: number[] = [];
       // Check if current bullet point can start a new List Item
       while (src && (cap = itemRegex.exec(src)) && !block.hr.test(src)) {
@@ -1074,7 +1099,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           text: itemContents,
           tokens: [],
         });
-        if (canRestoreTabs) {
+        if (restoreFences || restoreHtml) {
           fenceTabIndents.push(indent);
         }
       }
@@ -1117,8 +1142,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         if (outerAhead) {
           return list;
         }
-        if (canRestoreTabs && item.raw.includes('\t') && item.tokens.some(t => t.type === 'code')) {
-          restoreFenceTabs(item.tokens, item.text, item.raw, fenceTabIndents[i], other);
+        if ((restoreFences || restoreHtml) && item.raw.includes('\t')
+          && item.tokens.some(t => (restoreFences && t.type === 'code') || (restoreHtml && t.type === 'html'))) {
+          restoreFenceTabs(item.tokens, item.text, item.raw, fenceTabIndents[i], restoreFences, restoreHtml, other);
         }
 
         if (!list.loose) {
