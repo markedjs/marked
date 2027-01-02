@@ -1919,6 +1919,20 @@ br
       });
       assert.strictEqual(marked.parse(md), '<ul>\n<li><div>  x</div>\n<pre>\n\ty\n</pre></li>\n</ul>\n');
     });
+
+    it('does not overwrite an html token with unchanged text from a custom fences tokenizer', () => {
+      marked.use({
+        tokenizer: {
+          fences(src) {
+            const raw = /^```\n[\s\S]*?\n```\n?/.exec(src)?.[0];
+            if (raw) {
+              return { type: 'html', raw, text: raw, block: true };
+            }
+          },
+        },
+      });
+      assert.strictEqual(marked.lexer(md)[0].items[0].tokens[0].text, '```\n  x\n```\n');
+    });
   });
 
   describe('list html tabs', () => {
@@ -1926,6 +1940,12 @@ br
       const [html] = marked.lexer('1. <pre>\n   a\n   </pre>\nb\tc\n')[0].items[0].tokens;
       assert.strictEqual(html.type, 'html');
       assert.strictEqual(html.text, '<pre>\na\n</pre>\n');
+    });
+
+    it('restores tabs before a whitespace-only line at the end of an item', () => {
+      const [html] = marked.lexer('1. <pre>\n   \ta\n   </pre>\n    \n2. b\n')[0].items[0].tokens;
+      assert.strictEqual(html.type, 'html');
+      assert.strictEqual(html.text, '<pre>\n\ta\n</pre>\n');
     });
   });
 });

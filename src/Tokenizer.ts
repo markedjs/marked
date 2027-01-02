@@ -233,20 +233,26 @@ function restoreFenceTabs(tokens: Token[], text: string, itemRaw: string, itemIn
     const lines = token.raw.split('\n');
     cursor += token.raw.length;
     cursorLine += lines.length - 1;
-    // Other custom tokenizers can return html tokens too, so check for the text that html() sets
-    if (restoreHtml && token.type === 'html' && (token.text === token.raw || token.text === token.raw + '\n')) {
+    // Other custom tokenizers can return html tokens too, so check for the text that html() sets.
+    // blockTokens can add one space to raw from a blank line after the block
+    if (restoreHtml && token.type === 'html' && token.block && token.raw.trimStart()[0] === '<'
+      && (token.text === token.raw || token.text === token.raw + '\n' || token.text + ' ' === token.raw)) {
+      const textLines = token.text.split('\n');
       // After a trailing newline comes the first line of the next token
-      const end = lines.at(-1) ? lines.length : lines.length - 1;
+      const end = textLines.at(-1) ? textLines.length : textLines.length - 1;
       let changed = false;
       for (let i = startLine ? 0 : 1; i < end; i++) {
         const line = tabLines[startLine + i];
-        if (line?.includes('\t') && expandIndent(line, 0, other).slice(itemIndent) === lines[i]) {
-          lines[i] = dedentColumns(line, itemIndent);
-          changed = true;
+        if (line?.includes('\t') && expandIndent(line, 0, other).slice(itemIndent) === textLines[i]) {
+          const restored = dedentColumns(line, itemIndent);
+          if (restored !== textLines[i]) {
+            textLines[i] = restored;
+            changed = true;
+          }
         }
       }
       if (changed) {
-        token.text = lines.join('\n') + token.text.slice(token.raw.length);
+        token.text = textLines.join('\n');
       }
       continue;
     }
