@@ -63,6 +63,10 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
    * Parse Loop
    */
   parse(tokens: Token[]): ParserOutput {
+    // Another Parser can share this renderer and replace both fields.
+    if (this.renderer.parser !== this) {
+      this.renderer.options = this.options;
+    }
     this.renderer.parser = this;
     const rendererExt = this.options.extensions?.renderers;
     let out = '';
@@ -151,6 +155,9 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
    * Parse Inline Tokens
    */
   parseInline(tokens: Token[], renderer: _Renderer<ParserOutput, RendererOutput> | _TextRenderer<RendererOutput> = this.renderer): ParserOutput {
+    if (renderer === this.renderer && renderer.parser !== this) {
+      renderer.options = this.options;
+    }
     renderer.parser = this;
     const rendererExt = this.options.extensions?.renderers;
     let out = '';
