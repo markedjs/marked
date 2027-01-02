@@ -53,17 +53,17 @@ describe('Lexer', () => {
   });
 
   describe('setext heading scans inside list items', () => {
-    for (const [name, continuation] of [
-      ['a multiline definition label', '  [foo\n  # bar]: /url\n'],
-      ['a multiline definition title', '  [foo]: /url "\n  > q"\n'],
-      ['a multiline definition label with a colon table delimiter', '  [foo\n  h\n  :---\n  ]: /url\n'],
-      ['a multiline definition title with a colon table delimiter', '  [foo]: /url "\n  h\n  :---\n  "\n'],
+    for (const [name, continuation, types] of [
+      ['a heading in a definition label', '  [foo\n  # bar]: /url\n', ['text', 'heading', 'heading']],
+      ['a block quote in a definition title', '  [foo]: /url "\n  > q"\n\n', ['paragraph', 'blockquote', 'space', 'heading']],
+      ['a table in a definition label', '  [foo\n  h\n  :---\n  ]: /url\n\n', ['paragraph', 'table', 'space', 'heading']],
+      ['a table in a definition title', '  [foo]: /url "\n  h\n  :---\n  "\n\n', ['paragraph', 'table', 'space', 'heading']],
     ]) {
-      it(`recognizes a heading after merging ${name} into text`, () => {
+      it(`recognizes a heading after ${name}`, () => {
         const [list] = Lexer.lex(`- a\n${continuation}  b\n  ===\n`);
-        const [text, heading] = list.items[0].tokens;
-        assert.strictEqual(text.type, 'text');
-        assert.strictEqual(heading.type, 'heading');
+        const { tokens } = list.items[0];
+        const heading = tokens.at(-1);
+        assert.deepEqual(tokens.map(token => token.type), types);
         assert.strictEqual(heading.depth, 1);
         assert.strictEqual(heading.text, 'b');
       });
@@ -89,6 +89,8 @@ describe('Lexer', () => {
     });
 
     for (const [name, continuation] of [
+      ['a multiline definition label', '  [foo\n  bar]: /url\n'],
+      ['a mismatched table delimiter in a definition label', '  [foo\n  h | i\n  :---\n  ]: /url\n'],
       ['a GFM indented pipe continuation in text', '  x\n      |\n'],
       ['a GFM indented pipe continuation in code', '  [foo]: /url\n      |\n'],
     ]) {

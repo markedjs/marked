@@ -179,6 +179,7 @@ if ($themeToggle) {
   });
 }
 
+const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 const systemMatcher = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 if (systemMatcher) {
   const handleSystemChange = function() {
@@ -417,6 +418,10 @@ function searchToObject() {
 }
 
 function getScrollElement() {
+  // Neither the parse result nor a warning replaces the Quick Reference.
+  if ($activeOutputElem?.id === 'quickref') {
+    return null;
+  }
   // The preview scrolls inside the iframe.
   return $activeOutputElem?.id === 'preview'
     ? $previewIframe.contentDocument?.body
@@ -487,17 +492,20 @@ function checkForChanges() {
     } catch {}
     $optionsElem.classList.toggle('error', options === undefined);
 
-    const version = markedVersions[$markedVerElem.value];
-    const markdown = $markdownElem.value;
-    if (!lastInput || lastInput.version !== version || lastInput.markdown !== markdown || lastInput.optionsString !== optionsString) {
-      lastInput = { version, markdown, optionsString };
-      delayTime = 100;
-      messageWorker({
-        task: 'parse',
-        version,
-        markdown,
-        options: options ?? {},
-      }).catch(() => {});
+    // The defaults reply schedules a parse with the latest Markdown.
+    if (!activeDefaultsId) {
+      const version = markedVersions[$markedVerElem.value];
+      const markdown = $markdownElem.value;
+      if (!lastInput || lastInput.version !== version || lastInput.markdown !== markdown || lastInput.optionsString !== optionsString) {
+        lastInput = { version, markdown, optionsString };
+        delayTime = 100;
+        messageWorker({
+          task: 'parse',
+          version,
+          markdown,
+          options: options ?? {},
+        }).catch(() => {});
+      }
     }
   }
   checkChangeTimeout = window.setTimeout(checkForChanges, delayTime);
@@ -519,6 +527,9 @@ function setResponseTime(ms) {
     suffix = 's';
   }
   $responseTimeElem.textContent = amount + suffix;
+  if (reducedMotion?.matches) {
+    return;
+  }
   $responseTimeElem.animate(
     [{ transform: 'scale(1.2)' }, { transform: 'scale(1)' }],
     200,
