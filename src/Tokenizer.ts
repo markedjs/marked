@@ -431,10 +431,10 @@ function rollbackLinks(links: Links, added: Links, tokens: Token[], start: numbe
   const discarded = new Set<string>();
   collectDefTags(tokens, index, index + 1, discarded);
   if (!discarded.size) return;
-  const kept = new Set<string>();
-  collectDefTags(tokens, start, index, kept);
+  const kept = index > start ? new Set<string>() : undefined;
+  if (kept) collectDefTags(tokens, start, index, kept);
   for (const tag of discarded) {
-    if (Object.hasOwn(added, tag) && !kept.has(tag)) delete links[tag];
+    if (Object.hasOwn(added, tag) && !kept?.has(tag)) delete links[tag];
   }
 }
 
@@ -721,7 +721,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           // A replay below may have to undo link definitions, so collect the ones
           // this chunk adds in an overlay that still reads the outer links.
           let added: Links | undefined;
-          if (!pedantic && !this.options.extensions?.block?.length && i < total && currentText.includes(']:')) {
+          if (!pedantic && i < total && currentText.includes(']:') && hasDefaultBlocks(this, true)) {
             const lexed = this.lexer.tokens;
             const outer = lexed.links;
             added = lexed.links = Object.create(outer) as Links;
@@ -740,13 +740,13 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           // incomplete definition.
           const last = tokens.length > prevTokenCount ? tokens.at(-1) : undefined;
           if (!pedantic
-            && !this.options.extensions?.block?.length
             && last
             // A complete definition can only gain a title.
             && (last.type === 'def'
               ? last.title === undefined && other.linkTitleStart.test(lines[i])
               : last.type === 'paragraph' && startsWithDefLabel(last.raw))
-            && !other.blankLine.test(chunk[chunk.length - 1])) {
+            && !other.blankLine.test(chunk[chunk.length - 1])
+            && hasDefaultBlocks(this, true)) {
             // Stop where the next chunk would, so no line is scanned twice.
             let lazyEnd = i;
             while (lazyEnd < total && !other.blockquoteStart.test(lines[lazyEnd])) {
@@ -2026,7 +2026,7 @@ export const defaultBlockTokenizer = {
 export const defaultBlockLexer: Partial<Pick<_Lexer, 'blockTokens' | 'inline'>> = {};
 
 // Custom block handling must not see text that is only lexed ahead
-function hasDefaultBlocks<P, R>(tokenizer: _Tokenizer<P, R>) {
+function hasDefaultBlocks<P, R>(tokenizer: _Tokenizer<P, R>, allowCustomDef = false) {
   const { lexer } = tokenizer;
   const extensions = lexer.options?.extensions;
   if (lexer.tokenizer !== tokenizer || extensions?.block?.length || extensions?.startBlock?.length
@@ -2034,6 +2034,7 @@ function hasDefaultBlocks<P, R>(tokenizer: _Tokenizer<P, R>) {
     return false;
   }
   for (const name in defaultBlockTokenizer) {
+    if (allowCustomDef && name === 'def') continue;
     const method = name as keyof typeof defaultBlockTokenizer;
     if (tokenizer[method] !== defaultBlockTokenizer[method]) return false;
   }
