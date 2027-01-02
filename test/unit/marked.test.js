@@ -924,6 +924,145 @@ describe('marked unit', () => {
         assert.strictEqual(marked.parse('example'), 'previous');
       });
 
+      it('should normalize plain extensions maps before registering Object.prototype names', () => {
+        const instance = new Marked();
+        instance.setOptions({
+          extensions: {
+            renderers: {
+              existing() {
+                return 'previous';
+              },
+            },
+            childTokens: {
+              existing: ['items'],
+            },
+          },
+        });
+
+        instance.use({
+          extensions: [
+            {
+              name: 'toString',
+              renderer() {
+                return false;
+              },
+            },
+            {
+              name: '__proto__',
+              renderer() {
+                return 'custom-proto';
+              },
+              childTokens: ['items'],
+            },
+            {
+              name: 'existing',
+              renderer() {
+                return false;
+              },
+            },
+          ],
+        });
+
+        assert.strictEqual(instance.parser([{ type: 'toString', raw: 'x' }]), '');
+        assert.strictEqual(instance.parser([{ type: '__proto__', raw: 'x' }]), 'custom-proto');
+        assert.strictEqual(instance.parser([{ type: 'existing', raw: 'x' }]), 'previous');
+        assert.strictEqual(Object.getPrototypeOf(instance.defaults.extensions.renderers), null);
+        assert.strictEqual(Object.getPrototypeOf(instance.defaults.extensions.childTokens), null);
+
+        const seen = [];
+        instance.walkTokens([
+          { type: '__proto__', raw: 'x', items: [{ type: 'text', raw: 'a', text: 'a' }] },
+          { type: 'existing', raw: 'y', items: [{ type: 'text', raw: 'b', text: 'b' }] },
+        ], (token) => {
+          seen.push(token.type);
+        });
+        assert.deepStrictEqual(seen, ['__proto__', 'text', 'existing', 'text']);
+      });
+
+      it('should not mutate frozen, sealed, getter, or caller extensions containers in use()', () => {
+        const frozenExt = Object.freeze({ renderers: {}, childTokens: {} });
+        const frozenInstance = new Marked();
+        frozenInstance.setOptions({ extensions: frozenExt });
+        frozenInstance.use({ extensions: [{ name: 'custom', renderer: () => 'ok' }] });
+        assert.strictEqual(frozenInstance.parser([{ type: 'custom', raw: 'x' }]), 'ok');
+        assert.strictEqual(Object.getPrototypeOf(frozenExt.renderers), Object.prototype);
+
+        const sealedExt = Object.seal({ renderers: {} });
+        const sealedInstance = new Marked();
+        sealedInstance.setOptions({ extensions: sealedExt });
+        sealedInstance.use({ extensions: [{ name: 'custom', renderer: () => 'sealed-ok' }] });
+        assert.strictEqual(sealedInstance.parser([{ type: 'custom', raw: 'x' }]), 'sealed-ok');
+
+        const getterExt = {
+          get renderers() {
+            return {};
+          },
+          childTokens: {},
+        };
+        const getterInstance = new Marked();
+        getterInstance.setOptions({ extensions: getterExt });
+        getterInstance.use({ extensions: [{ name: 'custom', renderer: () => 'getter-ok' }] });
+        assert.strictEqual(getterInstance.parser([{ type: 'custom', raw: 'x' }]), 'getter-ok');
+
+        const callerRenderers = {};
+        const callerChildTokens = {};
+        const callerExt = { renderers: callerRenderers, childTokens: callerChildTokens };
+        const failingInstance = new Marked();
+        failingInstance.setOptions({ extensions: callerExt });
+        assert.throws(() => {
+          failingInstance.use({ extensions: [{ name: '' }] });
+        }, new Error('extension name required'));
+        assert.strictEqual(callerExt.renderers, callerRenderers);
+        assert.strictEqual(callerExt.childTokens, callerChildTokens);
+        assert.strictEqual(Object.getPrototypeOf(callerExt.renderers), Object.prototype);
+        assert.strictEqual(Object.getPrototypeOf(callerExt.childTokens), Object.prototype);
+      });
+
+      it('should preserve non-enumerable own entries and lazy getters when normalizing extensions maps', () => {
+        let unusedGetterCalls = 0;
+        const renderers = {};
+        Object.defineProperty(renderers, 'existing', { value: () => 'previous' });
+        Object.defineProperty(renderers, '__proto__', { value: () => 'proto-renderer' });
+        Object.defineProperty(renderers, 'lazy', {
+          enumerable: true,
+          get() {
+            unusedGetterCalls++;
+            return () => 'lazy-ok';
+          },
+        });
+
+        const childTokens = {};
+        Object.defineProperty(childTokens, 'existing', { value: ['items'] });
+        Object.defineProperty(childTokens, '__proto__', { value: ['items'] });
+
+        const instance = new Marked();
+        instance.setOptions({ extensions: { renderers, childTokens } });
+        instance.use({
+          extensions: [{
+            name: 'toString',
+            renderer() {
+              return false;
+            },
+          }],
+        });
+
+        assert.strictEqual(unusedGetterCalls, 0);
+        assert.strictEqual(instance.parser([{ type: 'toString', raw: 'x' }]), '');
+        assert.strictEqual(instance.parser([{ type: 'existing', raw: 'x' }]), 'previous');
+        assert.strictEqual(instance.parser([{ type: '__proto__', raw: 'x' }]), 'proto-renderer');
+        assert.strictEqual(instance.parser([{ type: 'lazy', raw: 'x' }]), 'lazy-ok');
+        assert.ok(unusedGetterCalls > 0);
+
+        const seen = [];
+        instance.walkTokens([
+          { type: 'existing', raw: 'a', items: [{ type: 'text', raw: '1', text: '1' }] },
+          { type: '__proto__', raw: 'b', items: [{ type: 'text', raw: '2', text: '2' }] },
+        ], (token) => {
+          seen.push(token.type);
+        });
+        assert.deepStrictEqual(seen, ['existing', 'text', '__proto__', 'text']);
+      });
+
       for (const prop of ['constructor', 'toString', 'valueOf', 'hasOwnProperty']) {
         it(`should reject Object.prototype property '${prop}' in renderer, tokenizer, and hooks`, () => {
           assert.throws(() => {
