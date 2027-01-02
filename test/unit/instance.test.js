@@ -417,6 +417,19 @@ describe('Marked', () => {
     assert.strictEqual(marked.parse('# header'), '<h1>header</h1>\n');
   });
 
+  it('lexes with frozen options without losing the requested rules', () => {
+    const options = Object.freeze({ gfm: false });
+    const tokens = marked.lexer('~~text~~', options);
+    assert.strictEqual(marked.parser(tokens), '<p>~~text~~</p>\n');
+  });
+
+  it('parses with a renderer supplied in frozen options', () => {
+    const renderer = new Renderer();
+    renderer.strong = () => 'custom';
+    const options = Object.freeze({ renderer });
+    assert.strictEqual(marked.parser(marked.lexer('**text**'), options), '<p>custom</p>\n');
+  });
+
   it('should pass defaults to lexer and parser', () => {
     const marked1 = new Marked();
     marked1.use({
