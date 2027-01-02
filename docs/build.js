@@ -100,7 +100,7 @@ async function build(currentDir, tmpl, testResultsTable) {
         );
         content = tmpl
           .replace('<!--{{title}}-->', getTitle(parsed.name))
-          .replace('<!--{{content}}-->', mdHtml);
+          .replace('<!--{{content}}-->', () => mdHtml);
         parsed.ext = '.html';
         parsed.name = parsed.name.toLowerCase();
         delete parsed.base;
