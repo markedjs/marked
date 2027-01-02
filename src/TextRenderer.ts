@@ -9,11 +9,11 @@ export class _TextRenderer<RendererOutput = string> {
   parser!: _Parser<unknown, RendererOutput>;
   // no need for block level renderers
   strong({ text, tokens }: Tokens.Strong): RendererOutput {
-    return (tokens ? this.parser.parseInline(tokens, this) : text) as RendererOutput;
+    return (tokens && this.parser ? this.parser.parseInline(tokens, this) : text) as RendererOutput;
   }
 
   em({ text, tokens }: Tokens.Em): RendererOutput {
-    return (tokens ? this.parser.parseInline(tokens, this) : text) as RendererOutput;
+    return (tokens && this.parser ? this.parser.parseInline(tokens, this) : text) as RendererOutput;
   }
 
   codespan({ text }: Tokens.Codespan): RendererOutput {
@@ -21,7 +21,7 @@ export class _TextRenderer<RendererOutput = string> {
   }
 
   del({ text, tokens }: Tokens.Del): RendererOutput {
-    return (tokens ? this.parser.parseInline(tokens, this) : text) as RendererOutput;
+    return (tokens && this.parser ? this.parser.parseInline(tokens, this) : text) as RendererOutput;
   }
 
   html({ text }: Tokens.HTML | Tokens.Tag): RendererOutput {
@@ -33,11 +33,11 @@ export class _TextRenderer<RendererOutput = string> {
   }
 
   link({ text, tokens }: Tokens.Link): RendererOutput {
-    return (tokens ? this.parser.parseInline(tokens, this) : text) as RendererOutput;
+    return (tokens && this.parser ? this.parser.parseInline(tokens, this) : text) as RendererOutput;
   }
 
   image({ text, tokens }: Tokens.Image): RendererOutput {
-    return (tokens ? this.parser.parseInline(tokens, this) : text) as RendererOutput;
+    return (tokens && this.parser ? this.parser.parseInline(tokens, this) : text) as RendererOutput;
   }
 
   br(): RendererOutput {

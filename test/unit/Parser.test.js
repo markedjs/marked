@@ -17,6 +17,21 @@ describe('Parser', () => {
     assert.strictEqual(renderer.text({ type: 'escape', raw: '\\&', text: '&' }), '&');
   });
 
+  it('falls back to text when standalone TextRenderer methods receive tokens without a parser', () => {
+    const renderer = new TextRenderer();
+    const [strong] = Lexer.lexInline('**bold**');
+    const [em] = Lexer.lexInline('*italic*');
+    const [del] = Lexer.lexInline('~~deleted~~');
+    const [link] = Lexer.lexInline('[label](https://example.com)');
+    const [image] = Lexer.lexInline('![alt](image.png)');
+
+    assert.strictEqual(renderer.strong(strong), 'bold');
+    assert.strictEqual(renderer.em(em), 'italic');
+    assert.strictEqual(renderer.del(del), 'deleted');
+    assert.strictEqual(renderer.link(link), 'label');
+    assert.strictEqual(renderer.image(image), 'alt');
+  });
+
   it('keeps parser.textRenderer plain outside image rendering', () => {
     const parser = new Parser();
     const tokens = Lexer.lexInline('`&amp;`\\&');
