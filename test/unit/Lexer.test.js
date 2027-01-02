@@ -3083,6 +3083,15 @@ paragraph
       assert.strictEqual(lexer.tokenizer.link('[<!a ](x)>'), undefined);
     });
 
+    for (const url of [/^/, /^(?=(h))/]) {
+      it(`does not hang when a custom rules.inline.url ${url} returns an empty match`, () => {
+        const lexer = new Lexer();
+        lexer.tokenizer.rules.inline = { ...lexer.tokenizer.rules.inline, url };
+        // the mask must get past the empty match, so that the lexer can report it
+        assert.throws(() => lexer.inlineTokens('http://a*b'), /Infinite loop on byte/);
+      });
+    }
+
     for (const rule of ['tag', 'autolink']) {
       it(`masks custom ${rule} matches without a closing angle bracket`, () => {
         const lexer = new Lexer({ gfm: false });

@@ -227,6 +227,13 @@ describe('marked unit', () => {
   });
 
   describe('parseInline', () => {
+    it('should keep emphasis that ends in a url when the url tokenizer is disabled', () => {
+      const markdown = '*a https://example.com/b*c';
+      assert.strictEqual(marked.parseInline(markdown), '*a <a href="https://example.com/b*c">https://example.com/b*c</a>');
+      marked.use({ tokenizer: { url() { return undefined; } } });
+      assert.strictEqual(marked.parseInline(markdown), '<em>a https://example.com/b</em>c');
+    });
+
     it('should parse inline tokens', () => {
       const md = '**strong** _em_';
       const html = parseInline(md);

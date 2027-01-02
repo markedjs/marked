@@ -7,6 +7,7 @@ import {
   cachedLastPossibleDelCloserIndex,
   cachedLastPossibleEmStrongCloserIndex,
   endInlineCloserScan,
+  findAutolinkEnd,
   findCodeCloser,
   hasPossibleTagCloser,
   normalizeLabel,
@@ -1071,6 +1072,60 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   }
 
   /**
+   * Mask the delimiters in GFM autolinks. A url takes precedence over emphasis
+   * and strikethrough, so the `*` in `*.js from https://example.com/*.js` is not
+   * a closer. Delimiters that end a url are not part of it and stay unmasked.
+   */
+  #maskUrls(src: string, originalSrc: string): string {
+    const { urlStart, urlDomain, notBeforeProtocol, notBeforeWww, urlEnd, urlEndOrDelimiter, urlDelimiters } = this.tokenizer.rules.other;
+    const { url } = this.tokenizer.rules.inline;
+    let masked = '';
+    let last = 0;
+    // The next delimiter or url end, and the real end of the text that may be
+    // a url. Both only move forward, to keep the scan linear.
+    let stop: RegExpExecArray | undefined;
+    let runEnd = -1;
+    let match: RegExpExecArray | null;
+    urlStart.lastIndex = 0;
+    while ((match = urlStart.exec(src))) {
+      const start = match.index;
+      // Escapes are masked in `src`, so look at the original character
+      const notBefore = match[0] === 'www.' ? notBeforeWww : notBeforeProtocol;
+      if (start > 0 && notBefore.test(originalSrc[start - 1])) continue;
+
+      if (!stop || stop.index < start) {
+        urlEndOrDelimiter.lastIndex = start;
+        stop = urlEndOrDelimiter.exec(src)!;
+      }
+      if (stop[1] !== undefined) continue;
+      if (runEnd < start) {
+        // Masks in `src` hide the whitespace and `<` that end a url
+        urlEnd.lastIndex = start;
+        runEnd = urlEnd.exec(originalSrc)!.index;
+      }
+      if (stop.index >= runEnd) continue;
+
+      let link: string;
+      if (url === defaultInlineGfm.url) {
+        // Only check the domain. The rule would go on to look for an email, up
+        // to the end of the text each time.
+        urlDomain.lastIndex = urlStart.lastIndex;
+        if (!urlDomain.test(originalSrc)) continue;
+        link = originalSrc.slice(start, runEnd);
+      } else {
+        const cap = url.exec(originalSrc.slice(start, runEnd));
+        if (!cap?.[0] || cap[2] === '@') continue;
+        link = cap[0];
+      }
+      const end = start + findAutolinkEnd(link);
+      masked += src.slice(last, start) + src.slice(start, end).replace(urlDelimiters, 'a');
+      last = end;
+      urlStart.lastIndex = Math.max(urlStart.lastIndex, start + link.length);
+    }
+    return masked + src.slice(last);
+  }
+
+  /**
    * Mask links, code, html and escapes so emStrong and del do not see their
    * delimiters inside them.
    */
@@ -1171,6 +1226,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // Mask out other blocks
     if (inlineRules.blockSkip !== defaultInlineBlockSkip || maskedSrc.includes('[') || maskedSrc.includes('`') || maskedSrc.includes('<')) {
       maskedSrc = this.#maskBlocks(maskedSrc, src, tagCloserFrame);
+    }
+
+    // Mask out delimiters in bare urls
+    if (this.options.gfm && !this.options.pedantic && !this.state.inLink && this.tokenizer.url === defaultTokenizer.url
+      && (maskedSrc.includes('://') || maskedSrc.includes('www.'))) {
+      maskedSrc = this.#maskUrls(maskedSrc, src);
     }
 
     // Mask out blocks from extensions

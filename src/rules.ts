@@ -50,6 +50,12 @@ const gfmTableHeader = edit(/^ *([^\n ][^\n]*)\n {0,3}(delimiter)/)
 
 const gfmTaskMarker = /\[[\t\fxX\p{Z}]\]/u;
 
+const _caseInsensitiveProtocol = /[hH][tT][tT][pP][sS]?|[fF][tT][pP]/;
+
+// GFM: no underscores may be present in the last two segments of an autolink's domain. Like
+// cmark-gfm, only look through so many segments, to keep `_www.a_www.a…` from being quadratic.
+const _invalidUrlDomain = /(?:[\w-]+\.){0,10}?[a-zA-Z0-9-]*_(?:[\w-]*\.[\w-]+|[\w-]+|(?=[^\s<]))(?!\.?[\w-])/;
+
 const _other = {
   codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm,
   codeTrailingBlankLine: /\n[ \t]+$/,
@@ -149,6 +155,21 @@ const _other = {
   nestedListMarkerSpace: /^([*+-]|\d{1,9}[.)])[ \t]+/,
   // text that might start a block other than a paragraph (or a table) once its indentation is removed
   listTextInterrupt: /^(?:[><]|#{1,6}(?:[ \t]|$)|```|~~~|(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)|(?:=+|-+)[ \t]*$|(?:[-*_][ \t]*){3,}$)|\|/,
+  // text that may start a GFM protocol or www autolink
+  urlStart: edit(/(?:protocol):\/\/|www\./, 'g')
+    .replace('protocol', _caseInsensitiveProtocol)
+    .getRegex(),
+  // the start of a valid domain after it
+  urlDomain: edit(/(?!invalidDomain)[a-zA-Z0-9\-]/, 'y')
+    .replace('invalidDomain', _invalidUrlDomain)
+    .getRegex(),
+  // a character that a protocol or www autolink can not directly follow
+  notBeforeProtocol: /[a-zA-Z]/,
+  notBeforeWww: /[^\s*_~(]/,
+  urlEnd: /[\s<]|$/g,
+  // the end of a url (first group) or a delimiter in it, except for a `_` between letters or digits, which never opens or closes emphasis
+  urlEndOrDelimiter: /([\s<]|$)|[*~]|_(?![a-zA-Z0-9])|[^a-zA-Z0-9]_/g,
+  urlDelimiters: /[*_~]/g,
   // an ordered list item with text, which interrupts a paragraph only if it starts at 1
   orderedListText: /^ {0,3}\d{1,9}[.)][ \t]+[^ \t\n]/,
 };
@@ -617,7 +638,6 @@ const reflinkSearch = edit('reflink|nolink(?!\\()', 'g')
     .getRegex())
   .getRegex();
 
-const _caseInsensitiveProtocol = /[hH][tT][tT][pP][sS]?|[fF][tT][pP]/;
 // GFM: allow backslash-escaped `-`, `_`, and `.` inside email autolink domains
 // (e.g. `john@exa\-mple.com`, #4471). Non-final labels may end with `\-`/`\_`,
 // while labels after `.` must start with `[a-zA-Z0-9]` and the domain cannot
@@ -688,10 +708,6 @@ const inlinePedantic: Record<InlineKeys, RegExp> = {
 /**
  * GFM Inline Grammar
  */
-
-// GFM: no underscores may be present in the last two segments of an autolink's domain. Like
-// cmark-gfm, only look through so many segments, to keep `_www.a_www.a…` from being quadratic.
-const _invalidUrlDomain = /(?:[\w-]+\.){0,10}?[a-zA-Z0-9-]*_(?:[\w-]*\.[\w-]+|[\w-]+|(?=[^\s<]))(?!\.?[\w-])/;
 
 // Direct Tokenizer calls still need the email stops. Inside the lexer a
 // single forward scan finds them for the whole run, including in breaks mode.
