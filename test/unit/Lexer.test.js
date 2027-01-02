@@ -3433,4 +3433,89 @@ paragraph
       assert.strictEqual(customTokenizer.calls, 1);
     });
   });
+
+  describe('paragraph trailing spaces and tabs', () => {
+    it('keeps trailing spaces and tabs in raw while stripping them from text and inline tokens', () => {
+      const tokens = Lexer.lex('foo  \t', { gfm: false });
+      assert.strictEqual(tokens[0].type, 'paragraph');
+      assert.strictEqual(tokens[0].raw, 'foo  \t');
+      assert.strictEqual(tokens[0].text, 'foo');
+      assert.deepStrictEqual(tokens[0].tokens, [
+        { type: 'text', raw: 'foo', text: 'foo', escaped: false },
+      ]);
+    });
+
+    it('strips trailing spaces and tabs in direct Tokenizer.paragraph and Tokenizer.text calls', () => {
+      const lexer = new Lexer({ gfm: false });
+      const para = lexer.tokenizer.paragraph('foo  \t');
+      assert.strictEqual(para.raw, 'foo  \t');
+      assert.strictEqual(para.text, 'foo');
+
+      const txt = lexer.tokenizer.text('foo  \t');
+      assert.strictEqual(txt.raw, 'foo  \t');
+      assert.strictEqual(txt.text, 'foo');
+
+      const pedanticLexer = new Lexer({ pedantic: true });
+      assert.strictEqual(pedanticLexer.tokenizer.paragraph('foo  ').text, 'foo  ');
+      assert.strictEqual(pedanticLexer.tokenizer.text('foo  ').text, 'foo  ');
+    });
+
+    it('preserves stripping under pass-through return false overrides while leaving custom tokenizers untouched', () => {
+      const passthrough = new Marked({
+        tokenizer: {
+          paragraph() {
+            return false;
+          },
+          text() {
+            return false;
+          },
+        },
+      });
+      assert.strictEqual(passthrough.parse('foo  '), '<p>foo</p>\n');
+      assert.strictEqual(passthrough.parse('> foo  \n    bar  '), '<blockquote>\n<p>foo<br>bar</p>\n</blockquote>\n');
+      assert.strictEqual(passthrough.parse('- foo  \n  bar\t\n- next'), '<ul>\n<li>foo<br>bar</li>\n<li>next</li>\n</ul>\n');
+
+      const custom = new Marked({
+        tokenizer: {
+          paragraph(src) {
+            return {
+              type: 'paragraph',
+              raw: src,
+              text: src,
+              tokens: this.lexer.inline(src),
+            };
+          },
+        },
+      });
+      assert.strictEqual(custom.parse('foo  '), '<p>foo  </p>\n');
+    });
+
+    it('preserves stripped trailing spaces across nested blockTokens calls from startBlock', () => {
+      let inStart = false;
+      const instance = new Marked({
+        extensions: [{
+          name: 'nestedProbe',
+          level: 'block',
+          start(src) {
+            if (!inStart) {
+              inStart = true;
+              const { inlineQueue } = this.lexer;
+              this.lexer.inlineQueue = [];
+              try {
+                this.lexer.blockTokens('inner  \t', []);
+              } finally {
+                this.lexer.inlineQueue = inlineQueue;
+                inStart = false;
+              }
+            }
+            return src.indexOf('@@');
+          },
+          tokenizer() {
+            return undefined;
+          },
+        }],
+      });
+      assert.strictEqual(instance.parse('foo  \n@@bar', { gfm: false }), '<p>foo<br>@@bar</p>\n');
+    });
+  });
 });

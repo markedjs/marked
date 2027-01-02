@@ -127,6 +127,23 @@ export function rtrim(str: string, c: string) {
 }
 
 /**
+ * Removes trailing ASCII spaces and tabs. CommonMark §4.8 strips only spaces
+ * and tabs from the end of a paragraph before inline parsing, preserving
+ * other Unicode whitespace.
+ */
+export function trimTrailingSpaceTab(str: string) {
+  let end = str.length;
+  while (end > 0) {
+    const c = str.charCodeAt(end - 1);
+    if (c !== 32 && c !== 9) {
+      break;
+    }
+    end--;
+  }
+  return end === str.length ? str : str.slice(0, end);
+}
+
+/**
  * Removes trailing spaces, tabs and newlines. Only spaces and tabs make a line
  * blank (CommonMark §2.1), so other Unicode whitespace is content that
  * `trimEnd()` would remove. `Lexer.lex()` has already turned CR and CRLF into

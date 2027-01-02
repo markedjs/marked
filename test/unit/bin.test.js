@@ -349,7 +349,7 @@ describe('bin/marked', () => {
           '--input', input,
         ], { maxBuffer: 4 * 1024 * 1024 });
 
-        assert.strictEqual(stdout, `<p>${markdown}</p>\n\n`);
+        assert.strictEqual(stdout, `<p>${markdown.trimEnd()}</p>\n\n`);
         assert.strictEqual(stderr, '');
       } finally {
         await rm(dir, { recursive: true, force: true });

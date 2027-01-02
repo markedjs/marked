@@ -1,4 +1,14 @@
-import { _Tokenizer, defaultBlockLexer, defaultBlockTokenizer, defaultInlineAnyPunctuationOutsideCode, defaultInlineAutolink, defaultInlineTag, tokenizeText } from './Tokenizer.ts';
+import {
+  _Tokenizer,
+  defaultBlockLexer,
+  defaultBlockTokenizer,
+  defaultInlineAnyPunctuationOutsideCode,
+  defaultInlineAutolink,
+  defaultInlineTag,
+  setTrimmedSuffix,
+  takeTrimmedSuffix,
+  tokenizeText,
+} from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import { other, block, inline, getEmailRules } from './rules.ts';
 import {
@@ -11,6 +21,7 @@ import {
   hasPossibleTagCloser,
   normalizeLabel,
   rtrim,
+  trimTrailingSpaceTab,
 } from './helpers.ts';
 import type { CodeCloserHintFrame, TagCloserHintFrame } from './helpers.ts';
 import type { Links, Token, TokensList, Tokens } from './Tokens.ts';
@@ -243,6 +254,30 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   }
 
   /**
+   * Append a merged continuation line to a paragraph/text token's text,
+   * restoring any trailing ASCII spaces/tabs stripped from the previous chunk
+   * so hard line breaks are preserved.
+   */
+  #appendTrimmed(
+    lastToken: Tokens.Paragraph | Tokens.Text | Tokens.Generic,
+    tail: string,
+    tailSuffix: string,
+    queue?: { src: string, tokens: Token[] },
+  ) {
+    const prevSuffix = takeTrimmedSuffix(lastToken);
+    if (prevSuffix) {
+      lastToken.text += prevSuffix;
+    }
+    lastToken.text += '\n' + tail;
+    if (tailSuffix) {
+      setTrimmedSuffix(lastToken, tailSuffix);
+    }
+    if (queue && queue.tokens === lastToken.tokens) {
+      queue.src = lastToken.text;
+    }
+  }
+
+  /**
    * Expose Rules
    */
   static get rules() {
@@ -408,8 +443,10 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
           this.#appendRaw(lastToken, token.raw);
           // The code text keeps the newline that ends its last line; paragraph text does not
-          lastToken.text += '\n' + rtrim(token.text, '\n').replace(other.leadingSpaceTabGlobal, '');
-          this.inlineQueue.at(-1)!.src = lastToken.text;
+          const rawTail = rtrim(token.text, '\n').replace(other.leadingSpaceTabGlobal, '');
+          const tail = pedantic ? rawTail : trimTrailingSpaceTab(rawTail);
+          const tailSuffix = tail.length === rawTail.length ? '' : rawTail.slice(tail.length);
+          this.#appendTrimmed(lastToken, tail, tailSuffix, this.inlineQueue.at(-1));
           if (lheadingBlocked && token.raw.includes('\n') && other.lheadingContInterrupt.test(token.raw)) {
             lheadingBlocked = false;
           }
@@ -474,8 +511,10 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         const lastToken = tokens.at(-1);
         if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
           this.#appendRaw(lastToken, token.raw);
-          lastToken.text += '\n' + token.raw.replace(other.leadingSpaceTabGlobal, '');
-          this.inlineQueue.at(-1)!.src = lastToken.text;
+          const rawTail = token.raw.replace(other.leadingSpaceTabGlobal, '');
+          const tail = pedantic ? rawTail : trimTrailingSpaceTab(rawTail);
+          const tailSuffix = tail.length === rawTail.length ? '' : rawTail.slice(tail.length);
+          this.#appendTrimmed(lastToken, tail, tailSuffix, this.inlineQueue.at(-1));
           if (lheadingBlocked && token.raw.includes('\n') && other.lheadingContInterrupt.test(token.raw)) {
             lheadingBlocked = false;
           }
@@ -546,9 +585,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         // tokenizers' choice to emit separate paragraphs unchanged.
         if ((lastParagraphClipped || (lastToken === lastParagraph && mergeAdjacentParagraphs)) && lastToken?.type === 'paragraph') {
           this.#appendRaw(lastToken, token.raw);
-          lastToken.text += '\n' + token.text;
           this.inlineQueue.pop();
-          this.inlineQueue.at(-1)!.src = lastToken.text;
+          this.#appendTrimmed(lastToken, token.text, takeTrimmedSuffix(token), this.inlineQueue.at(-1));
           lastParagraph = lastToken;
         } else {
           tokens.push(token);
@@ -576,9 +614,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         const lastToken = tokens.at(-1);
         if (lastToken?.type === 'text') {
           this.#appendRaw(lastToken, token.raw);
-          lastToken.text += '\n' + token.text;
           this.inlineQueue.pop();
-          this.inlineQueue.at(-1)!.src = lastToken.text;
+          this.#appendTrimmed(lastToken, token.text, takeTrimmedSuffix(token), this.inlineQueue.at(-1));
         } else {
           tokens.push(token);
         }
