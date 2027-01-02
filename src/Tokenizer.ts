@@ -190,7 +190,73 @@ function isListText(text: string, other: Rules['other'], lazyTable?: boolean) {
   return !interrupt || (lazyTable && interrupt[0] === '|');
 }
 
-// The code fence left open after a line of a list item: '' if none, or '?' once the item
+// The block a list item's own lines leave open, to tell whether a lazy line can continue it
+interface ItemBlockState {
+  // code fence left open, or '' if none
+  fence: string;
+  // end condition of the html block left open, or null if none
+  html: RegExp | null;
+  // whether the last line was paragraph text
+  paragraph: boolean;
+  // set once the item holds a nested container, whose blocks are not tracked
+  unsure: boolean;
+}
+
+// Update state with the next line of a list item, its item indentation removed
+function trackItemBlock(state: ItemBlockState, line: string, rules: Rules) {
+  if (state.unsure) {
+    return;
+  }
+  if (state.fence) {
+    if (closesFence(line, state.fence, rules.other)) {
+      state.fence = '';
+    }
+    return;
+  }
+  const blank = rules.other.blankLine.test(line);
+  if (state.html) {
+    if (state.html === rules.other.blankLine ? blank : state.html.test(line)) {
+      state.html = null;
+    }
+    return;
+  }
+  if (blank) {
+    state.paragraph = false;
+    return;
+  }
+  const indent = line.search(rules.other.nonSpaceChar);
+  if (indent >= 4) {
+    // indented code, or paragraph text if it continues a paragraph
+    return;
+  }
+  const first = line[indent];
+  if (((first === '-' || first === '_' || first === '*') && rules.block.hr.test(line))
+    || (state.paragraph && rules.other.listSetextUnderline.test(line))) {
+    state.paragraph = false;
+    return;
+  }
+  if (first === '>' || (state.paragraph ? rules.other.listInterruptsParagraph : rules.other.blockquoteListItemStart).test(line)) {
+    state.unsure = true;
+    return;
+  }
+  let html = false;
+  if (first === '<') {
+    const start = rules.other.listHtmlBlockStart.exec(line);
+    if (start) {
+      const end = rules.other.listHtmlBlockEnds[start.slice(1).findIndex(Boolean)];
+      state.html = end.test(line) ? null : end;
+      html = true;
+    } else if (rules.other.htmlBeginRegex(4).test(line) || (!state.paragraph && rules.block.html.test(line))) {
+      state.html = rules.other.blankLine;
+      html = true;
+    }
+  } else if (first === '`' || first === '~') {
+    state.fence = rules.other.blockquoteFenceOpen.exec(line)?.[1] ?? '';
+  }
+  state.paragraph = !html && !state.fence && !(first === '#' && rules.block.heading.test(line));
+}
+
+// The code fence left open after a line of a nested list item: '' if none, or '?' once the item
 // holds a nested container or HTML, where a fence-like line may not be a fence
 function trackFence(fence: string, line: string, { other }: Rules) {
   if (fence === '?') {
@@ -303,6 +369,14 @@ function expandNestedListMarkerTabs(content: string, col: number, rules: Rules) 
     }
   }
   return expanded + content;
+}
+
+/**
+ * CommonMark rules 9-10: runs of these lengths can pair when one of them can
+ * both open and close only if their sum is not a multiple of 3, unless both are.
+ */
+function canPairRuns(openLength: number, closeLength: number) {
+  return !!((openLength + closeLength) % 3 || !(openLength % 3 || closeLength % 3));
 }
 
 function isLabelEndInsideToken(src: string, label: string, labelStart: number, rules: Rules, tokenizer: object) {
@@ -808,8 +882,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           let textClosed = true;
           // Where the lines of itemContents not yet checked for textCol start
           let textChecked = 0;
-          // Code fence the item's lines leave open (see trackFence)
-          let fence = '';
+          // Block the lines of itemContents before blockChecked leave open
+          const blockState: ItemBlockState = { fence: '', html: null, paragraph: false, unsure: false };
+          let blockChecked = 0;
 
           // Check if following lines should be included in List Item
           while (src) {
@@ -836,11 +911,17 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               const tableContinuation = tables && other.tableDelimiterRow.test(nextLine);
               // Check each line added since the last lazy line once
               if (!pedantic && !lineIsLazy) {
+                for (const added of itemContents.slice(blockChecked).split('\n')) {
+                  trackItemBlock(blockState, added, this.rules);
+                }
+                // A lazy line cannot continue a code fence or html block. Custom block handling may not see html there
+                if (blockState.fence || (blockState.html && (outerAhead || hasDefaultBlocks(this)))) {
+                  break;
+                }
                 // A nested list can start a new paragraph after a code block or blank line.
                 let betweenBlocks = false;
                 let nestedFence = '';
                 for (const added of itemContents.slice(textChecked).split('\n')) {
-                  fence = trackFence(fence, added, this.rules);
                   if (textCol === -2) {
                     continue;
                   }
@@ -921,7 +1002,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                     textCol = -2;
                   }
                 }
-                if (nestedFence || (fence && fence !== '?')) {
+                if (nestedFence) {
                   break;
                 }
                 // A line of only markers can end in an empty list item, which leaves no paragraph open.
@@ -1033,6 +1114,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               }
               itemContents += '\n' + continuation;
               textChecked = itemContents.length + 1;
+              blockChecked = textChecked;
+              blockState.paragraph = true;
               lineIsLazy = true;
             }
 
@@ -1578,6 +1661,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       // unicode Regex counts emoji as 1 char; spread into array for proper count (used multiple times below)
       const lLength = [...match[0]].length - 1;
       let rDelim, rLength, delimTotal = lLength, midDelimTotal = 0, midOpenTotal = 0, midOpenLength = 0, otherDelimIndex = 0;
+      let innerOpenLength = 0;
+      let innerClosed = false;
+      let midCountsStale = false;
       const otherDelim = delimChar === '*' ? '_' : '*';
 
       // Rules 9-10 count the whole run, and also apply when the opener could
@@ -1609,17 +1695,30 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         // `*a<strong>b</strong>`, not `<em>a**b*</em>` (rule 11: emphasis
         // cannot end with a literal `*`). A span of the other delimiter
         // character can remove that opener, so then keep the old pairing.
-        let closesMid = rLength <= midOpenTotal
-          && !!((midOpenLength + rLength) % 3 || !(midOpenLength % 3 || rLength % 3));
-        if (closesMid) {
+        let closesMid = rLength <= midOpenTotal && canPairRuns(midOpenLength, rLength);
+
+        // A left-and-right delimiter that a span opened inside this run can
+        // take closes that span, so rules 9-10 against this run do not apply
+        // to it (`*a **b**c*`). A span of the other delimiter character can
+        // change the pairing, and so can a delimiter that opened its own
+        // span inside this run (`*x**b **c**d** y*`), so then keep the old
+        // one. A mid-run opener keeps its early stop below, so `**a *b*c`
+        // does not scan to the end.
+        let closesInner = !closesRun && !midRun && !midOpenTotal && !midCountsStale && innerOpenLength > 0
+          && !this.options.pedantic && !!(match[5] || match[6]) && canPairRuns(innerOpenLength, rLength);
+        if (closesMid || closesInner) {
           while (otherDelimIndex < match.index && maskedSrc[otherDelimIndex] !== otherDelim) otherDelimIndex++;
-          closesMid = otherDelimIndex >= match.index;
+          if (otherDelimIndex < match.index) {
+            closesMid = false;
+            closesInner = false;
+          }
         }
 
         if (match[3] || match[4]) { // found another Left Delim
           delimTotal += rLength;
+          innerOpenLength = rLength;
           continue;
-        } else if (match[5] || match[6] || (openerCanClose && closesRun)) { // either Left or Right Delim
+        } else if ((!closesInner && (match[5] || match[6])) || (openerCanClose && closesRun)) { // either Left or Right Delim
           if (runLength % 3 && !((runLength + rLength) % 3)) { // CommonMark Emphasis Rules 9-10
             if (midRun && (match[5] || match[6])) {
               // A delimiter that can also open and cannot close this run
@@ -1644,7 +1743,19 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         // In `*a**b** c*` the second `**` closes only the inner span. Try
         // just the next run for the outer span so unmatched openers don't
         // repeatedly scan the rest of the paragraph.
-        if (closesMid && delimTotal <= rLength) {
+        // After a left-and-right delimiter closed an inner span, a closer
+        // that no inner opener takes only closes the span opened after it,
+        // and a later closer can still close the run (`*a **b**c**d** e*`).
+        // That lasts until this closer takes that span, so later pairs keep
+        // the early stop.
+        const closesMidAfterInner = innerClosed && closesRun;
+        if (closesMid && (closesMidAfterInner || delimTotal <= rLength)) {
+          if (closesMidAfterInner) {
+            midDelimTotal -= rLength;
+            midOpenTotal -= rLength;
+            innerClosed = false;
+            continue;
+          }
           if (rLength !== midOpenTotal || endReg.lastIndex > lastPossibleEmStrongCloserIndexInWindow) break;
           midOpenTotal = 0;
           midDelimTotal -= rLength;
@@ -1653,6 +1764,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         }
 
         delimTotal -= rLength;
+        if (closesInner) innerClosed = true;
+        // A closer that takes a mid-run span here leaves the counts above
+        // that span, so stop trusting them (`*a *d *e**f** **x**y**z**`)
+        if (closesMid) midCountsStale = true;
+        // The inner opener this closer took is gone; the one below it is unknown
+        innerOpenLength = 0;
         // Closing part of this run also closes the openers inside it
         if (closesRun) midOpenTotal = 0;
 

@@ -145,6 +145,10 @@ const _other = {
   blockquoteBeginRegex: cachedIndentRegex((indent: number) => new RegExp(`^ {0,${indent}}>`)),
   // list item and blockquote markers that open nested blocks at the start of a line, as in `- > # heading`
   nestedContainerMarkers: /^(?: {0,3}(?:(?:[*+-]|\d{1,9}[.)])[ \t]+|>[ \t]?))+/,
+  // html block types 1 to 5 by their start condition, each ended by the matching listHtmlBlockEnds entry;
+  // types 6 and 7 end at a blank line instead
+  listHtmlBlockStart: /^ {0,3}(?:(<(?:script|pre|style|textarea)(?:[\s>]|$))|(<!--)|(<\?)|(<![A-Za-z])|(<!\[CDATA\[))/i,
+  listHtmlBlockEnds: [/<\/(?:script|pre|style|textarea)>/i, /-->/, /\?>/, />/, /\]\]>/],
   // a list item marker and the space after it, at the start of a list item's content
   nestedListMarkerSpace: /^([*+-]|\d{1,9}[.)])[ \t]+/,
   // text that might start a block other than a paragraph (or a table) once its indentation is removed
@@ -557,6 +561,17 @@ const _inlineLabel = edit(/(?:\[(?:brackets|\\[\s\S]|[^\[\]\\]+(?![^\[\]\\]))*\]
   .replace('brackets', _inlineLabelBrackets)
   .getRegex();
 
+// Text, escapes and code spans with one or two backticks. A code span ends at a run
+// of as many backticks as it starts with.
+const _codeLabel = /(?:[^`\[\]\\<]|<(?![a-zA-Z\/!?])|\\[\s\S]|`[^`\[\]]+`(?!`)|``(?!`)[^`\[\]]*(?:`[^`\[\]]+)*``(?!`))*/;
+// Other link text uses the looser `_inlineLabel`. When a `code` label is followed by text,
+// there is no link, so `_inlineLabel` must not look for a later `]`. A backtick or `[` may
+// still belong to an extension's token.
+const _linkLabel = edit(/(?:code|(?!code\][^`\[])label)/)
+  .replace(/code/g, _codeLabel)
+  .replace('label', _inlineLabel)
+  .getRegex();
+
 // Bare link destinations allow balanced parentheses (CommonMark asks for at
 // least three levels of nesting) and backslash escapes, but must stop before
 // an unmatched ')' so adjacent links like `[a](b)[a](b)...` don't scan to the
@@ -579,14 +594,14 @@ const _bareHref = edit(/(?!<)(?:char|p3)+/)
   .getRegex();
 
 const link = edit(/^!?\[(label)\]\([ \t\n]*(href)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(title))?[ \t\n]*\)/)
-  .replace('label', _inlineLabel)
+  .replace('label', _linkLabel)
   .replace('href', edit(/<(?:\\.|[^\n<>\\]+(?![^\n<>\\]))*>|bareHref|(?=\))/).replace('bareHref', _bareHref).getRegex())
   // Same as the definition title: the escaped character is not the closer.
   .replace('title', /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\)/)
   .getRegex();
 
 const reflink = edit(/^!?\[(label)\]\[(ref)\]/)
-  .replace('label', _inlineLabel)
+  .replace('label', _linkLabel)
   .replace('ref', _blockLabel)
   .getRegex();
 

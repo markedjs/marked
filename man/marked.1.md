@@ -65,7 +65,7 @@ Enable GFM line breaks. Only works with the gfm option.
 The inverse of any of the marked options above.
 
 * --silent
-Enable Marked's `silent` option: return errors caught by `marked.parse` as an HTML error message instead of throwing, and log recoverable lexer/parser errors with `console.error` instead of throwing.
+Enable Marked's `silent` option: return errors caught by `marked.parse` as an HTML error message instead of throwing. An unknown token type is logged with `console.error` and that parse call returns an empty string, so nothing else from that call is rendered. The infinite-loop guard is logged with `console.error` instead of throwing.
 Does not suppress CLI errors (such as invalid options, file read/write failures, or config errors).
 
 * -h, --help

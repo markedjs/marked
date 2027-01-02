@@ -58,6 +58,11 @@ $optionsElem.addEventListener('input', () => {
 
 $clearElem.addEventListener('click', handleClearClick, false);
 
+// Opening or copying the link can happen before the GFM debounce ends.
+for (const event of ['click', 'auxclick', 'contextmenu']) {
+  $permalinkElem.addEventListener(event, setPermalinkHref);
+}
+
 // --- Theme Toggle Setup ---
 const $themeToggle = document.getElementById('theme-toggle');
 const $themeToggleIcon = $themeToggle ? $themeToggle.querySelector('[data-theme-icon]') : null;
@@ -174,6 +179,7 @@ if ($themeToggle) {
   });
 }
 
+const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 const systemMatcher = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 if (systemMatcher) {
   const handleSystemChange = function() {
@@ -412,6 +418,10 @@ function searchToObject() {
 }
 
 function getScrollElement() {
+  // Neither the parse result nor a warning replaces the Quick Reference.
+  if ($activeOutputElem?.id === 'quickref') {
+    return null;
+  }
   // The preview scrolls inside the iframe.
   return $activeOutputElem?.id === 'preview'
     ? $previewIframe.contentDocument?.body
@@ -435,7 +445,7 @@ function setScrollPercent(percent) {
   }
 }
 
-function updateLink() {
+function setPermalinkHref() {
   let outputType = '';
   if ($outputTypeElem.value !== 'preview') {
     outputType = 'outputType='
@@ -451,6 +461,10 @@ function updateLink() {
     + encodeURIComponent($optionsElem.value.toWellFormed())
     + '&version='
     + encodeURIComponent($markedVerElem.value);
+}
+
+function updateLink() {
+  setPermalinkHref();
   try {
     history.replaceState('', document.title, $permalinkElem.href);
   } catch {
@@ -478,17 +492,20 @@ function checkForChanges() {
     } catch {}
     $optionsElem.classList.toggle('error', options === undefined);
 
-    const version = markedVersions[$markedVerElem.value];
-    const markdown = $markdownElem.value;
-    if (!lastInput || lastInput.version !== version || lastInput.markdown !== markdown || lastInput.optionsString !== optionsString) {
-      lastInput = { version, markdown, optionsString };
-      delayTime = 100;
-      messageWorker({
-        task: 'parse',
-        version,
-        markdown,
-        options: options ?? {},
-      }).catch(() => {});
+    // The defaults reply schedules a parse with the latest Markdown.
+    if (!activeDefaultsId) {
+      const version = markedVersions[$markedVerElem.value];
+      const markdown = $markdownElem.value;
+      if (!lastInput || lastInput.version !== version || lastInput.markdown !== markdown || lastInput.optionsString !== optionsString) {
+        lastInput = { version, markdown, optionsString };
+        delayTime = 100;
+        messageWorker({
+          task: 'parse',
+          version,
+          markdown,
+          options: options ?? {},
+        }).catch(() => {});
+      }
     }
   }
   checkChangeTimeout = window.setTimeout(checkForChanges, delayTime);
@@ -510,6 +527,9 @@ function setResponseTime(ms) {
     suffix = 's';
   }
   $responseTimeElem.textContent = amount + suffix;
+  if (reducedMotion?.matches) {
+    return;
+  }
   $responseTimeElem.animate(
     [{ transform: 'scale(1.2)' }, { transform: 'scale(1)' }],
     200,
@@ -565,6 +585,7 @@ async function messageWorker(message) {
     try {
       worker = new Worker('worker.js');
     } catch(err) {
+      lastInput = undefined;
       scrollBeforeWarning = undefined;
       showWorkerError('Failed to start the Worker. Try opening the demo in its own tab.');
       throw err;
@@ -592,6 +613,7 @@ async function messageWorker(message) {
           clearTimeout(worker.timeout);
           worker.working = false;
           if (e.data.error) {
+            lastInput = undefined;
             $previewElem.classList.add('error');
             $htmlElem.classList.add('error');
             $lexerElem.classList.add('error');
@@ -622,6 +644,7 @@ async function messageWorker(message) {
       }
       const error = (err?.message || 'There was an error in the Worker').replace(/^Uncaught Error: /, '');
       stopWorker(new Error(error));
+      lastInput = undefined;
       scrollBeforeWarning = undefined;
       showWorkerError(error);
     };

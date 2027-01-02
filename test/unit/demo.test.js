@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { describe, it } from 'node:test';
 import { setImmediate as nextTurn } from 'node:timers/promises';
-import { runInNewContext } from 'node:vm';
+import { createContext, runInContext, runInNewContext } from 'node:vm';
+import { marked } from '../../lib/marked.esm.js';
 
 const demo = await readFile(new URL('../../docs/demo/demo.js', import.meta.url), 'utf8');
 const demoHtml = await readFile(new URL('../../docs/demo/index.html', import.meta.url), 'utf8');
 const demoWorker = await readFile(new URL('../../docs/demo/worker.js', import.meta.url), 'utf8');
 
-async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onCreate, onPost, replaceState = () => {} } = {}) {
+async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onCreate, onPost, matchMedia, replaceState = () => {} } = {}) {
   const elements = {};
   const panes = ['preview', 'html', 'lexer', 'quickref'].map(id => ({ id, style: {} }));
   const workers = [];
@@ -74,7 +75,7 @@ async function loadDemo({ search, loadDefaults = false, fetch: customFetch, onCr
         this.terminated = true;
       }
     },
-    window: { setTimeout(callback) { poll = callback; } },
+    window: { matchMedia, setTimeout(callback) { poll = callback; } },
     setTimeout(callback, delay) {
       warnings.add(callback);
       timeouts.push({ callback, delay, cleared: false });
@@ -117,6 +118,299 @@ describe('demo', () => {
       await assert.rejects(context.fetchMarked('empty.js')(), /empty.js/);
     });
 
+    it('ignores hooks and inherited option keys in mergeOptions', async() => {
+      let pending;
+      const context = {
+        testMarked: marked,
+        fetch: async() => new Response('globalThis.marked = testMarked;'),
+        postMessage(data) {
+          pending?.(data);
+        },
+        console,
+      };
+      runInNewContext(demoWorker, context);
+      const send = (data) => new Promise(resolve => {
+        pending = resolve;
+        context.onmessage({ data });
+      });
+
+      const res = await send({
+        id: 1,
+        task: 'parse',
+        version: 'local-marked',
+        markdown: '*foo*\nbar',
+        options: {
+          hooks: { emStrongMask: 123 },
+          breaks: true,
+        },
+      });
+      assert.equal(res.parsed, '<p><em>foo</em><br>bar</p>\n');
+
+      const inheritedOptions = Object.assign(Object.create({ breaks: true }), {});
+      const inheritedRes = await send({
+        id: 2,
+        task: 'parse',
+        version: 'local-marked',
+        markdown: 'foo\nbar',
+        options: inheritedOptions,
+      });
+      assert.equal(inheritedRes.parsed, '<p>foo\nbar</p>\n');
+    });
+
+    it('isolates overlapping requests from global version changes and duplicate bundle loads', async(t) => {
+      let releaseBundle;
+      let finishGithub;
+      const bundleFetches = [];
+      const replies = [];
+      const rejections = [];
+      const context = createContext({
+        testMarked: marked,
+        fetch: (url) => {
+          if (url === 'https://api.github.com/markdown') {
+            return new Promise((resolve) => {
+              finishGithub = () => resolve(new Response('<p>GitHub preview</p>'));
+            });
+          }
+          bundleFetches.push(url);
+          return new Promise((resolve) => {
+            releaseBundle = () => resolve(new Response('globalThis.marked = testMarked;'));
+          });
+        },
+        postMessage(data) {
+          replies.push(data);
+        },
+        console: { error() {} },
+      });
+      runInContext(demoWorker, context);
+      const onUnhandled = (reason) => {
+        rejections.push(reason);
+      };
+      process.on('unhandledRejection', onUnhandled);
+      t.after(() => process.off('unhandledRejection', onUnhandled));
+
+      // Clear requests defaults for a release bundle while the user switches to GFM Readme.
+      context.onmessage({ data: { id: 1, task: 'defaults', version: 'release-a' } });
+      context.onmessage({ data: { id: 2, task: 'parse', version: 'gfm-readme', markdown: 'Hello', options: {} } });
+      assert.equal(runInContext('loadingVersions.has("gfm-readme")', context), false);
+      assert.equal(runInContext('loadingVersions.has("release-a")', context), true);
+      await nextTurn();
+      releaseBundle();
+      await nextTurn();
+      finishGithub();
+      await nextTurn();
+
+      const gfmReply = replies.find(r => r.id === 2);
+      assert.equal(gfmReply?.version, 'gfm-readme');
+      assert.equal(gfmReply?.parsed, '<p>GitHub preview</p>');
+
+      // Editing options while Clear is still downloading the same release only fetches the bundle once.
+      bundleFetches.length = 0;
+      context.onmessage({ data: { id: 3, task: 'defaults', version: 'release-b' } });
+      context.onmessage({
+        data: { id: 4, task: 'parse', version: 'release-b', markdown: 'one\ntwo', options: { breaks: true } },
+      });
+      await nextTurn();
+      releaseBundle();
+      await nextTurn();
+
+      assert.deepEqual(bundleFetches, ['release-b/marked.min.js']);
+      assert.equal(replies.find(r => r.id === 4)?.parsed, '<p>one<br>two</p>\n');
+      assert.deepEqual(rejections, []);
+    });
+
+    it('ignores load failures from a superseded defaults request after switching versions', async(t) => {
+      let failSlowRelease = false;
+      const pendingRejects = [];
+      const postedMessages = [];
+      const retryFetches = [];
+      const workerContext = {
+        testMarked: marked,
+        fetch: (url) => {
+          if (url.startsWith('https://cdn.jsdelivr.net/npm/marked@18.4.5/')) {
+            if (failSlowRelease) {
+              return Promise.reject(new Error('CDN unreachable'));
+            }
+            return new Promise((_, reject) => {
+              pendingRejects.push(reject);
+            });
+          }
+          return Promise.resolve(new Response('globalThis.marked = testMarked;'));
+        },
+        console: { error() {} },
+      };
+      runInNewContext(demoWorker, workerContext);
+
+      let activeWorker;
+      const onUnhandled = (reason) => {
+        try {
+          workerContext.onunhandledrejection({ reason });
+        } catch(err) {
+          activeWorker?.onerror?.(err);
+        }
+      };
+      process.on('unhandledRejection', onUnhandled);
+      t.after(() => process.off('unhandledRejection', onUnhandled));
+
+      const { elements, poll } = await loadDemo({
+        search: '?text=Initial&version=master&options={}',
+        fetch: async() => Response.json({ versions: ['18.4.5'], tags: { latest: '18.4.5' } }),
+        onPost(worker) {
+          activeWorker = worker;
+          workerContext.postMessage = (data) => {
+            postedMessages.push(JSON.parse(JSON.stringify(data)));
+            worker.onmessage?.({ data });
+          };
+          queueMicrotask(() => workerContext.onmessage({ data: worker.request }));
+        },
+      });
+      await nextTurn();
+      assert.equal(elements['#html'].value, '<p>Initial</p>\n');
+
+      // Clear switches to 18.4.5 and requests its defaults; user switches back to master before CDN fails.
+      elements['#clear'].click();
+      const supersededDefaultsId = activeWorker.request.id;
+      await nextTurn();
+      elements['#markedVersion'].value = 'master';
+      elements['#markedVersion'].change();
+      elements['#markdown'].value = '# Still working';
+      elements['#markdown'].input();
+      poll();
+      await nextTurn();
+      assert.equal(elements['#html'].value, '<h1>Still working</h1>\n');
+
+      failSlowRelease = true;
+      for (const reject of pendingRejects) {
+        reject(new Error('CDN unreachable'));
+      }
+      await nextTurn();
+      await nextTurn();
+
+      assert.deepEqual(
+        postedMessages.find(m => m.id === supersededDefaultsId),
+        { id: supersededDefaultsId, task: 'defaults', defaults: {} },
+      );
+      assert.equal(elements['#html'].value, '<h1>Still working</h1>\n');
+      assert.ok(!elements['#preview'].classList.contains('error'));
+
+      // Selecting 18.4.5 again retries loading once the CDN recovers instead of reusing the failed promise.
+      failSlowRelease = false;
+      pendingRejects.length = 0;
+      workerContext.fetch = (url) => {
+        retryFetches.push(url);
+        return Promise.resolve(new Response('globalThis.marked = testMarked;'));
+      };
+      elements['#markedVersion'].value = '18.4.5';
+      elements['#markedVersion'].change();
+      elements['#markdown'].value = '# Retried';
+      elements['#markdown'].input();
+      poll();
+      await nextTurn();
+      await nextTurn();
+
+      assert.deepEqual(retryFetches, ['https://cdn.jsdelivr.net/npm/marked@18.4.5/marked.min.js']);
+      assert.equal(elements['#html'].value, '<h1>Retried</h1>\n');
+      assert.ok(!elements['#preview'].classList.contains('error'));
+    });
+
+    it('propagates load failures for the active request through onunhandledrejection to worker.onerror', async(t) => {
+      const postedMessages = [];
+      const createWorkerRuntime = () => {
+        const ctx = {
+          testMarked: marked,
+          fetch: (url) => {
+            if (url.startsWith('https://cdn.jsdelivr.net/npm/marked@18.4.5/')) {
+              return Promise.reject(new Error('CDN unreachable'));
+            }
+            return Promise.resolve(new Response('globalThis.marked = testMarked;'));
+          },
+          console: { error() {} },
+        };
+        runInNewContext(demoWorker, ctx);
+        return ctx;
+      };
+
+      let workerContext = createWorkerRuntime();
+      let activeWorker;
+      const savedUnhandledListeners = process.listeners('unhandledRejection');
+      process.removeAllListeners('unhandledRejection');
+      const onUnhandled = (reason) => {
+        try {
+          workerContext.onunhandledrejection({ reason });
+        } catch(err) {
+          activeWorker?.onerror?.(err);
+        }
+      };
+      process.on('unhandledRejection', onUnhandled);
+      t.after(() => {
+        process.removeAllListeners('unhandledRejection');
+        for (const listener of savedUnhandledListeners) {
+          process.on('unhandledRejection', listener);
+        }
+      });
+
+      const { elements, workers, poll } = await loadDemo({
+        search: '?text=Initial&version=master&options={}',
+        fetch: async() => Response.json({ versions: ['18.4.5'], tags: { latest: '18.4.5' } }),
+        onCreate() {
+          workerContext = createWorkerRuntime();
+        },
+        onPost(worker) {
+          activeWorker = worker;
+          const ctx = workerContext;
+          const request = worker.request;
+          ctx.postMessage = (data) => {
+            postedMessages.push(JSON.parse(JSON.stringify(data)));
+            worker.onmessage?.({ data });
+          };
+          queueMicrotask(() => ctx.onmessage({ data: request }));
+        },
+      });
+      await nextTurn();
+      assert.equal(elements['#html'].value, '<p>Initial</p>\n');
+
+      // 1. Direct active parse load failure when switching to an unloadable version.
+      const failingParseWorker = activeWorker;
+      elements['#markedVersion'].value = '18.4.5';
+      elements['#markedVersion'].change();
+      poll();
+      for (let i = 0; i < 10 && !failingParseWorker.terminated; i++) {
+        await nextTurn();
+      }
+
+      assert.equal(elements['#html'].value, 'Cannot load that version of marked');
+      assert.ok(elements['#preview'].classList.contains('error'));
+      assert.equal(workers[0].terminated, true);
+
+      // Recover on master, then trigger a shared failing loadingVersions promise (Clear defaults + options edit parse).
+      elements['#markedVersion'].value = 'master';
+      elements['#markedVersion'].change();
+      poll();
+      await nextTurn();
+      await nextTurn();
+      assert.equal(elements['#html'].value, '<p>Initial</p>\n');
+      assert.ok(!elements['#preview'].classList.contains('error'));
+
+      postedMessages.length = 0;
+      elements['#clear'].click();
+      const defaultsRequestId = activeWorker.request.id;
+      const sharedFailureWorker = activeWorker;
+      elements['#options'].value = '{"breaks":true}';
+      elements['#options'].input();
+      poll();
+      assert.equal(sharedFailureWorker.request.task, 'parse');
+      for (let i = 0; i < 10 && !sharedFailureWorker.terminated; i++) {
+        await nextTurn();
+      }
+
+      assert.deepEqual(
+        postedMessages.find(m => m.id === defaultsRequestId),
+        { id: defaultsRequestId, task: 'defaults', defaults: {} },
+      );
+      assert.equal(elements['#html'].value, 'Cannot load that version of marked');
+      assert.ok(elements['#preview'].classList.contains('error'));
+      assert.equal(sharedFailureWorker.terminated, true);
+    });
+
     it('shows a startup error when the selected demo version fails to load', async() => {
       const { elements, workers: [worker] } = await loadDemo({ loadDefaults: true });
       assert.equal(worker.request.task, 'defaults');
@@ -136,6 +430,26 @@ describe('demo', () => {
       assert.equal(workers.length, 0);
       assert.equal(elements['#html'].value, 'Failed to start the Worker. Try opening the demo in its own tab.');
       assert.ok(elements['#preview'].classList.contains('error'));
+    });
+
+    it('retries Worker construction on the next edit with the same text', async() => {
+      let attempts = 0;
+      const { elements, workers, poll } = await loadDemo({
+        onCreate() {
+          if (++attempts === 1) throw new Error('Worker unavailable');
+        },
+      });
+      poll();
+      assert.equal(attempts, 1);
+      assert.ok(elements['#preview'].classList.contains('error'));
+
+      elements['#markdown'].input();
+      poll();
+      assert.equal(attempts, 2);
+      assert.equal(workers[0].request.markdown, 'Hello');
+      workers[0].reply({ parsed: '<p>Hello</p>' });
+      assert.equal(elements['#html'].value, '<p>Hello</p>');
+      assert.ok(!elements['#preview'].classList.contains('error'));
     });
 
     it('handles a synchronous Worker reply', async() => {
@@ -363,11 +677,18 @@ describe('demo', () => {
       const { elements, workers: [worker], poll } = await loadDemo();
       worker.reply({ parsed: 'Initial preview' });
       elements['#clear'].click();
+      const defaults = worker.request;
+      elements['#markdown'].value = 'Edited';
+      elements['#markdown'].input();
+      poll();
       assert.equal(worker.request.task, 'defaults');
 
       elements['#options'].value = '{"breaks":true}';
       elements['#options'].input();
-      worker.reply({ defaults: { breaks: false } });
+      poll();
+      assert.equal(worker.request.markdown, 'Edited');
+      assert.equal(worker.request.options.breaks, true);
+      worker.reply({ ...defaults, defaults: { breaks: false } });
       await nextTurn();
       assert.equal(elements['#options'].value, '{"breaks":true}');
       poll();
@@ -381,10 +702,18 @@ describe('demo', () => {
       worker.reply({ parsed: 'Initial preview' });
       elements['#clear'].click();
       assert.equal(worker.request.version, '../');
+      const defaults = worker.request;
+      elements['#markdown'].value = 'Edited';
+      elements['#markdown'].input();
+      poll();
+      assert.equal(worker.request.task, 'defaults');
 
       elements['#markedVersion'].value = 'commonmark';
       elements['#markedVersion'].change();
-      worker.reply({ defaults: { gfm: true } });
+      poll();
+      assert.equal(worker.request.markdown, 'Edited');
+      assert.equal(worker.request.version, 'commonmark');
+      worker.reply({ ...defaults, defaults: { gfm: true } });
       await nextTurn();
       poll();
       assert.equal(worker.request.version, 'commonmark');
@@ -392,45 +721,85 @@ describe('demo', () => {
       assert.equal(worker.request.options.gfm, false);
     });
 
-    it('updates the preview when Clear finishes loading defaults after a parse', async() => {
-      const { elements, workers: [worker], poll } = await loadDemo({
-        search: '?text=Hello&options={"gfm":false}',
-      });
-      worker.reply({ parsed: 'Initial preview' });
+    it('retries the latest edit after Clear fails to load defaults', async() => {
+      const { elements, workers, poll } = await loadDemo();
+      workers[0].reply({ parsed: 'Initial preview' });
       elements['#clear'].click();
-      const defaults = worker.request;
-      assert.equal(defaults.task, 'defaults');
-
-      elements['#markdown'].value = '- [x] Item';
+      elements['#markdown'].value = 'Retry';
       elements['#markdown'].input();
       poll();
-      assert.equal(worker.request.task, 'parse');
-      assert.equal(worker.request.options.gfm, false);
-      const oldParse = worker.request;
-      worker.reply({ parsed: 'Old preview' });
-
-      worker.reply({ id: defaults.id, task: defaults.task, defaults: { gfm: true } });
+      assert.equal(workers[0].request.task, 'defaults');
+      workers[0].onerror(new Error('Failed to load defaults'));
       await nextTurn();
+
+      elements['#markdown'].input();
       poll();
-      assert.equal(JSON.parse(elements['#options'].value).gfm, true);
-      assert.notEqual(worker.request.id, oldParse.id);
-      assert.equal(worker.request.markdown, '- [x] Item');
-      assert.equal(worker.request.options.gfm, true);
+      assert.equal(workers[1].request.task, 'parse');
+      assert.equal(workers[1].request.markdown, 'Retry');
+      workers[1].reply({ parsed: 'Recovered' });
+      assert.equal(elements['#html'].value, 'Recovered');
+      assert.ok(!elements['#preview'].classList.contains('error'));
     });
 
+    for (const gfm of [false, true]) {
+      it(`waits for Clear defaults across consecutive edits (initial gfm: ${gfm})`, async() => {
+        const requests = [];
+        const { elements, workers, poll } = await loadDemo({
+          search: '?text=Hello&version=commonmark&options=' + encodeURIComponent(JSON.stringify({ gfm }, null, ' ')),
+          onPost: worker => requests.push(worker.request.task),
+        });
+        const [worker] = workers;
+        worker.reply({ parsed: 'Initial preview' });
+        elements['#clear'].click();
+
+        for (const text of ['- [x]', '- [x] I', '- [x] Item']) {
+          elements['#markdown'].value = text;
+          elements['#markdown'].input();
+          poll();
+          assert.equal(new URLSearchParams(elements['#permalink'].href).get('text'), text);
+        }
+
+        assert.equal(workers.length, 1);
+        assert.deepEqual(requests, ['parse', 'defaults']);
+        worker.reply({ defaults: { gfm: true } });
+        poll();
+        assert.deepEqual(requests, ['parse', 'defaults', 'parse']);
+        assert.equal(worker.request.markdown, '- [x] Item');
+        assert.equal(worker.request.options.gfm, true);
+        worker.reply({ parsed: 'Latest preview' });
+        assert.equal(elements['#html'].value, 'Latest preview');
+      });
+    }
+
     it('keeps a slow request pending and renders its late reply', async() => {
-      const { elements, workers, warnings } = await loadDemo();
+      const { elements, workers, warnings, poll } = await loadDemo();
       const [warn] = warnings;
       warnings.delete(warn);
       warn();
       assert.equal(elements['#html'].value, 'Marked has taken longer than 1 second to respond...');
       assert.ok(elements['#preview'].classList.contains('error'));
 
+      elements['#markdown'].input();
+      poll();
+      assert.equal(workers.length, 1);
       workers[0].reply({ parsed: 'Late result', lexed: 'Tokens' });
       assert.equal(elements['#html'].value, 'Late result');
       assert.equal(elements['#lexer'].value, 'Tokens');
       assert.ok(!elements['#preview'].classList.contains('error'));
       assert.equal(warnings.size, 0);
+    });
+
+    it('retries the same input after a Worker failure on the next edit', async() => {
+      const { elements, workers, poll } = await loadDemo();
+      workers[0].onerror();
+      poll();
+      assert.equal(workers.length, 1);
+
+      elements['#markdown'].input();
+      poll();
+      assert.equal(workers.length, 2);
+      workers[1].reply({ parsed: 'Recovered' });
+      assert.equal(elements['#html'].value, 'Recovered');
     });
 
     it('recovers from a Worker error after startup when a working version is selected', async() => {
@@ -473,6 +842,28 @@ describe('demo', () => {
       workers[1].reply({ parsed: '<p>Recovered</p>', lexed: '' });
       assert.equal(body.innerHTML, '<p>Recovered</p>');
     });
+  });
+
+  it('updates response time without pulsing when reduced motion is requested', async(t) => {
+    const motion = { matches: true };
+    const { elements, workers: [worker], poll } = await loadDemo({
+      search: '?text=Hello&options={}',
+      matchMedia: query => query === '(prefers-reduced-motion: reduce)' ? motion : { matches: false },
+    });
+    const timer = elements['#responseTime'];
+    const animate = t.mock.method(timer, 'animate');
+
+    worker.reply({ parsed: 'Hello', time: 12 });
+    assert.equal(timer.textContent, '12ms');
+    assert.equal(animate.mock.callCount(), 0);
+
+    motion.matches = false;
+    elements['#markdown'].value = 'Updated';
+    elements['#markdown'].input();
+    poll();
+    worker.reply({ parsed: 'Updated', time: 34 });
+    assert.equal(timer.textContent, '34ms');
+    assert.equal(animate.mock.callCount(), 1);
   });
 
   describe('files', () => {
@@ -632,6 +1023,23 @@ describe('demo', () => {
       assert.equal(html.scrollTop, 0);
     });
 
+    it('leaves Quick Reference where the reader scrolls during a slow parse', async() => {
+      const { panes, workers: [worker], edit, warn } = await loadPreview({
+        search: '?text=Hello&options={}&outputType=quickref',
+      });
+      const quickref = panes.find(pane => pane.id === 'quickref');
+      Object.assign(quickref, { clientHeight: 100, scrollHeight: 900, scrollTop: 200 });
+
+      edit('Slow edit');
+      warn();
+      assert.equal(quickref.scrollTop, 200);
+      quickref.scrollTop = 500;
+      warn();
+      assert.equal(quickref.scrollTop, 500);
+      worker.reply({ parsed: 'Updated' });
+      assert.equal(quickref.scrollTop, 500);
+    });
+
     it('discards the saved scroll position when clearing during a warning', async() => {
       const { body, elements, workers } = await startSlowEdit();
       elements['#clear'].click();
@@ -657,6 +1065,34 @@ describe('demo', () => {
       edit('Replace slow parse');
       edit('Retry');
       checkPreviewAtTop(workers[1], body);
+    });
+
+    it('uses the current edit when opening the permalink before the GFM debounce ends', async() => {
+      const requests = [];
+      let url;
+      const { elements, workers: [worker], timeouts, poll } = await loadDemo({
+        search: '?text=Hello&options={}&version=gfm-readme',
+        replaceState(state, title, href) { url = href; },
+        onPost: w => requests.push(w.request.markdown),
+      });
+      worker.reply({ parsed: '<p>Hello</p>' });
+
+      const link = elements['#permalink'];
+      for (const event of ['click', 'auxclick', 'contextmenu']) {
+        const text = 'New & ' + event;
+        elements['#markdown'].value = text;
+        elements['#markdown'].input();
+        link[event]?.();
+        assert.equal(new URLSearchParams(link.href).get('text'), text);
+        assert.equal(new URLSearchParams(url).get('text'), 'Hello');
+        poll();
+        assert.deepEqual(requests, ['Hello']);
+      }
+
+      timeouts.findLast(t => t.delay === 500).callback();
+      poll();
+      assert.deepEqual(requests, ['Hello', 'New & contextmenu']);
+      assert.equal(url, link.href);
     });
 
     it('opens the editor and parses the initial text when history updates are blocked', async() => {
@@ -802,6 +1238,27 @@ describe('demo', () => {
       assert.equal(elements['#versionStatus'].textContent, '');
       assert.equal(workers[0].request.version, 'gfm-readme');
       assert.match(elements['#permalink'].href, /version=gfm-readme$/);
+    });
+
+    it('retries a failed GFM preview when an edit is undone before the debounce', async() => {
+      const requests = [];
+      const { elements, workers: [worker], timeouts, poll } = await loadDemo({
+        search: '?text=Hello&options={}&version=gfm-readme',
+        onPost: w => requests.push(w.request.markdown),
+      });
+      worker.reply({ error: true, parsed: 'Offline' });
+      poll();
+      assert.deepEqual(requests, ['Hello']);
+
+      elements['#markdown'].value = 'Hello!';
+      elements['#markdown'].input();
+      elements['#markdown'].value = 'Hello';
+      elements['#markdown'].input();
+      timeouts.findLast(t => t.delay === 500).callback();
+      poll();
+      assert.deepEqual(requests, ['Hello', 'Hello']);
+      worker.reply({ parsed: '<p>Hello</p>' });
+      assert.equal(elements['#html'].value, '<p>Hello</p>');
     });
 
     for (const version of ['gfm-comment', 'gfm-readme']) {

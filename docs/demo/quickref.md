@@ -102,8 +102,8 @@ You might want a few advanced lists:
 - How to create nested lists
   1. Start your regular list
   2. Indent nested lists with two spaces
-  3. Further nesting means you should indent with two more spaces
-    * This line is indented with four spaces.
+  3. To nest a bullet under this item, indent it three more spaces
+     * This line is indented with five spaces.
 
 - List items can be quite lengthy. You can keep typing and either continue
 them on the next line with no indentation.
