@@ -1838,8 +1838,25 @@ br
     });
   });
 
-  describe('list fenced code tabs with custom tokenizers', () => {
+  describe('list code tabs with custom tokenizers', () => {
     const md = '- a\n  ```\n  \tx\n  ```\n';
+
+    it('keeps the indentation chosen by a custom code tokenizer in a list', () => {
+      const input = '- Build\n\n      \trun\n';
+      assert.match(marked.parse(input), /<code>\trun\n<\/code>/);
+
+      marked.use({
+        tokenizer: {
+          code(src) {
+            if (src.startsWith('    ')) {
+              return { type: 'code', raw: src, codeBlockStyle: 'indented', text: '    run' };
+            }
+            return false;
+          },
+        },
+      });
+      assert.match(marked.parse(input), /<code> {4}run\n<\/code>/);
+    });
 
     it('does not overwrite a custom fences tokenizer code token', () => {
       marked.use({
