@@ -204,7 +204,7 @@ export const other = {
   lheadingLineInterrupt: createLheading(lheadingInterruptCore, headingInterrupt),
   lheadingContInterrupt: createLheading(lheadingContInterruptCore, headingInterrupt),
 };
-const _paragraph = /^([^\n]+(?:\n(?!hr|heading|lheading|blockquote|fences|list|html|table|[ \t]+\n)[^\n]+)*)/;
+const _paragraph = /^([^\n]+(?:\n(?!hr|heading|lheading|blockquote|fences|list|html|table|[ \t]+(?:\n|$))[^\n]+)*)/;
 const blockText = /^[^\n]+/;
 const _blockLabel = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\\n]|\n(?![ \t]*\n))+/;
 // CommonMark allows non-ASCII whitespace in bare reference destinations.
