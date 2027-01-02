@@ -526,9 +526,11 @@ const anyPunctuationOutsideCode = edit(/(`+)(?:[^`]|[^`][\s\S]*?[^`])\1(?!`)|`+|
   .replace(/punct/g, _punctuation)
   .getRegex();
 
-const autolink = edit(/^<(scheme:[^ \x00-\x1f<>]*|email)>/)
+const createAutolink = (pedantic = false) => edit(/^<(scheme:[^ \x00-\x1f<>]*|email)>/)
   .replace('scheme', /[a-zA-Z][a-zA-Z0-9+.-]{1,31}/)
-  .replace('email', /[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+(@)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+(?![-_])/)
+  .replace('email', /[a-zA-Z0-9.!#$%&'*+/=?caret_`{|}~-]+(@)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+(?![-_])/)
+  // edit() strips literal carets as anchors. Markdown.pl excludes them here.
+  .replace('caret', pedantic ? '' : /\x5e/)
   .getRegex();
 
 const _inlineComment = edit(_comment).replace('(?:-->|$)', '-->').getRegex();
@@ -644,7 +646,7 @@ const _extendedEmailProtocol = edit(/(?:mailto:email|xmpp:email(?:\/[A-Za-z0-9@.
 const inlineNormal = {
   anyPunctuation,
   anyPunctuationOutsideCode,
-  autolink,
+  autolink: createAutolink(),
   blockSkip,
   br,
   code: inlineCode,
@@ -674,6 +676,7 @@ type InlineKeys = keyof typeof inlineNormal;
 
 const inlinePedantic: Record<InlineKeys, RegExp> = {
   ...inlineNormal,
+  autolink: createAutolink(true),
   emStrongLDelim: emStrongLDelimPedantic,
   emStrongRDelimAst: emStrongRDelimAstPedantic,
   emStrongRDelimUnd: emStrongRDelimUndPedantic,
