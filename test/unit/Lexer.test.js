@@ -3044,6 +3044,56 @@ paragraph
     });
   });
 
+  describe('reusing a Lexer', () => {
+    for (const gfm of [true, false]) {
+      it(`should accumulate complete Markdown parts without changing earlier tokens (gfm: ${gfm})`, () => {
+        const lexer = new Lexer({ gfm });
+        const tokens = lexer.lex('First paragraph\n');
+        const first = tokens[0];
+        const firstSnapshot = structuredClone(first);
+        const links = tokens.links;
+
+        // Definitions and indented code cannot interrupt a paragraph within
+        // a part, but a new lex() call starts another complete part.
+        for (const part of ['[guide]: /guide\n\n', '    code\n', '\n', 'Last paragraph\n']) {
+          const expected = Lexer.lex(part, { gfm });
+          const before = tokens.length;
+          assert.strictEqual(lexer.lex(part), tokens);
+          assert.strictEqual(tokens.length, before + expected.length);
+          assert.deepStrictEqual(tokens.slice(before), [...expected]);
+          assert.strictEqual(tokens[0], first);
+          assert.deepStrictEqual(first, firstSnapshot);
+          assert.strictEqual(tokens.links, links);
+        }
+        assert.deepEqual(links.guide, { href: '/guide', title: undefined });
+        assert.strictEqual(lexer.lex('[guide]')[tokens.length - 1].tokens[0].href, '/guide');
+      });
+    }
+
+    it('should still continue a paragraph whose inline tokens are pending', () => {
+      const lexer = new Lexer({ gfm: false });
+      const tokens = lexer.blockTokens('First paragraph\n', lexer.tokens);
+      assert.deepStrictEqual(tokens[0].tokens, []);
+      assert.strictEqual(lexer.lex('[guide]: /guide\n'), tokens);
+      assert.strictEqual(tokens.length, 1);
+      assert.strictEqual(tokens[0].text, 'First paragraph\n[guide]: /guide');
+      assert.strictEqual(tokens[0].tokens[0].text, tokens[0].text);
+      assert.strictEqual(tokens.links.guide, undefined);
+    });
+
+    it('should retain first reference definitions across parts and not retokenize completed content', () => {
+      const lexer = new Lexer();
+      const tokens = lexer.lex('[guide]');
+      const first = structuredClone(tokens[0]);
+      lexer.lex('[guide]: /first\n\n[guide]');
+      assert.deepStrictEqual(tokens[0], first);
+      assert.strictEqual(tokens.at(-1).tokens[0].href, '/first');
+      lexer.lex('[guide]: /second\n\n[guide]');
+      assert.strictEqual(tokens.at(-1).tokens[0].href, '/first');
+      assert.strictEqual(tokens.links.guide.href, '/first');
+    });
+  });
+
   describe('inline tag closer hints', () => {
     it('isolates closer hints across sequential, nested, and direct tokenizer calls', () => {
       const tokenizer = new Tokenizer();
