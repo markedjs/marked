@@ -1077,7 +1077,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * a closer. Delimiters that end a url are not part of it and stay unmasked.
    */
   #maskUrls(src: string, originalSrc: string): string {
-    const { urlStart, notBeforeProtocol, notBeforeWww, urlEnd, urlEndOrDelimiter, urlDelimiters } = this.tokenizer.rules.other;
+    const { urlStart, urlDomain, notBeforeProtocol, notBeforeWww, urlEnd, urlEndOrDelimiter, urlDelimiters } = this.tokenizer.rules.other;
     const { url } = this.tokenizer.rules.inline;
     let masked = '';
     let last = 0;
@@ -1105,13 +1105,22 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
       if (stop.index >= runEnd) continue;
 
-      // A bare email, like `www.foo_@example.com`, has no first group
-      const cap = url.exec(originalSrc.slice(start, runEnd));
-      if (!cap?.[1]) continue;
-      const end = start + findAutolinkEnd(cap[0]);
+      let link: string;
+      if (url === defaultInlineGfm.url) {
+        // Only check the domain. The rule would go on to look for an email, up
+        // to the end of the text each time.
+        urlDomain.lastIndex = urlStart.lastIndex;
+        if (!urlDomain.test(originalSrc)) continue;
+        link = originalSrc.slice(start, runEnd);
+      } else {
+        const cap = url.exec(originalSrc.slice(start, runEnd));
+        if (!cap?.[0] || cap[2] === '@') continue;
+        link = cap[0];
+      }
+      const end = start + findAutolinkEnd(link);
       masked += src.slice(last, start) + src.slice(start, end).replace(urlDelimiters, 'a');
       last = end;
-      urlStart.lastIndex = Math.max(urlStart.lastIndex, start + cap[0].length);
+      urlStart.lastIndex = Math.max(urlStart.lastIndex, start + link.length);
     }
     return masked + src.slice(last);
   }
