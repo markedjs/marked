@@ -149,7 +149,7 @@ export async function main(nodeProcess) {
           break;
         case '-t':
         case '--tokens':
-          tokens = true;
+          tokens = argValue !== 'false';
           break;
         case '-c':
         case '--config':
@@ -157,14 +157,20 @@ export async function main(nodeProcess) {
           break;
         case '-n':
         case '--no-clobber':
-          noclobber = true;
+          noclobber = argValue !== 'false';
           break;
         case '-h':
         case '--help':
-          return await help();
+          if (argValue !== 'false') {
+            return await help();
+          }
+          break;
         case '-v':
         case '--version':
-          return await version();
+          if (argValue !== 'false') {
+            return await version();
+          }
+          break;
         default:
           if (arg.indexOf('--') === 0) {
             opt = camelize(arg.replace(/^--(no-)?/, ''));
