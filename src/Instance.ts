@@ -70,26 +70,25 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
     return this.walkTokensWithExtensions(tokens, callback, this.defaults.extensions);
   }
 
-  private walkTokensWithExtensions(tokens: Token[] | TokensList, callback: (this: this, token: Token) => MaybePromise | MaybePromise[], extensions: MarkedOptions<ParserOutput, RendererOutput>['extensions']) {
-    const values: MaybePromise[] = [];
+  private walkTokensWithExtensions(tokens: Token[] | TokensList, callback: (this: this, token: Token) => MaybePromise | MaybePromise[], extensions: MarkedOptions<ParserOutput, RendererOutput>['extensions'], values: MaybePromise[] = []) {
     for (const token of tokens) {
       pushValues(values, callback.call(this, token));
       switch (token.type) {
         case 'table': {
           const tableToken = token as Tokens.Table;
           for (const cell of tableToken.header) {
-            pushValues(values, this.walkTokensWithExtensions(cell.tokens, callback, extensions));
+            this.walkTokensWithExtensions(cell.tokens, callback, extensions, values);
           }
           for (const row of tableToken.rows) {
             for (const cell of row) {
-              pushValues(values, this.walkTokensWithExtensions(cell.tokens, callback, extensions));
+              this.walkTokensWithExtensions(cell.tokens, callback, extensions, values);
             }
           }
           break;
         }
         case 'list': {
           const listToken = token as Tokens.List;
-          pushValues(values, this.walkTokensWithExtensions(listToken.items, callback, extensions));
+          this.walkTokensWithExtensions(listToken.items, callback, extensions, values);
           break;
         }
         default: {
@@ -101,11 +100,11 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
             children.forEach((childTokens) => {
               if (genericToken[childTokens]) {
                 const tokens = genericToken[childTokens].flat(Infinity) as Token[] | TokensList;
-                pushValues(values, this.walkTokensWithExtensions(tokens, callback, extensions));
+                this.walkTokensWithExtensions(tokens, callback, extensions, values);
               }
             });
           } else if (genericToken.tokens) {
-            pushValues(values, this.walkTokensWithExtensions(genericToken.tokens, callback, extensions));
+            this.walkTokensWithExtensions(genericToken.tokens, callback, extensions, values);
           }
         }
       }
