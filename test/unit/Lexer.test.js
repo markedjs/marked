@@ -3433,4 +3433,45 @@ paragraph
       assert.strictEqual(customTokenizer.calls, 1);
     });
   });
+
+  describe('paragraph trailing spaces and tabs', () => {
+    it('keeps trailing spaces and tabs in raw while stripping them from text and inline tokens', () => {
+      const tokens = Lexer.lex('foo  \t', { gfm: false });
+      assert.strictEqual(tokens[0].type, 'paragraph');
+      assert.strictEqual(tokens[0].raw, 'foo  \t');
+      assert.strictEqual(tokens[0].text, 'foo');
+      assert.deepStrictEqual(tokens[0].tokens, [
+        { type: 'text', raw: 'foo', text: 'foo', escaped: false },
+      ]);
+    });
+
+    it('preserves hard line breaks when paragraphs or text tokens merge', () => {
+      const instance = new Marked();
+      assert.strictEqual(instance.parse('foo  \n[a]: /u', { gfm: false }), '<p>foo<br>[a]: /u</p>\n');
+      assert.strictEqual(instance.parse('foo  \n    bar  ', { gfm: false }), '<p>foo<br>bar</p>\n');
+      assert.strictEqual(instance.parse('- foo  \n  bar\t', { gfm: false }), '<ul>\n<li>foo<br>bar</li>\n</ul>\n');
+      assert.strictEqual(instance.parse('- foo  \n  [a]: /u  ', { gfm: false }), '<ul>\n<li>foo<br>[a]: /u</li>\n</ul>\n');
+      assert.strictEqual(instance.parse('foo  \nbar | baz\n--  ', { gfm: true }), '<h2>foo<br>bar | baz</h2>\n');
+      assert.strictEqual(instance.parse('> > a  \n#text  ', { gfm: false }), '<blockquote>\n<blockquote>\n<p>a<br>#text</p>\n</blockquote>\n</blockquote>\n');
+    });
+
+    it('does not alter pedantic mode or custom paragraph tokenizers', () => {
+      const pedantic = new Marked();
+      assert.strictEqual(pedantic.parse('foo  ', { pedantic: true }), '<p>foo  </p>\n');
+
+      const custom = new Marked({
+        tokenizer: {
+          paragraph(src) {
+            return {
+              type: 'paragraph',
+              raw: src,
+              text: src,
+              tokens: this.lexer.inline(src),
+            };
+          },
+        },
+      });
+      assert.strictEqual(custom.parse('foo  '), '<p>foo  </p>\n');
+    });
+  });
 });
