@@ -27,6 +27,24 @@ function expectInlineTokens({ md, options, tokens, links = {} }) {
 
 describe('Lexer', () => {
   describe('rules', () => {
+    it('respects a custom beginningSpace rule in indented fences', () => {
+      const { tokenizer } = new Lexer();
+      const { rules } = tokenizer;
+      tokenizer.rules = { ...rules, other: { ...rules.other, beginningSpace: /^ / } };
+      assert.strictEqual(tokenizer.fences('  ~~~\n  x\n  y\n  ~~~').text, ' x\n y');
+    });
+
+    it('respects an in-place beginningSpace override in indented fences', () => {
+      const { tokenizer } = new Lexer();
+      const { beginningSpace } = tokenizer.rules.other;
+      try {
+        beginningSpace.exec = line => /^ /.exec(line);
+        assert.strictEqual(tokenizer.fences('  ~~~\n  x\n  ~~~').text, ' x');
+      } finally {
+        delete beginningSpace.exec;
+      }
+    });
+
     it('should not scan lazy lines after an initial quoted code line', () => {
       const rule = new Lexer().tokenizer.rules.block.blockquote;
       assert.strictEqual(rule.exec('>     y\n    x\n>     y\n')[0], '>     y\n');
