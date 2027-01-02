@@ -310,6 +310,7 @@ function restoreFenceTabs(tokens: Token[], tabLines: string[], startLine: number
           itemLine += countNewlines(items[j].raw);
         }
       }
+      continue;
     }
     if (token.type !== 'code' || token.codeBlockStyle === 'indented') {
       continue;
@@ -318,7 +319,7 @@ function restoreFenceTabs(tokens: Token[], tabLines: string[], startLine: number
     const rawLines = lines.at(-1) ? lines : lines.slice(0, -1);
     const opener = rawLines[0].trimStart();
     const open = other.blockquoteFenceOpen.exec(rawLines[0])?.[1];
-    const close = other.blockquoteFenceClose.exec(rawLines.at(-1)!)?.[1];
+    const close = rawLines.length > 1 ? other.blockquoteFenceClose.exec(rawLines.at(-1)!)?.[1] : undefined;
     // A custom tokenizer can return a raw with other line breaks than the source
     if (!open || !tabLines[openLine]?.endsWith(opener)) {
       continue;
@@ -864,9 +865,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       // restoreFenceTabs), but never over a custom fences tokenizer or
       // block extension, whose code text is its own.
       const canRestoreTabs = !this.options.pedantic
-        && this.fences === _Tokenizer.prototype.fences
+        && this.fences === defaultBlockTokenizer.fences
         && !this.options.extensions?.block?.length;
-      const walkLists = this.list === _Tokenizer.prototype.list;
+      const walkLists = this.list === defaultBlockTokenizer.list;
       // Check if current bullet point can start a new List Item
       while (src && (cap = itemRegex.exec(src)) && !block.hr.test(src)) {
         let itemContents = '';

@@ -1858,6 +1858,25 @@ br
       assert.strictEqual(marked.parse(nested), '<ul>\n<li>a<ul>\n<li><pre><code>custom list\n</code></pre>\n</li>\n</ul>\n</li>\n</ul>\n');
     });
 
+    for (const method of ['list', 'fences']) {
+      it(`does not overwrite the code text of a patched Tokenizer.prototype.${method}`, () => {
+        const original = Tokenizer.prototype[method];
+        const patch = mock.method(Tokenizer.prototype, method, function(src) {
+          const token = original.call(this, src);
+          const code = token?.type === 'code' ? token : token?.items[0].tokens.find(t => t.type === 'code');
+          if (code) {
+            code.text = 'custom';
+          }
+          return token;
+        });
+        try {
+          assert.strictEqual(marked.parse('- a\n  - ```\n    \tb\n    ```\n'), '<ul>\n<li>a<ul>\n<li><pre><code>custom\n</code></pre>\n</li>\n</ul>\n</li>\n</ul>\n');
+        } finally {
+          patch.mock.restore();
+        }
+      });
+    }
+
     it('does not restore tabs from other lines after a custom text token without its line breaks', () => {
       marked.use({
         tokenizer: {
