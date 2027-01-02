@@ -1,9 +1,10 @@
 const versionCache = {};
+const loadingVersions = new Map();
 const gfmModes = {
   'gfm-comment': 'gfm',
   'gfm-readme': 'markdown',
 };
-let currentVersion;
+let latestRequestId = 0;
 
 function isGfmVersion(ver) {
   return Object.hasOwn(gfmModes, ver);
@@ -18,20 +19,36 @@ onunhandledrejection = (e) => {
 };
 
 onmessage = function(e) {
-  if (e.data.version === currentVersion) {
-    parse(e);
+  const ver = e.data.version;
+  latestRequestId = e.data.id;
+  if (Object.hasOwn(versionCache, ver)) {
+    parse(e, ver);
   } else {
-    loadVersion(e.data.version).then(() => {
-      parse(e);
-    });
+    loadVersion(ver).then(
+      () => {
+        parse(e, ver);
+      },
+      (err) => {
+        if (e.data.id === latestRequestId) {
+          throw err;
+        }
+        if (e.data.task === 'defaults') {
+          postMessage({
+            id: e.data.id,
+            task: e.data.task,
+            defaults: {},
+          });
+        }
+      },
+    );
   }
 };
 
-function getDefaults() {
-  if (isExternalVersion(currentVersion)) {
+function getDefaults(ver) {
+  if (isExternalVersion(ver)) {
     return {};
   }
-  const marked = versionCache[currentVersion];
+  const marked = versionCache[ver];
   let defaults = {};
   if (typeof marked.getDefaults === 'function') {
     defaults = marked.getDefaults();
@@ -46,8 +63,8 @@ function getDefaults() {
   return defaults;
 }
 
-function mergeOptions(options) {
-  const defaults = getDefaults();
+function mergeOptions(options, ver) {
+  const defaults = getDefaults(ver);
   const opts = {};
   const invalidOptions = [
     'renderer',
@@ -66,26 +83,26 @@ function mergeOptions(options) {
   return opts;
 }
 
-function parse(e) {
+function parse(e, ver) {
   switch (e.data.task) {
     case 'defaults': {
       postMessage({
         id: e.data.id,
         task: e.data.task,
-        defaults: getDefaults(),
+        defaults: getDefaults(ver),
       });
       break;
     }
     case 'parse': {
-      if (isExternalVersion(currentVersion)) {
+      if (isExternalVersion(ver)) {
         const startTime = new Date();
-        Promise.resolve(versionCache[currentVersion].parse(e.data.markdown))
+        Promise.resolve(versionCache[ver].parse(e.data.markdown))
           .then((parsed) => {
             const endTime = new Date();
             postMessage({
               id: e.data.id,
               task: e.data.task,
-              version: currentVersion,
+              version: ver,
               lexed: '',
               parsed,
               time: endTime - startTime,
@@ -95,7 +112,7 @@ function parse(e) {
             postMessage({
               id: e.data.id,
               task: e.data.task,
-              version: currentVersion,
+              version: ver,
               lexed: '',
               parsed: `Error: ${err.message}`,
               time: 0,
@@ -104,9 +121,9 @@ function parse(e) {
           });
         break;
       }
-      const marked = versionCache[currentVersion];
+      const marked = versionCache[ver];
       // marked 0.0.1 had tokens array as the second parameter of lexer and no options
-      const options = currentVersion.endsWith('@0.0.1') ? [] : mergeOptions(e.data.options);
+      const options = ver.endsWith('@0.0.1') ? [] : mergeOptions(e.data.options, ver);
       const startTime = new Date();
       const lexed = marked.lexer(e.data.markdown, options);
       const lexedList = jsonString(lexed);
@@ -115,7 +132,7 @@ function parse(e) {
       postMessage({
         id: e.data.id,
         task: e.data.task,
-        version: currentVersion,
+        version: ver,
         lexed: lexedList,
         parsed,
         time: endTime - startTime,
@@ -183,10 +200,15 @@ function fetchMarked(file) {
 }
 
 function loadVersion(ver) {
+  if (Object.hasOwn(versionCache, ver)) {
+    return Promise.resolve();
+  }
+  const pending = loadingVersions.get(ver);
+  if (pending) {
+    return pending;
+  }
   let promise;
-  if (versionCache[ver]) {
-    promise = Promise.resolve();
-  } else if (ver === 'commonmark') {
+  if (ver === 'commonmark') {
     promise = import('https://cdn.jsdelivr.net/npm/commonmark@0.31.2/+esm')
       .then((cm) => {
         const reader = new cm.Parser();
@@ -251,9 +273,7 @@ function loadVersion(ver) {
         }
       });
   }
-  return promise.then(() => {
-    currentVersion = ver;
-  }).catch((err) => {
+  const tracked = promise.catch((err) => {
     console.error(err);
     let errorMsg = 'Cannot load that version of marked';
     if (ver === 'commonmark') {
@@ -262,5 +282,9 @@ function loadVersion(ver) {
       errorMsg = `Cannot load ${ver}`;
     }
     throw new Error(errorMsg);
+  }).finally(() => {
+    loadingVersions.delete(ver);
   });
+  loadingVersions.set(ver, tracked);
+  return tracked;
 }

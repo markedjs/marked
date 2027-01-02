@@ -157,6 +157,141 @@ describe('demo', () => {
       assert.equal(inheritedRes.parsed, '<p>foo\nbar</p>\n');
     });
 
+    it('isolates overlapping requests from global version changes and duplicate bundle loads', async() => {
+      let releaseBundle;
+      let finishGithub;
+      const bundleFetches = [];
+      const replies = [];
+      const rejections = [];
+      const context = {
+        testMarked: marked,
+        fetch: (url) => {
+          if (url === 'https://api.github.com/markdown') {
+            return new Promise((resolve) => {
+              finishGithub = () => resolve(new Response('<p>GitHub preview</p>'));
+            });
+          }
+          bundleFetches.push(url);
+          return new Promise((resolve) => {
+            releaseBundle = () => resolve(new Response('globalThis.marked = testMarked;'));
+          });
+        },
+        postMessage(data) {
+          replies.push(data);
+        },
+        console: { error() {} },
+      };
+      runInNewContext(demoWorker, context);
+      context.onunhandledrejection = (e) => {
+        rejections.push(e.reason);
+      };
+
+      // Clear requests defaults for a release bundle while the user switches to GFM Readme.
+      context.onmessage({ data: { id: 1, task: 'defaults', version: 'release-a' } });
+      context.onmessage({ data: { id: 2, task: 'parse', version: 'gfm-readme', markdown: 'Hello', options: {} } });
+      await nextTurn();
+      releaseBundle();
+      await nextTurn();
+      finishGithub();
+      await nextTurn();
+
+      const gfmReply = replies.find(r => r.id === 2);
+      assert.equal(gfmReply?.version, 'gfm-readme');
+      assert.equal(gfmReply?.parsed, '<p>GitHub preview</p>');
+
+      // Editing options while Clear is still downloading the same release only fetches the bundle once.
+      bundleFetches.length = 0;
+      context.onmessage({ data: { id: 3, task: 'defaults', version: 'release-b' } });
+      context.onmessage({
+        data: { id: 4, task: 'parse', version: 'release-b', markdown: 'one\ntwo', options: { breaks: true } },
+      });
+      await nextTurn();
+      releaseBundle();
+      await nextTurn();
+
+      assert.deepEqual(bundleFetches, ['release-b/marked.min.js']);
+      assert.equal(replies.find(r => r.id === 4)?.parsed, '<p>one<br>two</p>\n');
+      assert.deepEqual(rejections, []);
+    });
+
+    it('ignores load failures from a superseded defaults request after switching versions', async(t) => {
+      let failSlowRelease = false;
+      const pendingRejects = [];
+      const workerContext = {
+        testMarked: marked,
+        fetch: (url) => {
+          if (url.startsWith('https://cdn.jsdelivr.net/npm/marked@18.4.5/')) {
+            if (failSlowRelease) {
+              return Promise.reject(new Error('CDN unreachable'));
+            }
+            return new Promise((_, reject) => {
+              pendingRejects.push(reject);
+            });
+          }
+          return Promise.resolve(new Response('globalThis.marked = testMarked;'));
+        },
+        console: { error() {} },
+      };
+      runInNewContext(demoWorker, workerContext);
+
+      let activeWorker;
+      const onUnhandled = (reason) => {
+        try {
+          workerContext.onunhandledrejection({ reason });
+        } catch(err) {
+          activeWorker?.onerror?.(err);
+        }
+      };
+      process.on('unhandledRejection', onUnhandled);
+      t.after(() => process.off('unhandledRejection', onUnhandled));
+
+      const { elements, poll } = await loadDemo({
+        search: '?text=Initial&version=master&options={}',
+        fetch: async() => Response.json({ versions: ['18.4.5'], tags: { latest: '18.4.5' } }),
+        onPost(worker) {
+          activeWorker = worker;
+          workerContext.postMessage = (data) => worker.onmessage?.({ data });
+          queueMicrotask(() => workerContext.onmessage({ data: worker.request }));
+        },
+      });
+      await nextTurn();
+      assert.equal(elements['#html'].value, '<p>Initial</p>\n');
+
+      // Clear switches to 18.4.5 and requests its defaults; user switches back to master before CDN fails.
+      elements['#clear'].click();
+      await nextTurn();
+      elements['#markedVersion'].value = 'master';
+      elements['#markedVersion'].change();
+      elements['#markdown'].value = '# Still working';
+      elements['#markdown'].input();
+      poll();
+      await nextTurn();
+      assert.equal(elements['#html'].value, '<h1>Still working</h1>\n');
+
+      failSlowRelease = true;
+      for (const reject of pendingRejects) {
+        reject(new Error('CDN unreachable'));
+      }
+      await nextTurn();
+      await nextTurn();
+
+      assert.equal(elements['#html'].value, '<h1>Still working</h1>\n');
+      assert.ok(!elements['#preview'].classList.contains('error'));
+
+      // Selecting 18.4.5 again retries loading once the CDN recovers instead of reusing the failed promise.
+      failSlowRelease = false;
+      pendingRejects.length = 0;
+      workerContext.fetch = () => Promise.resolve(new Response('globalThis.marked = testMarked;'));
+      elements['#markedVersion'].value = '18.4.5';
+      elements['#markedVersion'].change();
+      poll();
+      await nextTurn();
+      await nextTurn();
+
+      assert.equal(elements['#html'].value, '<h1>Still working</h1>\n');
+      assert.ok(!elements['#preview'].classList.contains('error'));
+    });
+
     it('shows a startup error when the selected demo version fails to load', async() => {
       const { elements, workers: [worker] } = await loadDemo({ loadDefaults: true });
       assert.equal(worker.request.task, 'defaults');
