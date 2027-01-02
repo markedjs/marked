@@ -3108,6 +3108,45 @@ paragraph
       }
     });
 
+    it('gives autolink precedence over tag without calling custom autolink twice', () => {
+      let calls = 0;
+      const m = new Marked({
+        gfm: false,
+        tokenizer: {
+          autolink(src) {
+            if (src.startsWith('<')) calls++;
+            return undefined;
+          },
+        },
+      });
+      assert.strictEqual(m.parseInline('a <!foo@example.com> b'), 'a <!foo@example.com> b');
+      assert.strictEqual(calls, 1);
+
+      calls = 0;
+      assert.strictEqual(m.parseInline('a <plain'), 'a &lt;plain');
+      assert.strictEqual(calls, 1);
+    });
+
+    it('gives custom rules.inline.autolink precedence over tag including in-place mutations', () => {
+      const lexer = new Lexer({ gfm: false, pedantic: false });
+      const originalAutolink = lexer.tokenizer.rules.inline.autolink;
+      try {
+        lexer.tokenizer.rules.inline.autolink = /^<(span)>/;
+        const [em] = lexer.inlineTokens('*<span>*');
+        assert.strictEqual(em.type, 'em');
+        assert.strictEqual(em.tokens[0].type, 'link');
+        assert.strictEqual(em.tokens[0].raw, '<span>');
+
+        lexer.tokenizer.rules.inline.autolink = /^<(!--x)>/;
+        const link = lexer.tokenizer.link('[<!--x>](/u) -->');
+        assert.strictEqual(link?.type, 'link');
+        assert.strictEqual(link.tokens[0].type, 'link');
+        assert.strictEqual(link.tokens[0].raw, '<!--x>');
+      } finally {
+        lexer.tokenizer.rules.inline.autolink = originalAutolink;
+      }
+    });
+
     it('does not bypass custom rules.block overrides including in-place mutations', () => {
       const customHeading = /^(=+) (.*)(?:\n+|$)/;
       const replaced = new Lexer({ gfm: false, pedantic: false });

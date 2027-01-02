@@ -1,0 +1,18 @@
+<p>a <a href="mailto:!foo@example.com">!foo@example.com</a> b</p>
+<p>a <a href="mailto:!--foo@example.com">!--foo@example.com</a> <em>bar</em> --&gt;</p>
+<p>a <a href="mailto:?foo@example.com">?foo@example.com</a> <em>bar</em> ?&gt;</p>
+<p><em>a <a href="mailto:!--foo@example.com">!--foo@example.com</a></em> --&gt;</p>
+<p><em>a <a href="mailto:?foo@example.com">?foo@example.com</a></em> ?&gt;</p>
+<p><a href="/url">a <a href="mailto:!--foo@example.com">!--foo@example.com</a></a> --&gt;</p>
+<p><a href="/url">a <a href="mailto:?foo@example.com">?foo@example.com</a></a> ?&gt;</p>
+<p><a href="/url">a <a href="mailto:!--foo@example.com">!--foo@example.com</a></a> --&gt;</p>
+<p><img src="/img.png" alt="a !foo@example.com"></p>
+<p><img src="/img.png" alt="a !--foo@example.com"> --&gt;</p>
+<p>a <!notanemail> b</p>
+<p>a <!-- not an email --> b</p>
+<p>a <?php echo 1; ?> b</p>
+<p>[a <!--not-an-email>](/url) --></p>
+<p>[a <?not-an-email>](/url) ?></p>
+<!foo@example.com>
+<!--foo@example.com> -->
+<?foo@example.com> ?>

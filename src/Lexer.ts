@@ -1,4 +1,4 @@
-import { _Tokenizer, defaultBlockLexer, defaultBlockTokenizer, defaultInlineAnyPunctuationOutsideCode, defaultInlineAutolink, defaultInlineTag, tokenizeText } from './Tokenizer.ts';
+import { _Tokenizer, defaultBlockLexer, defaultBlockTokenizer, defaultInlineAnyPunctuationOutsideCode, defaultInlineAutolink, defaultInlineTag, matchInlineTagOrAutolink, tokenizeText } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import { other, block, inline, getEmailRules } from './rules.ts';
 import {
@@ -28,6 +28,7 @@ const CHAR_ZERO = 48; // 0
 const CHAR_NINE = 57; // 9
 const CHAR_LT = 60; // <
 const CHAR_GT = 62; // >
+const CHAR_QUESTION = 63; // ?
 const CHAR_UPPER_F = 70; // F
 const CHAR_UPPER_H = 72; // H
 const CHAR_LBRACKET = 91; // [
@@ -799,6 +800,16 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         continue;
       }
 
+      // autolink (CommonMark/GFM gives autolinks precedence over raw HTML;
+      // built-in rules only overlap on `<!` and `<?`)
+      const triedAutolink = !this.options.pedantic && c === CHAR_LT && (!useDefaultInline
+        || src.charCodeAt(1) === CHAR_EXCLAMATION || src.charCodeAt(1) === CHAR_QUESTION);
+      if (triedAutolink && (token = tokenizer.autolink(src))) {
+        src = src.slice(token.raw.length);
+        tokens.push(token);
+        continue;
+      }
+
       // tag
       if ((!useDefaultInline || c === CHAR_LT) && (token = tokenizer.tag(src))) {
         src = src.substring(token.raw.length);
@@ -937,7 +948,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // autolink
-      if ((!useDefaultInline || c === CHAR_LT) && (token = tokenizer.autolink(src))) {
+      if (!triedAutolink && (!useDefaultInline || c === CHAR_LT) && (token = tokenizer.autolink(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         continue;
@@ -1031,7 +1042,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const defaultTag = tag === defaultInlineTag;
     const defaultAutolink = autolink === defaultInlineAutolink;
     // Masking can hide the closing `>` of an autolink ending in `\>`.
-    const hasMasks = tagCloserFrame && src !== originalSrc;
+    const hasMasks = Boolean(tagCloserFrame && src !== originalSrc);
     let masked = '';
     let last = 0;
     let match: RegExpExecArray | null;
@@ -1055,8 +1066,16 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           continue;
         }
         // Escape placeholders must not extend an autolink past its real end.
-        const rest = originalSrc.slice(start);
-        const html = (canBeTag && tag.exec(rest)) || (canBeAutolink && autolink.exec(rest));
+        const html = matchInlineTagOrAutolink(
+          originalSrc.slice(start),
+          tag,
+          autolink,
+          canBeTag,
+          canBeAutolink,
+          defaultTag,
+          defaultAutolink,
+          this.options.pedantic,
+        );
         if (!html) {
           blockSkip.lastIndex = start + 1;
           continue;
