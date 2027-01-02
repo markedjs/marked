@@ -7,6 +7,7 @@ import {
   cachedLastPossibleDelCloserIndex,
   cachedLastPossibleEmStrongCloserIndex,
   endInlineCloserScan,
+  findClosingBracket,
   findCodeCloser,
   hasPossibleTagCloser,
   normalizeLabel,
@@ -51,6 +52,7 @@ const defaultInlineGfm = { ...inline.gfm };
 const defaultInlineBreaks = { ...inline.breaks };
 const defaultInlinePedantic = { ...inline.pedantic };
 const defaultInlineBlockSkip = inline.normal.blockSkip;
+const defaultInlineReflinkSearch = inline.normal.reflinkSearch;
 const defaultTokenizer = {
   ...defaultBlockTokenizer,
   emStrong: _Tokenizer.prototype.emStrong,
@@ -105,6 +107,103 @@ function maskEscapes(src: string): string {
     }
   }
   return masked + src.slice(last);
+}
+
+function isEscaped(source: string, offset: number): boolean {
+  let start = offset;
+  while (source[start - 1] === '\\') start--;
+  return (offset - start) % 2 !== 0;
+}
+
+/**
+ * End of the raw html or autolink that starts at `start`, or -1. `candidate` is
+ * what the html part of blockSkip matched there: a lone `<` has no closing `>`
+ * of its own, so it can only be a tag.
+ */
+function findHtmlEnd(src: string, start: number, candidate: string, tag: RegExp, autolink: RegExp, tagCloserFrame: TagCloserHintFrame): number {
+  if (isEscaped(src, start)) return -1;
+  const canBeTag = tag !== defaultInlineTag || hasPossibleTagCloser(tagCloserFrame, start);
+  const canBeAutolink = autolink !== defaultInlineAutolink || candidate !== '<';
+  if (!canBeTag && !canBeAutolink) return -1;
+  const rest = src.slice(start);
+  const html = (canBeTag && tag.exec(rest)) || (canBeAutolink && autolink.exec(rest));
+  // A custom rule may match nothing.
+  return html && html[0] ? start + html[0].length : -1;
+}
+
+/**
+ * Mask the backticks that do not delimit a code span, because blockSkip would
+ * pair them up wrongly: those inside a code span, escaped ones and runs without
+ * a closer. Html and link destinations are skipped, as a backtick there does not
+ * open a code span.
+ */
+function maskInnerBackticks(src: string, link: RegExp, tag: RegExp, autolink: RegExp): string {
+  const { codeSpanBoundary } = other;
+  let tagCloserFrame: TagCloserHintFrame | undefined;
+  const unclosed = new Set<number>();
+  let openBrackets = 0;
+  let masked = '';
+  let last = 0;
+  let match: RegExpExecArray | null;
+  codeSpanBoundary.lastIndex = 0;
+  while ((match = codeSpanBoundary.exec(src))) {
+    const start = match.index;
+    const length = match[0].length;
+    const char = match[0].charAt(0);
+    if (char === '<') {
+      const end = findHtmlEnd(src, start, match[0], tag, autolink, tagCloserFrame ??= { src, currentSrc: src });
+      codeSpanBoundary.lastIndex = end === -1 ? start + 1 : end;
+    } else if (char === '[') {
+      openBrackets++;
+    } else if (char === ']') {
+      const destination = openBrackets > 0 && length > 1 && link.exec('[a' + match[0]);
+      // A custom rule may match less than the two characters added here.
+      codeSpanBoundary.lastIndex = start + (destination && destination[0].length > 2 ? destination[0].length - 2 : 1);
+      if (openBrackets > 0) openBrackets--;
+    } else if (match[0] === '\\`') {
+      masked += src.slice(last, start) + '\\+';
+      last = start + length;
+    } else if (char === '`') {
+      const closer = unclosed.has(length) ? -1 : findCodeCloser(src, start + length, length);
+      if (closer === -1) {
+        unclosed.add(length);
+        masked += src.slice(last, start) + '+'.repeat(length);
+        last = start + length;
+      } else {
+        masked += src.slice(last, start + length) + src.slice(start + length, closer).replaceAll('`', '+');
+        last = closer;
+        codeSpanBoundary.lastIndex = closer + length;
+      }
+    }
+  }
+  return masked + src.slice(last);
+}
+
+/**
+ * Index after the character at `index`. With the `u` flag a search that starts
+ * inside a surrogate pair goes back to its start, so a rule that can match
+ * nothing would never get past the pair.
+ */
+function nextCharIndex(src: string, index: number): number {
+  return index + (src.codePointAt(index)! > 0xFFFF ? 2 : 1);
+}
+
+/**
+ * Split a reflinkSearch match into its link text and the label it refers to.
+ * Only the built-in rule is known to capture them, so read them from the raw
+ * match when the rule was replaced.
+ */
+function splitReflink(match: RegExpExecArray, rule: RegExp): [text: string, label: string] {
+  if (rule === defaultInlineReflinkSearch) {
+    return [match[1] ?? '', match[2] ?? match[3]];
+  }
+  const raw = match[0];
+  const textStart = raw.charAt(0) === '!' ? 2 : 1;
+  if (raw.endsWith('][]')) {
+    return ['', raw.slice(textStart, -3)];
+  }
+  const labelStart = raw.lastIndexOf('[') + 1;
+  return [raw.slice(textStart, Math.max(textStart, labelStart - 2)), raw.slice(labelStart, -1)];
 }
 
 const activeLexers = new WeakSet<object>();
@@ -612,29 +711,79 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       return false;
     }
 
-    const linkRule = this.tokenizer.rules.inline.link;
-    for (const match of text.matchAll(this.tokenizer.rules.inline.blockSkip)) {
-      // blockSkip also matches code spans and html, and the `!` of an image is
-      // left out of the match, so read the character before it.
-      if (linkRule.test(match[0]) && text.charAt(match.index - 1) !== '!') {
-        return true;
+    const { link, blockSkip, tag, autolink, reflinkSearch } = this.tokenizer.rules.inline;
+    // Same length as `text`, so positions fit both.
+    const scan = text.includes('``') ? maskInnerBackticks(text, link, tag, autolink) : text;
+    let tagCloserFrame: TagCloserHintFrame | undefined;
+    let visible = '';
+    let last = 0;
+    let match: RegExpExecArray | null;
+    blockSkip.lastIndex = 0;
+    while ((match = blockSkip.exec(scan))) {
+      // Without lookbehind the code span match includes its preceding character.
+      const start = match.index + (match[2] ? match[2].length : 0);
+      if (text.charAt(start) === '<') {
+        // As in #maskBlocks, only real tags and autolinks hide brackets.
+        const end = findHtmlEnd(text, start, match[0], tag, autolink, tagCloserFrame ??= { src: text, currentSrc: text });
+        if (end === -1) {
+          blockSkip.lastIndex = start + 1;
+          continue;
+        }
+        blockSkip.lastIndex = end;
+      } else if (text.charAt(start) === '[') {
+        // An invalid destination can still contain a reference link.
+        if (!link.test(match[0])) {
+          blockSkip.lastIndex = start + 1;
+          continue;
+        }
+        // An escaped `!` is text, so a link follows it and not an image.
+        if (text.charAt(start - 1) !== '!' || isEscaped(text, start - 1)) {
+          blockSkip.lastIndex = 0;
+          return true;
+        }
+      } else if (isEscaped(text, start)) {
+        // An escaped backtick cannot open a code span.
+        blockSkip.lastIndex = start;
       }
-    }
-
-    for (const match of text.matchAll(this.tokenizer.rules.inline.reflinkSearch)) {
-      const match0 = match[0];
-      const refStart = match0.lastIndexOf('[');
-      if (match0.charAt(0) === '!' || !Object.hasOwn(this.tokens.links, normalizeLabel(match0.slice(refStart + 1, -1), this.options.pedantic))) {
+      if (blockSkip.lastIndex <= start) {
+        // Nothing to skip. A custom rule may also match nothing.
+        blockSkip.lastIndex = nextCharIndex(text, start);
         continue;
       }
-      // a candidate holding a link is not a link either, so it does not count
-      if (refStart > 1 && this.#linkInText(match0.slice(1, refStart - 1))) {
-        continue;
+      // Brackets in code, tags and inline images do not start or end links.
+      const skipped = text.slice(start, blockSkip.lastIndex);
+      if (skipped.includes('[') || skipped.includes(']')) {
+        // Spaces keep the placeholder from joining an adjacent `!` or `[...]`,
+        // while `[]` prevents a label containing code from matching a shortcut.
+        visible += text.slice(last, start) + ' [] ';
+        last = blockSkip.lastIndex;
       }
-      return true;
+    }
+    if (last) {
+      text = visible + text.slice(last);
+      // With the brackets in code and html gone, a `]` left without an opener
+      // closes the bracket before this text, and a `[` left without a closer
+      // takes the `]` after it. Either way the text is no link text.
+      if (findClosingBracket(text, '[]') !== -1) return true;
     }
 
-    return false;
+    // Any reference that resolves counts, even one whose text holds a link:
+    // it is not a link itself then, but the one inside it is.
+    let found = false;
+    reflinkSearch.lastIndex = 0;
+    while (!found && (match = reflinkSearch.exec(text))) {
+      if (match[0].length < 2 || isEscaped(text, match.index)
+        || !Object.hasOwn(this.tokens.links, normalizeLabel(splitReflink(match, reflinkSearch)[1], this.options.pedantic))) {
+        // Not a reference, but there may be one behind its opening bracket.
+        // A custom rule may also match nothing.
+        reflinkSearch.lastIndex = nextCharIndex(text, match.index);
+      } else {
+        found = match[0].charAt(0) !== '!';
+      }
+      if (!reflinkSearch.global) break;
+    }
+    reflinkSearch.lastIndex = 0;
+    return found;
   }
 
   /**
@@ -1085,63 +1234,44 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         let masked = '';
         let last = 0;
         let match: RegExpExecArray | null;
-        // Recursive calls on nested text share reflinkSearch, so save and
-        // restore its lastIndex around the scan.
-        const savedLastIndex = reflinkSearch.lastIndex;
         reflinkSearch.lastIndex = 0;
         while ((match = reflinkSearch.exec(str))) {
-          const match0 = match[0];
-          // An escaped opening bracket never starts a link, so the emphasis
-          // inside it still applies (`\[*foo*]` with a `*foo*` definition is
-          // `[<em>foo</em>]`, not a masked span). Count the backslashes
-          // before the bracket: an odd run escapes it, an even run is
-          // literal text before a real link. For an image the bracket
-          // follows the `!`, so an escaped `!` still leaves a real link to
-          // mask. Resume scanning right after the escaped bracket instead
-          // of skipping the whole candidate, so a real reference link
-          // nested in or following it (`\[foo][bar*]`) is still masked.
-          const bracketIndex = match.index + (match0.charAt(0) === '!' ? 1 : 0);
-          let backslashes = 0;
-          while (str[bracketIndex - backslashes - 1] === '\\') {
-            backslashes++;
-          }
-          if (backslashes % 2 === 1) {
-            reflinkSearch.lastIndex = bracketIndex + 1;
-            continue;
-          }
-          const refStart = match0.lastIndexOf('[');
-          if (!Object.hasOwn(this.tokens.links, normalizeLabel(match0.slice(refStart + 1, -1), this.options.pedantic))) {
-            continue;
-          }
-          let replacement = '[' + 'a'.repeat(match0.length - 2) + ']';
-          // CommonMark: "Links may not contain other links, at any level of
-          // nesting." A candidate whose text already holds one never becomes
-          // a link, so flattening the whole span would hide the emphasis
-          // that does still apply inside it. Mask the links it holds
-          // instead. Images are exempt: their text is flattened into an
-          // alt attribute.
-          if (refStart > 1 && match0.charAt(0) !== '!') {
-            const text = match0.slice(1, refStart - 1);
-            // #linkInText scans with matchAll, which clones reflinkSearch
-            // starting from its current lastIndex; that offset belongs to
-            // str, not to the nested text, so clear it for the check.
-            const scanLastIndex = reflinkSearch.lastIndex;
-            reflinkSearch.lastIndex = 0;
-            const hasLink = this.#linkInText(text);
-            reflinkSearch.lastIndex = scanLastIndex;
-            if (hasLink) {
-              replacement = '[' + maskReflinks(text)
-                + '][' + 'a'.repeat(match0.length - refStart - 2) + ']';
-              reflinkSearch.lastIndex = scanLastIndex;
+          const start = match.index;
+          let end = start + match[0].length;
+          if (match[0].length < 2 || isEscaped(str, start)) {
+            // A custom rule may match nothing. For an escape, only step past
+            // the escaped character: a real link can follow.
+            reflinkSearch.lastIndex = nextCharIndex(str, start);
+          } else {
+            const [text, label] = splitReflink(match, reflinkSearch);
+            const defined = Object.hasOwn(this.tokens.links, normalizeLabel(label, this.options.pedantic));
+            const image = match[0].charAt(0) === '!';
+            // CommonMark: "Links may not contain other links, at any level of
+            // nesting." Images are exempt: their text is flattened into an alt
+            // attribute.
+            if (defined && (image || !this.#linkInText(text))) {
+              masked += str.slice(last, start) + '[' + 'a'.repeat(match[0].length - 2) + ']';
+              last = end;
+            } else if (text) {
+              // Not a link. Flattening it would hide the emphasis that does
+              // still apply inside, so only mask the links it holds. Its
+              // trailing [label] can still start a link of its own.
+              const textStart = start + (image ? 2 : 1);
+              // The built-in rule needs a `]`, a custom rule may not.
+              masked += str.slice(last, textStart)
+                + (text.includes('[') && (reflinkSearch !== defaultInlineReflinkSearch || text.includes(']')) ? maskReflinks(text) : text);
+              last = textStart + text.length;
+              end = last + 1;
             }
+            // The checks above share reflinkSearch, so set its position again.
+            reflinkSearch.lastIndex = end;
           }
-          masked += str.slice(last, match.index) + replacement;
-          last = match.index + match0.length;
+          if (!reflinkSearch.global) break;
         }
-        reflinkSearch.lastIndex = savedLastIndex;
+        reflinkSearch.lastIndex = 0;
         return masked + str.slice(last);
       };
-      maskedSrc = maskReflinks(maskedSrc);
+      maskedSrc = maskReflinks(src);
     }
 
     // Mask out escaped characters.
