@@ -749,6 +749,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const sourceLength = src.length;
     const emails = emailRules && src.includes('@') ? src.matchAll(emailRules.bare) : undefined;
     let email = emails?.next().value;
+    let skipUrlUntil = 0;
 
     let keepPrevChar = false;
     let prevChar = '';
@@ -958,10 +959,22 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
       if (!this.state.inLink && (!emailRules || emailStart <= 0
         || ((c === CHAR_LOWER_H || c === CHAR_UPPER_H || c === CHAR_LOWER_F || c === CHAR_UPPER_F || c === CHAR_LOWER_W || c === CHAR_LOWER_M || c === CHAR_LOWER_X) && emailRules.urlStart.test(src)))
+        && sourceLength - src.length >= skipUrlUntil
         && (token = tokenizer.url(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         continue;
+      }
+
+      // Don't retry a rejected XMPP address as a bare email, even after
+      // an escape in the local part. Leave emphasis to the usual tokenizers.
+      if (c === CHAR_LOWER_X && src.startsWith('xmpp:') && !this.state.inLink) {
+        if (emails && emailStart === 'xmpp:'.length) {
+          email = emails.next().value;
+        } else if (!emailRules) {
+          const local = getEmailRules(tokenizer.rules.inline)?.xmppLocal.exec(src);
+          if (local) skipUrlUntil = sourceLength - src.length + local[0].length;
+        }
       }
 
       // text
