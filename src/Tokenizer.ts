@@ -11,6 +11,7 @@ import {
   normalizeLabel,
   decodeNumericCharacterReferences,
   trimTrailingBlankLines,
+  trimTrailingSpaceTab,
   trimTrailingSpaceTabNewline,
   cachedLastPossibleEmStrongCloserIndex,
   cachedLastPossibleDelCloserIndex,
@@ -410,6 +411,38 @@ type LookaheadState = _Lexer['state'] & { ahead?: Lookahead };
 // What can still be lexed ahead for items that need more than their own share.
 // The key is the inline queue, since a lexer starts a new one for each document.
 const spareLookahead = new WeakMap<object, number>();
+
+// Trailing ASCII spaces/tabs stripped from built-in paragraph/text tokens so a
+// later merge can restore them before appending the next line. Only tokens
+// that actually had whitespace removed are recorded, with a single-slot cache
+// backed by a WeakMap so nested blockTokens() calls cannot clobber outer tokens.
+const trimmedSuffixes = new WeakMap<Token, string>();
+let lastTrimmedToken: Token | undefined;
+let lastTrimmedSuffix = '';
+
+function recordTrimmedSuffix(token: Token, suffix: string) {
+  lastTrimmedToken = token;
+  lastTrimmedSuffix = suffix;
+  trimmedSuffixes.set(token, suffix);
+}
+
+export function takeTrimmedSuffix(token: Token): string {
+  if (token === lastTrimmedToken) {
+    lastTrimmedToken = undefined;
+    const suffix = lastTrimmedSuffix;
+    lastTrimmedSuffix = '';
+    trimmedSuffixes.delete(token);
+    return suffix;
+  }
+  const suffix = trimmedSuffixes.get(token);
+  if (suffix === undefined) return '';
+  trimmedSuffixes.delete(token);
+  return suffix;
+}
+
+export function setTrimmedSuffix(token: Token, suffix: string) {
+  recordTrimmedSuffix(token, suffix);
+}
 
 // Counts nested text that is lexed ahead, and stops when it is too much
 function spendLookahead(state: LookaheadState, length: number) {
@@ -1331,15 +1364,20 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const line = cap[1].endsWith('\n') ? cap[1].slice(0, -1) : cap[1];
       // CommonMark strips leading whitespace from every line of a paragraph.
       // Only scan when a line can actually start with whitespace.
-      const text = line.indexOf('\n') === -1 && line.charCodeAt(0) > 32
+      const stripped = line.indexOf('\n') === -1 && line.charCodeAt(0) > 32
         ? line
         : line.replace(other.leadingSpaceTabGlobal, '');
-      return {
+      const text = this.options.pedantic ? stripped : trimTrailingSpaceTab(stripped);
+      const token: Tokens.Paragraph = {
         type: 'paragraph',
         raw: cap[0],
         text,
         tokens: this.lexer.inline(text),
       };
+      if (text !== stripped) {
+        recordTrimmedSuffix(token, stripped.slice(text.length));
+      }
+      return token;
     }
   }
 
@@ -1368,12 +1406,18 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       } else if (more) {
         text = cap[0] + more.replace(other.codeRemoveIndent, '');
       }
-      return {
+      const stripped = text;
+      text = this.options.pedantic ? stripped : trimTrailingSpaceTab(stripped);
+      const token: Tokens.Text = {
         type: 'text',
         raw,
         text,
         tokens: this.lexer.inline(text),
       };
+      if (text !== stripped) {
+        recordTrimmedSuffix(token, stripped.slice(text.length));
+      }
+      return token;
     }
   }
 
