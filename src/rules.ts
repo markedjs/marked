@@ -54,6 +54,7 @@ const _other = {
   codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm,
   codeTrailingBlankLine: /\n[ \t]+$/,
   listInterruptsParagraph: /^ {0,3}(?:[*+-]|0{0,8}1[.)])[ \t]+[^ \t\n]/,
+  tabIndentedLine: /\n *\t/,
   indentCodeCompensation: /^( {1,3})(?:`{3}|~{3})/,
   beginningSpace: /^[ \t]{1,3}/,
   endingHash: /#$/,
