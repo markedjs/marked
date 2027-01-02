@@ -85,6 +85,7 @@ const _other = {
   nestedBlockMarker: /^ {0,3}(?:(?:[*+-]|\d{1,9}[.)])(?: |$)|> ?)/,
   // matches every line of only list item and blockquote markers, and some paragraph text like `1.2.`
   onlyMarkers: /^[-*+>\d.) \t]*[-*+>.)][ \t]*$/,
+  linkTitleStart: /^[ \t]*["'(]/,
   listSetextUnderline: /^ {0,3}(?:=+|-+)[ \t]*$/,
   setextContinuationIndent: /\n[ \t]+/g,
   listReplaceNesting: /^ {1,4}(?=( {4})*[^ ])/g,

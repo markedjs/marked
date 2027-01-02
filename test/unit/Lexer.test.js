@@ -3433,4 +3433,220 @@ paragraph
       assert.strictEqual(customTokenizer.calls, 1);
     });
   });
+
+  describe('blockquote lazy link reference definitions', () => {
+    it('keeps raw and blockquote text unmodified for Setext-like lazy destinations', () => {
+      for (const dest of ['===', '--']) {
+        const [blockquote] = Lexer.lex(`> [a]:\n${dest}\n> [a]`);
+        assert.strictEqual(blockquote.type, 'blockquote');
+        assert.strictEqual(blockquote.text, `[a]:\n${dest}\n[a]`);
+        assert.strictEqual(blockquote.tokens[0].type, 'def');
+        assert.strictEqual(blockquote.tokens[0].raw, `[a]:\n${dest}`);
+        assert.strictEqual(blockquote.tokens[0].href, dest);
+      }
+    });
+
+    it('respects custom block extensions that end a blockquote', () => {
+      const instance = new Marked();
+      instance.use({
+        extensions: [{
+          name: 'noteCode',
+          level: 'block',
+          start(src) { return src.indexOf('[note]:'); },
+          tokenizer(src) {
+            const match = /^\[note\]:[^\n]*/.exec(src);
+            if (match) {
+              return { type: 'code', raw: match[0], text: match[0] };
+            }
+          },
+        }],
+      });
+      assert.strictEqual(
+        instance.parse('> [note]: /url\n"outside"'),
+        '<blockquote>\n<pre><code>[note]: /url\n</code></pre>\n</blockquote>\n<p>&quot;outside&quot;</p>\n',
+      );
+    });
+
+    it('keeps definitions from extension containers when a later blockquote is replayed', () => {
+      const instance = new Marked();
+      instance.use({
+        extensions: [{
+          name: 'box',
+          level: 'block',
+          start(src) { return src.indexOf(':::'); },
+          tokenizer(src) {
+            const match = /^:::\n([\s\S]*?)\n:::(?:\n|$)/.exec(src);
+            if (match) {
+              return { type: 'box', raw: match[0], tokens: this.lexer.blockTokens(match[1], []) };
+            }
+          },
+          renderer(token) {
+            return this.parser.parse(token.tokens);
+          },
+        }],
+      });
+      // the second case also defines the same label in the replayed blockquote
+      for (const quoted of ['para', '[x]: /dup']) {
+        const tokens = instance.lexer(`> :::\n> [x]: /kept\n> :::\n> > ${quoted}\nlazy\n>\n> [x]`);
+        assert.strictEqual(tokens.links.x.href, '/kept');
+      }
+    });
+
+    it('keeps definitions from childTokens extension containers when a later blockquote is replayed', () => {
+      const instance = new Marked();
+      instance.use({
+        extensions: [{
+          name: 'box',
+          level: 'block',
+          childTokens: ['body'],
+          start(src) { return src.indexOf(':::'); },
+          tokenizer(src) {
+            const match = /^:::\n([\s\S]*?)\n:::(?:\n|$)/.exec(src);
+            if (match) {
+              return { type: 'box', raw: match[0], body: this.lexer.blockTokens(match[1], []) };
+            }
+          },
+          renderer(token) {
+            return this.parser.parse(token.body);
+          },
+        }],
+      });
+      assert.strictEqual(
+        instance.parse('> :::\n> [x]: /kept\n> :::\n> > [x]: /dup\nlazy\n>\n> [x]'),
+        '<blockquote>\n<blockquote>\n<p>lazy</p>\n</blockquote>\n<p><a href="/kept">x</a></p>\n</blockquote>\n',
+      );
+    });
+
+    it('preserves outer links for block extensions calling inlineTokens synchronously', () => {
+      const instance = new Marked();
+      instance.use({
+        extensions: [{
+          name: 'inlineBox',
+          level: 'block',
+          start(src) { return src.indexOf(':::'); },
+          tokenizer(src) {
+            const match = /^::: ([^\n]+)(?:\n|$)/.exec(src);
+            if (match) {
+              return { type: 'inlineBox', raw: match[0], tokens: this.lexer.inlineTokens(match[1]) };
+            }
+          },
+          renderer(token) {
+            return `<div class="box">${this.parser.parseInline(token.tokens)}</div>\n`;
+          },
+        }],
+      });
+      assert.strictEqual(
+        instance.parse('[*x]: /url\n\n> ::: *a [*x] b*\n> [y]: /y\nlazy'),
+        '<blockquote>\n<div class="box"><em>a <a href="/url">*x</a> b</em></div>\n<p>lazy</p>\n</blockquote>\n',
+      );
+    });
+
+    it('restores links when blockTokens throws during a blockquote chunk', () => {
+      const instance = new Marked();
+      let inOverlay = false;
+      instance.use({
+        tokenizer: {
+          def(src) {
+            if (src.startsWith('[b]:')) {
+              inOverlay = !Object.hasOwn(this.lexer.tokens.links, '*x');
+              throw new Error('boom');
+            }
+            return false;
+          },
+        },
+      });
+      const lexer = new Lexer(instance.defaults);
+      lexer.tokens.links = Object.assign(Object.create(null), {
+        '*x': { href: '/url', title: null },
+      });
+      assert.throws(() => lexer.blockTokens('> [a]: /a\n> [b]: /b\nlazy', lexer.tokens), /boom/);
+      assert.strictEqual(inOverlay, true);
+      assert.strictEqual(Object.hasOwn(lexer.tokens.links, '*x'), true);
+      assert.strictEqual(Object.hasOwn(lexer.tokens.links, 'a'), true);
+      const inlineTokens = lexer.inlineTokens('*a [*x] b*');
+      assert.strictEqual(inlineTokens[0].type, 'em');
+      assert.strictEqual(inlineTokens[0].tokens[1].type, 'link');
+      assert.strictEqual(inlineTokens[0].tokens[1].href, '/url');
+    });
+
+    it('preserves outer links for custom block tokenizer overrides calling inlineTokens synchronously', () => {
+      const instance = new Marked();
+      instance.use({
+        tokenizer: {
+          heading(src) {
+            const cap = /^# ([^\n]+)(?:\n|$)/.exec(src);
+            if (cap) {
+              return {
+                type: 'heading',
+                raw: cap[0],
+                depth: 1,
+                text: cap[1],
+                tokens: this.lexer.inlineTokens(cap[1]),
+              };
+            }
+            return false;
+          },
+        },
+      });
+      assert.strictEqual(
+        instance.parse('[*x]: /url\n\n> # *a [*x] b*\n> [y]: /y\nlazy'),
+        '<blockquote>\n<h1><em>a <a href="/url">*x</a> b</em></h1>\n<p>lazy</p>\n</blockquote>\n',
+      );
+    });
+
+    it('keeps definitions from custom block tokenizer containers when a later blockquote is replayed', () => {
+      const instance = new Marked();
+      instance.use({
+        tokenizer: {
+          html(src) {
+            const match = /^:::\n([\s\S]*?)\n:::(?:\n|$)/.exec(src);
+            if (match) {
+              return {
+                type: 'html',
+                raw: match[0],
+                text: '',
+                body: this.lexer.blockTokens(match[1], []),
+              };
+            }
+            return false;
+          },
+        },
+      });
+      assert.strictEqual(
+        instance.parse('> :::\n> [x]: /kept\n> :::\n> > [x]: /dup\nlazy\n>\n> [x]'),
+        '<blockquote>\n<blockquote>\n<p>lazy</p>\n</blockquote>\n<p><a href="/kept">x</a></p>\n</blockquote>\n',
+      );
+    });
+
+    it('respects custom tokenizer.def overrides', () => {
+      const disabled = new Marked();
+      disabled.use({
+        tokenizer: {
+          def() {
+            return undefined;
+          },
+        },
+      });
+      assert.strictEqual(
+        disabled.parse('> [a]: /url\n"title"\n> [a]'),
+        '<blockquote>\n<p>[a]: /url\n&quot;title&quot;\n[a]</p>\n</blockquote>\n',
+      );
+
+      const custom = new Marked();
+      custom.use({
+        tokenizer: {
+          def(src) {
+            if (src.includes('blocked')) {
+              return undefined;
+            }
+            return false;
+          },
+        },
+      });
+      assert.strictEqual(
+        custom.parse('> [a]:\n/blocked\n> [a]'),
+        '<blockquote>\n<p>[a]:\n/blocked\n[a]</p>\n</blockquote>\n',
+      );
+    });
+  });
 });
