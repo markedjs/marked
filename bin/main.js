@@ -193,13 +193,9 @@ export async function main(nodeProcess) {
       if (string !== undefined) {
         return string;
       }
-      if (input) {
-        return await readFile(input, 'utf8');
-      }
-      if (files.length > 0) {
-        return await readFile(files.pop(), 'utf8');
-      }
-      return await getStdin();
+      const file = input ?? files.pop();
+      const text = file === undefined ? await getStdin() : await readFile(file, 'utf8');
+      return text.startsWith('\uFEFF') ? text.slice(1) : text;
     }
 
     function resolveFile(file) {

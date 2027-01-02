@@ -708,6 +708,34 @@ describe('bin/marked', () => {
       code: 1,
     }));
 
+    it('recognizes a heading after a UTF-8 byte order mark in a file', async() => {
+      const dir = await mkdtemp(resolve(tmpdir(), 'marked-bom-'));
+      try {
+        const file = resolve(dir, 'minutes.md');
+        await writeFile(file, '\uFEFF# Minutes');
+        const { stdout, stderr } = await execFileAsync(process.execPath, [
+          resolve(import.meta.dirname, '../../bin/marked.js'),
+          '--tokens', '--input', file,
+        ]);
+        const [heading] = JSON.parse(stdout);
+        assert.strictEqual(heading.type, 'heading');
+        assert.strictEqual(heading.text, 'Minutes');
+        assert.strictEqual(stderr, '');
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('consumes only the leading byte order mark on stdin', testInput({
+      stdin: '\uFEFF# A\uFEFFB',
+      stdout: '<h1>A\uFEFFB</h1>',
+    }));
+
+    it('preserves a leading U+FEFF in a literal string', async() => {
+      const stdout = await execMarkedString([], '\uFEFF# Minutes');
+      assert.strictEqual(stdout, '<p>\uFEFF# Minutes</p>\n\n');
+    });
+
     it('reads from stdin when no files are provided', testInput({
       stdin: '# test\n',
       stdout: '<h1>test</h1>',

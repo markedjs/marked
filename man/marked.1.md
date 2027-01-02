@@ -9,6 +9,8 @@
 marked is a full-featured javascript markdown parser, built for speed.
 It also includes multiple GFM features.
 
+The CLI skips one leading UTF-8 byte order mark (BOM) in files and stdin. The `--string` option preserves it.
+
 ## EXAMPLES
 
 ```sh
