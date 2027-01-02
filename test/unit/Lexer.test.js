@@ -3433,4 +3433,89 @@ paragraph
       assert.strictEqual(customTokenizer.calls, 1);
     });
   });
+
+  describe('custom tokenizers without inlineQueue entries', () => {
+    it('should not throw or corrupt earlier tokens when def merges into custom paragraph', () => {
+      const m = new Marked({
+        tokenizer: {
+          paragraph(src) {
+            const match = /^[^\n]+\n/.exec(src);
+            if (match) {
+              const text = match[0].trim();
+              return { type: 'paragraph', raw: match[0], text, tokens: [{ type: 'text', raw: text, text }] };
+            }
+            return false;
+          },
+        },
+      });
+
+      assert.strictEqual(m.parse('foo\n[bar]: /baz'), '<p>foo</p>\n');
+      assert.strictEqual(m.parse('# **Heading**\n\nfoo\n[bar]: /baz'), '<h1><strong>Heading</strong></h1>\n<p>foo</p>\n');
+    });
+
+    it('should not throw or corrupt earlier tokens when code merges into custom paragraph', () => {
+      const m = new Marked({
+        gfm: false,
+        tokenizer: {
+          paragraph(src) {
+            const match = /^[^\n]+\n/.exec(src);
+            if (match) {
+              const text = match[0].trim();
+              return { type: 'paragraph', raw: match[0], text, tokens: [{ type: 'text', raw: text, text }] };
+            }
+            return false;
+          },
+        },
+      });
+
+      assert.strictEqual(m.parse('foo\n    bar\n'), '<p>foo</p>\n');
+      assert.strictEqual(m.parse('# **Heading**\n\nfoo\n    bar\n'), '<h1><strong>Heading</strong></h1>\n<p>foo</p>\n');
+    });
+
+    it('should not throw or corrupt earlier tokens when custom text tokens merge', () => {
+      const m = new Marked({
+        tokenizer: {
+          text(src) {
+            const match = /^[^\n]+/.exec(src);
+            if (match) {
+              return { type: 'text', raw: match[0], text: match[0], tokens: [{ type: 'text', raw: match[0], text: match[0] }] };
+            }
+            return false;
+          },
+        },
+      });
+
+      assert.strictEqual(m.parse('- foo\nbar'), '<ul>\n<li>foo</li>\n</ul>\n');
+      assert.strictEqual(m.parse('# **Heading**\n\n- foo\nbar'), '<h1><strong>Heading</strong></h1>\n<ul>\n<li>foo</li>\n</ul>\n');
+    });
+
+    it('should not throw or corrupt earlier tokens when clipped custom paragraphs merge', () => {
+      const m = new Marked({
+        tokenizer: {
+          paragraph(src) {
+            const match = /^[^\n]+\n?/.exec(src);
+            if (match) {
+              const text = match[0].trim();
+              return { type: 'paragraph', raw: match[0], text, tokens: [{ type: 'text', raw: text, text }] };
+            }
+            return false;
+          },
+        },
+        extensions: [{
+          name: 'customBlock',
+          level: 'block',
+          start(src) {
+            const idx = src.indexOf('bar');
+            return idx > 0 ? idx : -1;
+          },
+          tokenizer() {
+            return undefined;
+          },
+        }],
+      });
+
+      assert.strictEqual(m.parse('foobar'), '<p>foo</p>\n');
+      assert.strictEqual(m.parse('# **Heading**\n\nfoobar'), '<h1><strong>Heading</strong></h1>\n<p>foo</p>\n');
+    });
+  });
 });
