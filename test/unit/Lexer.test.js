@@ -2534,6 +2534,17 @@ paragraph
       });
 
       describe('reflink', () => {
+        it('masks references by the definitions that exist at the time', () => {
+          const lexer = new Lexer();
+          const types = () => lexer.inlineTokens('*[link][a*b]').map(token => token.type);
+
+          assert.deepStrictEqual(types(), ['em', 'text']);
+          lexer.tokens.links['a*b'] = { href: '/url', title: null };
+          assert.deepStrictEqual(types(), ['text', 'link']);
+          delete lexer.tokens.links['a*b'];
+          assert.deepStrictEqual(types(), ['em', 'text']);
+        });
+
         it('reflink', () => {
           expectInlineTokens({
             md: '[link][]',
