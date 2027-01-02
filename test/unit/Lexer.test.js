@@ -3044,6 +3044,66 @@ paragraph
     });
   });
 
+  describe('link masking', () => {
+    it('masks brackets that only a custom link tokenizer or blockSkip accepts', () => {
+      const customLink = new Lexer({ gfm: false, pedantic: false });
+      customLink.tokenizer.link = src => {
+        const cap = /^\[([^\]]*)\]\(([^)]*)\)/.exec(src);
+        return cap ? { type: 'link', raw: cap[0], href: cap[2], title: null, text: cap[1], tokens: [] } : undefined;
+      };
+      const [linkEm] = customLink.inlineTokens('*a [b](my *file.md) c*');
+      assert.strictEqual(linkEm.type, 'em');
+      assert.strictEqual(linkEm.raw, '*a [b](my *file.md) c*');
+
+      const customMask = new Lexer({ gfm: false, pedantic: false });
+      customMask.tokenizer.rules.inline = {
+        ...customMask.tokenizer.rules.inline,
+        blockSkip: /\[\[[^\]]*\]\]/g,
+      };
+      const [maskEm] = customMask.inlineTokens('*a [[b*]] c*');
+      assert.strictEqual(maskEm.type, 'em');
+      assert.strictEqual(maskEm.raw, '*a [[b*]] c*');
+    });
+
+    it('masks labels that only a custom reflink tokenizer accepts', () => {
+      const lexer = new Lexer({ gfm: false, pedantic: false });
+      lexer.tokenizer.reflink = src => {
+        const cap = /^\[(custom[^\]]*)\]/.exec(src);
+        return cap ? { type: 'link', raw: cap[0], href: '/custom', title: null, text: cap[1], tokens: [] } : undefined;
+      };
+      const [em] = lexer.inlineTokens('*a [custom*](bar baz) b*');
+      assert.strictEqual(em.type, 'em');
+      assert.strictEqual(em.raw, '*a [custom*](bar baz) b*');
+    });
+
+    it('masks brackets as before when the link or nolink rule is customized', () => {
+      const customLink = new Lexer({ gfm: false, pedantic: false });
+      customLink.tokenizer.rules.inline = {
+        ...customLink.tokenizer.rules.inline,
+        link: /^!?\[(only)\]\((this)()\)/,
+      };
+      const [linkEm] = customLink.inlineTokens('*a [b*](/url) c*');
+      assert.strictEqual(linkEm.type, 'em');
+      assert.strictEqual(linkEm.raw, '*a [b*](/url) c*');
+
+      const customNolink = new Lexer({ gfm: false, pedantic: false });
+      customNolink.tokens.links = { '[': { href: '/url', title: null } };
+      customNolink.tokenizer.rules.inline = {
+        ...customNolink.tokenizer.rules.inline,
+        nolink: /^(\[)(?=b\*\])/,
+      };
+      const [nolinkEm] = customNolink.inlineTokens('*a [b*](c d) e*');
+      assert.strictEqual(nolinkEm.type, 'em');
+      assert.strictEqual(nolinkEm.raw, '*a [b*](c d) e*');
+    });
+
+    // Markdown.pl makes this a link, which marked does not support yet.
+    it('keeps link destinations with a newline masked in pedantic mode', () => {
+      const tokens = new Lexer({ gfm: false, pedantic: true }).inlineTokens('[*foo*](bar\nbaz)');
+      assert.ok(tokens.every(token => token.type === 'text'));
+    });
+  });
+
   describe('inline tag closer hints', () => {
     it('isolates closer hints across sequential, nested, and direct tokenizer calls', () => {
       const tokenizer = new Tokenizer();
