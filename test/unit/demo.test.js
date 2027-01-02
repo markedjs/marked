@@ -157,6 +157,73 @@ describe('demo', () => {
       assert.equal(inheritedRes.parsed, '<p>foo\nbar</p>\n');
     });
 
+    it('uses each message version when requests for different versions overlap', async() => {
+      const replies = new Map();
+      let resolveMarkedBundle;
+      const markedBundle = new Promise(resolve => { resolveMarkedBundle = resolve; });
+      let resolveGfmResponse;
+      const gfmResponse = new Promise(resolve => { resolveGfmResponse = resolve; });
+      const context = {
+        testMarked: marked,
+        fetch: (url) => {
+          if (url === 'https://api.github.com/markdown') {
+            return gfmResponse;
+          }
+          return markedBundle;
+        },
+        postMessage(data) {
+          replies.get(data.id)?.(data);
+        },
+        console,
+      };
+      runInNewContext(demoWorker, context);
+      const send = (data) => new Promise(resolve => {
+        replies.set(data.id, resolve);
+        context.onmessage({ data });
+      });
+
+      const firstLoad = send({
+        id: 1,
+        task: 'defaults',
+        version: 'local-marked',
+      });
+      const gfmParse = send({
+        id: 2,
+        task: 'parse',
+        version: 'gfm-readme',
+        markdown: '*hi*',
+      });
+
+      resolveMarkedBundle(new Response('globalThis.marked = testMarked;'));
+      const defaultsRes = await firstLoad;
+      assert.equal(defaultsRes.defaults.gfm, true);
+
+      resolveGfmResponse(new Response('<p><em>gfm</em></p>', { status: 200 }));
+      const gfmRes = await gfmParse;
+      assert.equal(gfmRes.version, 'gfm-readme');
+      assert.equal(gfmRes.parsed, '<p><em>gfm</em></p>');
+
+      // Switching back between two already-cached versions in the same turn
+      // must keep each request bound to its own version.
+      const localParse = send({
+        id: 3,
+        task: 'parse',
+        version: 'local-marked',
+        markdown: '*local*',
+        options: {},
+      });
+      const gfmDefaults = send({
+        id: 4,
+        task: 'defaults',
+        version: 'gfm-readme',
+      });
+
+      const [localRes, gfmDefaultsRes] = await Promise.all([localParse, gfmDefaults]);
+      assert.equal(localRes.version, 'local-marked');
+      assert.equal(localRes.parsed, '<p><em>local</em></p>\n');
+      assert.deepEqual({ ...gfmDefaultsRes.defaults }, {});
+    });
+
     it('shows a startup error when the selected demo version fails to load', async() => {
       const { elements, workers: [worker] } = await loadDemo({ loadDefaults: true });
       assert.equal(worker.request.task, 'defaults');
