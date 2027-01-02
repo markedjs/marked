@@ -696,15 +696,16 @@ const _invalidUrlDomain = /(?:[\w-]+\.){0,10}?[a-zA-Z0-9-]*_(?:[\w-]*\.[\w-]+|[\
 // Direct Tokenizer calls still need the email stops. Inside the lexer a
 // single forward scan finds them for the whole run, including in breaks mode.
 function gfmText(withEmails: boolean) {
-  return edit(/^(?:emailHead[^a-zA-Z0-9](?=emailProtocol)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|emailAhead[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|protocolStart(?:protocol):\/\/|wwwStart|$)|[^ ](?= {2,}\n)|[^a-zA-Z0-9](?=emailProtocol)emailTail)))/)
+  return edit(/^(?:emailHead[^a-zA-Z0-9](?=emailProtocol)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|emailAhead[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|protocolStart(?:protocol)(?::\/\/|:?\/?$)|wwwStart|$)|[^ ](?= {2,}\n)|[^a-zA-Z0-9](?=emailProtocol)emailTail)))/)
     .replace('emailHead', withEmails ? /[A-Za-z0-9.+-]+(?=@)|/ : '')
     .replace('emailAhead', withEmails ? /(?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)|/ : '')
     .replace('emailTail', withEmails ? /|[^a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-](?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)/ : '')
     // GFM: a protocol autolink does not start right after a letter, which would make that letter part of
     // the scheme. Without lookbehind support, keep stopping at every `protocol://`.
+    // An extension's `start` can clip the text inside `protocol://`, so a protocol at the end also stops it.
     .replace('protocolStart', supportsLookbehind ? '(?<![a-zA-Z])' : '')
     .replace('protocol', _caseInsensitiveProtocol)
-    .replace(/emailProtocol/g, /(?:mailto|xmpp):/)
+    .replace(/emailProtocol/g, /(?:mailto|xmpp)(?::|$)/)
     // GFM: a www autolink starts only at the beginning of a line, after whitespace or after
     // `*`, `_`, `~` or `(`. Without lookbehind support, keep stopping at every `www.`.
     .replace('wwwStart', supportsLookbehind ? '(?<![^\\s*_~(])www\\.' : 'www\\.')

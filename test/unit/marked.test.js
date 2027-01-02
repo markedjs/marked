@@ -550,6 +550,28 @@ describe('marked unit', () => {
       assert.strictEqual(html, '<p>Not Underlined <u>Underlined</u> Not Underlined</p>\n');
     });
 
+    for (const [name, start, markdown] of [
+      ['a colon', /:/, 'See https://example.com or ftp://example.com'],
+      ['a colon', /:/, 'Write to mailto:foo@example.com'],
+      ['a slash', /\//, 'See https://example.com or ftp://example.com'],
+      ['a slash before a word', /\/\w/, 'See https://example.com or ftp://example.com'],
+    ]) {
+      it(`should autolink "${markdown}" when an inline extension starts at ${name}`, () => {
+        const expected = marked.parse(markdown);
+        marked.use({
+          extensions: [{
+            name: 'shortcode',
+            level: 'inline',
+            start(src) { return src.match(start)?.index; },
+            tokenizer() {},
+            renderer() { return ''; },
+          }],
+        });
+        assert.match(expected, /<a href=/);
+        assert.strictEqual(marked.parse(markdown), expected);
+      });
+    }
+
     it('should ignore em termination characters when emStrongMask hook is in place', () => {
       const underline = {
         name: 'underline',
