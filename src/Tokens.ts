@@ -68,7 +68,7 @@ export namespace Tokens {
     raw: string;
     tag: string;
     href: string;
-    title: string;
+    title?: string;
   }
 
   export interface Del {

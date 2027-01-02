@@ -174,6 +174,15 @@ marked.use({
   }
 });
 
+marked.use({
+  renderer: {
+    def({ title }) {
+      // @ts-expect-error title is undefined for a definition without one, like `[a]: /url`
+      return title.trim();
+    }
+  }
+});
+
 interface NameToken extends Tokens.Generic {
     type: 'name';
     raw: string;
