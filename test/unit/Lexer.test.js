@@ -135,6 +135,27 @@ describe('Lexer', () => {
       });
     });
 
+    it('keeps whitespace after Unicode separators, expanding tabs in pedantic mode', () => {
+      const md = '    a\u2028    b\u2029\tc\n    d';
+      const [code] = Lexer.lex(md, { gfm: true });
+      assert.strictEqual(code.raw, md);
+      assert.strictEqual(code.text, 'a\u2028    b\u2029\tc\nd');
+      assert.strictEqual(Lexer.lex(md, { pedantic: true })[0].text, 'a\u2028    b\u2029    c\nd');
+    });
+
+    it('honors an in-place codeRemoveIndent override with a capture group', () => {
+      const lexer = new Lexer();
+      const { other } = lexer.tokenizer.rules;
+      const original = other.codeRemoveIndent;
+      try {
+        other.codeRemoveIndent = /^( {1,4})/gm;
+        const [code] = lexer.lex('    a\u2028  b\u2029    c\n    d');
+        assert.strictEqual(code.text, 'a\u2028b\u2029c\nd');
+      } finally {
+        other.codeRemoveIndent = original;
+      }
+    });
+
     it('indented code with trailing blank lines', () => {
       expectTokens({
         md: '    code\n     \n\t\t\n \t\n\nnext',
