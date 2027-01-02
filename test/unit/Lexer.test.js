@@ -3024,6 +3024,28 @@ paragraph
   });
 
   describe('multiple instances', () => {
+    it('uses the active lexer\'s block rules and options when sharing a tokenizer', () => {
+      const tokenizer = new Tokenizer();
+      const gfm = new Lexer({ tokenizer, gfm: true });
+      const plain = new Lexer({ tokenizer, gfm: false });
+      const table = '| a | b |\n|---|---|\n| 1 | 2 |';
+
+      assert.strictEqual(gfm.lex(table)[0].type, 'table');
+      assert.strictEqual(tokenizer.options, gfm.options);
+      assert.strictEqual(plain.lex(table)[0].type, 'paragraph');
+      assert.strictEqual(tokenizer.options, plain.options);
+    });
+
+    it('uses the active lexer\'s inline rules when sharing a tokenizer', () => {
+      const tokenizer = new Tokenizer();
+      const gfm = new Lexer({ tokenizer, gfm: true, breaks: true });
+      const plain = new Lexer({ tokenizer, gfm: false });
+      const types = lexer => lexer.inlineTokens('~~a~~\nb').map(token => token.type);
+
+      assert.deepStrictEqual(types(gfm), ['del', 'br', 'text']);
+      assert.deepStrictEqual(types(plain), ['text']);
+    });
+
     it('should produce identical tokens when multiple Lexer instances lex the same input (issue #3854)', () => {
       // Create the first instance and lex — this may mutate shared _defaults.tokenizer.lexer
       const lexer1 = new Lexer();
