@@ -25,12 +25,40 @@ import type { _Lexer } from './Lexer.ts';
 import type { Links, Tokens, Token } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
+const CHAR_EXCLAMATION = 33; // !
+const CHAR_QUESTION = 63; // ?
+
 // Snapshot the built-in regex instances so in-place mutations of `rules.inline`
 // in CommonMark mode (which aliases `inline.normal`) bypass the closer guards.
 export const defaultInlineTag = inline.normal.tag;
 export const defaultInlineAutolink = inline.normal.autolink;
 export const defaultInlineCode = inline.normal.code;
 export const defaultInlineAnyPunctuationOutsideCode = inline.normal.anyPunctuationOutsideCode;
+
+/**
+ * Match a raw HTML tag or autolink at `<`, giving autolinks precedence over
+ * raw HTML in CommonMark/GFM (e.g. `<!foo@example.com>`, `<!--foo@example.com>`).
+ * Built-in rules only overlap on `<!` and `<?`, so ordinary HTML tags still
+ * try `tag` first.
+ */
+export function matchInlineTagOrAutolink(
+  src: string,
+  tag: RegExp,
+  autolink: RegExp,
+  canBeTag: boolean,
+  canBeAutolink: boolean,
+  defaultTag: boolean,
+  defaultAutolink: boolean,
+  pedantic?: boolean,
+): RegExpExecArray | null {
+  const tryAutolinkFirst = !pedantic && canBeAutolink
+    && (!defaultTag || !defaultAutolink
+      || src.charCodeAt(1) === CHAR_EXCLAMATION || src.charCodeAt(1) === CHAR_QUESTION);
+  if (tryAutolinkFirst) {
+    return autolink.exec(src) || (canBeTag ? tag.exec(src) : null);
+  }
+  return (canBeTag ? tag.exec(src) : null) || (canBeAutolink ? autolink.exec(src) : null);
+}
 
 /**
  * Advance past a code span starting at `pos` (where `src[pos] === '`'`), or past
@@ -351,9 +379,15 @@ function isLabelEndInsideToken(src: string, label: string, labelStart: number, r
       return false;
     }
 
-    const tokenSrc = src.slice(labelStart + i);
-    const token = ((!defaultTag || hasPossibleTagCloser(frame!, pos)) ? rules.inline.tag.exec(tokenSrc) : null)
-      || ((!defaultAutolink || lastGt > pos) ? rules.inline.autolink.exec(tokenSrc) : null);
+    const token = matchInlineTagOrAutolink(
+      src.slice(labelStart + i),
+      rules.inline.tag,
+      rules.inline.autolink,
+      !defaultTag || hasPossibleTagCloser(frame!, pos),
+      !defaultAutolink || lastGt > pos,
+      defaultTag,
+      defaultAutolink,
+    );
     if (!token) {
       continue;
     }
