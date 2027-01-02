@@ -344,6 +344,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       && tokenizer.table === defaultTokenizer.table
       && tokenizer.lheading === defaultTokenizer.lheading;
     while (src) {
+      // an extension or tokenizer may have changed `top` to lex its own content
+      this.state.top = outerTop;
       if (src.length < srcLength) {
         srcLength = src.length;
       } else {

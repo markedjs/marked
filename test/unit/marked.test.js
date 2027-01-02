@@ -484,6 +484,54 @@ describe('marked unit', () => {
       assert.strictEqual(html, '<ul>\n<li>a<div>b</div>\nc</li>\n<li>d</li>\n</ul>\n');
     });
 
+    it('should keep paragraphs after a block extension that lexes its content as tight', () => {
+      const note = {
+        name: 'note',
+        level: 'block',
+        tokenizer(src) {
+          const match = /^:::\n([^\n]*)\n:::(?:\n+|$)/.exec(src);
+          if (match) {
+            this.lexer.state.top = false;
+            return {
+              type: 'note',
+              raw: match[0],
+              tokens: this.lexer.blockTokens(match[1], []),
+            };
+          }
+        },
+        renderer(token) {
+          return `<div>${this.parser.parse(token.tokens)}</div>\n`;
+        },
+      };
+      marked.use({ extensions: [note] });
+      const html = marked.parse(':::\na\n:::\n\nb\n\nc');
+      assert.strictEqual(html, '<div>a</div>\n<p>b</p>\n<p>c</p>\n');
+    });
+
+    it('should keep paragraphs after a custom list tokenizer that lexes its items as tight', () => {
+      marked.use({
+        tokenizer: {
+          list(src) {
+            const match = /^- ([^\n]*)(?:\n+|$)/.exec(src);
+            if (match) {
+              this.lexer.state.top = false;
+              const item = {
+                type: 'list_item',
+                raw: match[0],
+                task: false,
+                loose: false,
+                text: match[1],
+                tokens: this.lexer.blockTokens(match[1], []),
+              };
+              return { type: 'list', raw: match[0], ordered: false, start: '', loose: false, items: [item] };
+            }
+          },
+        },
+      });
+      const html = marked.parse('- a\n\nb\n\nc');
+      assert.strictEqual(html, '<ul>\n<li>a</li>\n</ul>\n<p>b</p>\n<p>c</p>\n');
+    });
+
     it('should interrupt paragraphs if using "start" property', () => {
       const underline = {
         extensions: [{
