@@ -253,7 +253,7 @@ function loadVersion(ver) {
         return text;
       },
     };
-    promise = Promise.resolve();
+    return Promise.resolve();
   } else {
     promise = import(ver + '/lib/marked.esm.js')
       .catch(fetchMarked(ver + '/marked.min.js'))
@@ -275,12 +275,9 @@ function loadVersion(ver) {
   }
   const tracked = promise.catch((err) => {
     console.error(err);
-    let errorMsg = 'Cannot load that version of marked';
-    if (ver === 'commonmark') {
-      errorMsg = 'Cannot load commonmark';
-    } else if (isGfmVersion(ver)) {
-      errorMsg = `Cannot load ${ver}`;
-    }
+    const errorMsg = ver === 'commonmark'
+      ? 'Cannot load commonmark'
+      : 'Cannot load that version of marked';
     throw new Error(errorMsg);
   }).finally(() => {
     loadingVersions.delete(ver);

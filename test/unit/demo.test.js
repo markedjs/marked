@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { describe, it } from 'node:test';
 import { setImmediate as nextTurn } from 'node:timers/promises';
-import { runInNewContext } from 'node:vm';
+import { createContext, runInContext, runInNewContext } from 'node:vm';
 import { marked } from '../../lib/marked.esm.js';
 
 const demo = await readFile(new URL('../../docs/demo/demo.js', import.meta.url), 'utf8');
@@ -157,13 +157,13 @@ describe('demo', () => {
       assert.equal(inheritedRes.parsed, '<p>foo\nbar</p>\n');
     });
 
-    it('isolates overlapping requests from global version changes and duplicate bundle loads', async() => {
+    it('isolates overlapping requests from global version changes and duplicate bundle loads', async(t) => {
       let releaseBundle;
       let finishGithub;
       const bundleFetches = [];
       const replies = [];
       const rejections = [];
-      const context = {
+      const context = createContext({
         testMarked: marked,
         fetch: (url) => {
           if (url === 'https://api.github.com/markdown') {
@@ -180,15 +180,19 @@ describe('demo', () => {
           replies.push(data);
         },
         console: { error() {} },
+      });
+      runInContext(demoWorker, context);
+      const onUnhandled = (reason) => {
+        rejections.push(reason);
       };
-      runInNewContext(demoWorker, context);
-      context.onunhandledrejection = (e) => {
-        rejections.push(e.reason);
-      };
+      process.on('unhandledRejection', onUnhandled);
+      t.after(() => process.off('unhandledRejection', onUnhandled));
 
       // Clear requests defaults for a release bundle while the user switches to GFM Readme.
       context.onmessage({ data: { id: 1, task: 'defaults', version: 'release-a' } });
       context.onmessage({ data: { id: 2, task: 'parse', version: 'gfm-readme', markdown: 'Hello', options: {} } });
+      assert.equal(runInContext('loadingVersions.has("gfm-readme")', context), false);
+      assert.equal(runInContext('loadingVersions.has("release-a")', context), true);
       await nextTurn();
       releaseBundle();
       await nextTurn();
@@ -217,6 +221,8 @@ describe('demo', () => {
     it('ignores load failures from a superseded defaults request after switching versions', async(t) => {
       let failSlowRelease = false;
       const pendingRejects = [];
+      const postedMessages = [];
+      const retryFetches = [];
       const workerContext = {
         testMarked: marked,
         fetch: (url) => {
@@ -250,7 +256,10 @@ describe('demo', () => {
         fetch: async() => Response.json({ versions: ['18.4.5'], tags: { latest: '18.4.5' } }),
         onPost(worker) {
           activeWorker = worker;
-          workerContext.postMessage = (data) => worker.onmessage?.({ data });
+          workerContext.postMessage = (data) => {
+            postedMessages.push(JSON.parse(JSON.stringify(data)));
+            worker.onmessage?.({ data });
+          };
           queueMicrotask(() => workerContext.onmessage({ data: worker.request }));
         },
       });
@@ -259,6 +268,7 @@ describe('demo', () => {
 
       // Clear switches to 18.4.5 and requests its defaults; user switches back to master before CDN fails.
       elements['#clear'].click();
+      const supersededDefaultsId = activeWorker.request.id;
       await nextTurn();
       elements['#markedVersion'].value = 'master';
       elements['#markedVersion'].change();
@@ -275,21 +285,130 @@ describe('demo', () => {
       await nextTurn();
       await nextTurn();
 
+      assert.deepEqual(
+        postedMessages.find(m => m.id === supersededDefaultsId),
+        { id: supersededDefaultsId, task: 'defaults', defaults: {} },
+      );
       assert.equal(elements['#html'].value, '<h1>Still working</h1>\n');
       assert.ok(!elements['#preview'].classList.contains('error'));
 
       // Selecting 18.4.5 again retries loading once the CDN recovers instead of reusing the failed promise.
       failSlowRelease = false;
       pendingRejects.length = 0;
-      workerContext.fetch = () => Promise.resolve(new Response('globalThis.marked = testMarked;'));
+      workerContext.fetch = (url) => {
+        retryFetches.push(url);
+        return Promise.resolve(new Response('globalThis.marked = testMarked;'));
+      };
       elements['#markedVersion'].value = '18.4.5';
       elements['#markedVersion'].change();
+      elements['#markdown'].value = '# Retried';
+      elements['#markdown'].input();
       poll();
       await nextTurn();
       await nextTurn();
 
-      assert.equal(elements['#html'].value, '<h1>Still working</h1>\n');
+      assert.deepEqual(retryFetches, ['https://cdn.jsdelivr.net/npm/marked@18.4.5/marked.min.js']);
+      assert.equal(elements['#html'].value, '<h1>Retried</h1>\n');
       assert.ok(!elements['#preview'].classList.contains('error'));
+    });
+
+    it('propagates load failures for the active request through onunhandledrejection to worker.onerror', async(t) => {
+      const postedMessages = [];
+      const createWorkerRuntime = () => {
+        const ctx = {
+          testMarked: marked,
+          fetch: (url) => {
+            if (url.startsWith('https://cdn.jsdelivr.net/npm/marked@18.4.5/')) {
+              return Promise.reject(new Error('CDN unreachable'));
+            }
+            return Promise.resolve(new Response('globalThis.marked = testMarked;'));
+          },
+          console: { error() {} },
+        };
+        runInNewContext(demoWorker, ctx);
+        return ctx;
+      };
+
+      let workerContext = createWorkerRuntime();
+      let activeWorker;
+      const savedUnhandledListeners = process.listeners('unhandledRejection');
+      process.removeAllListeners('unhandledRejection');
+      const onUnhandled = (reason) => {
+        try {
+          workerContext.onunhandledrejection({ reason });
+        } catch(err) {
+          activeWorker?.onerror?.(err);
+        }
+      };
+      process.on('unhandledRejection', onUnhandled);
+      t.after(() => {
+        process.removeAllListeners('unhandledRejection');
+        for (const listener of savedUnhandledListeners) {
+          process.on('unhandledRejection', listener);
+        }
+      });
+
+      const { elements, workers, poll } = await loadDemo({
+        search: '?text=Initial&version=master&options={}',
+        fetch: async() => Response.json({ versions: ['18.4.5'], tags: { latest: '18.4.5' } }),
+        onCreate() {
+          workerContext = createWorkerRuntime();
+        },
+        onPost(worker) {
+          activeWorker = worker;
+          const ctx = workerContext;
+          const request = worker.request;
+          ctx.postMessage = (data) => {
+            postedMessages.push(JSON.parse(JSON.stringify(data)));
+            worker.onmessage?.({ data });
+          };
+          queueMicrotask(() => ctx.onmessage({ data: request }));
+        },
+      });
+      await nextTurn();
+      assert.equal(elements['#html'].value, '<p>Initial</p>\n');
+
+      // 1. Direct active parse load failure when switching to an unloadable version.
+      const failingParseWorker = activeWorker;
+      elements['#markedVersion'].value = '18.4.5';
+      elements['#markedVersion'].change();
+      poll();
+      for (let i = 0; i < 10 && !failingParseWorker.terminated; i++) {
+        await nextTurn();
+      }
+
+      assert.equal(elements['#html'].value, 'Cannot load that version of marked');
+      assert.ok(elements['#preview'].classList.contains('error'));
+      assert.equal(workers[0].terminated, true);
+
+      // Recover on master, then trigger a shared failing loadingVersions promise (Clear defaults + options edit parse).
+      elements['#markedVersion'].value = 'master';
+      elements['#markedVersion'].change();
+      poll();
+      await nextTurn();
+      await nextTurn();
+      assert.equal(elements['#html'].value, '<p>Initial</p>\n');
+      assert.ok(!elements['#preview'].classList.contains('error'));
+
+      postedMessages.length = 0;
+      elements['#clear'].click();
+      const defaultsRequestId = activeWorker.request.id;
+      const sharedFailureWorker = activeWorker;
+      elements['#options'].value = '{"breaks":true}';
+      elements['#options'].input();
+      poll();
+      assert.equal(sharedFailureWorker.request.task, 'parse');
+      for (let i = 0; i < 10 && !sharedFailureWorker.terminated; i++) {
+        await nextTurn();
+      }
+
+      assert.deepEqual(
+        postedMessages.find(m => m.id === defaultsRequestId),
+        { id: defaultsRequestId, task: 'defaults', defaults: {} },
+      );
+      assert.equal(elements['#html'].value, 'Cannot load that version of marked');
+      assert.ok(elements['#preview'].classList.contains('error'));
+      assert.equal(sharedFailureWorker.terminated, true);
     });
 
     it('shows a startup error when the selected demo version fails to load', async() => {
