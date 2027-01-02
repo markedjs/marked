@@ -794,6 +794,134 @@ a | b
       }
     });
 
+    it('keeps literal fence tabs in the quote text and raw code token', () => {
+      const [quote] = Lexer.lex('> ~~~\n> \tx\n> ~~~\n');
+      assert.strictEqual(quote.text, '~~~\n\tx\n~~~');
+      assert.strictEqual(quote.tokens[0].raw, quote.text);
+    });
+
+    it('keeps a long replayed list together up to the next block', () => {
+      const [quote] = new Lexer().lex('> \t- a\nb\n'.repeat(100) + '> \t# done\n');
+      const [list, heading] = quote.tokens;
+      assert.strictEqual(list.items.length, 100);
+      assert.strictEqual(list.items.at(-1).text, 'a\nb');
+      assert.strictEqual(heading.type, 'heading');
+    });
+
+    it('distinguishes original paragraph spaces from tab padding in a quoted list', () => {
+      for (const [padding, text] of [['  ', '  next'], ['\t', 'next']]) {
+        const [quote] = Lexer.lex(`> \t- Example\n>\n> \t  ${padding}next\n`);
+        const paragraph = quote.tokens[0].items[0].tokens.at(-1);
+        assert.strictEqual(paragraph.raw, '  next');
+        assert.strictEqual(paragraph.text, text);
+      }
+    });
+
+    it('only measures columns near each replayed container', () => {
+      for (const marker of ['>', '-']) {
+        const markdown = `> ${marker} Question\nmore context\n> # Reply\n`.repeat(16) + '> \tDone\n';
+        let visits = 0;
+        const lexer = new Lexer();
+        lexer.state.lineColumn = () => {
+          visits++;
+          return 0;
+        };
+        const [quote] = lexer.lex(markdown);
+        // Count work instead of timing a parse on a particular machine.
+        assert.strictEqual(quote.tokens.length, 33);
+        assert.ok(visits > 0 && visits <= 4 * quote.tokens.length, marker);
+      }
+    });
+
+    it('passes the entire replay to a custom blockquote tokenizer', () => {
+      const tail = 'x'.repeat(100);
+      const replays = [];
+      const marked = new Marked({
+        tokenizer: {
+          blockquote(src) {
+            if (src.startsWith('> a\n')) replays.push(src);
+            return false;
+          },
+        },
+      });
+      marked.parse('> > a\nb\n> # h\n> ' + tail + '\n> end\n');
+      assert.deepStrictEqual(replays, ['> a\nb\n# h\n' + tail + '\nend']);
+    });
+
+    it('passes the entire replay to a custom list tokenizer', () => {
+      const tail = 'x'.repeat(100);
+      const replays = [];
+      const marked = new Marked({
+        tokenizer: {
+          list(src) {
+            if (src.startsWith('  - a\n')) replays.push(src);
+            return false;
+          },
+        },
+      });
+      marked.parse('> \t- a\nb\n> \t# h\n> ' + tail + '\n> end\n');
+      assert.deepStrictEqual(replays, ['  - a\nb\n  # h\n' + tail + '\nend']);
+    });
+
+    it('keeps unquoted code outside replayed lists with a custom tokenizer', () => {
+      const seen = [];
+      const marked = new Marked({
+        tokenizer: {
+          hr(src) {
+            if (src.startsWith('a\nb\n')) seen.push(src);
+            return false;
+          },
+        },
+      });
+      for (const ending of ['===', '<div>\n> \t  body</div>', '| x |\n> \t  | - |']) {
+        const [quote, outside] = marked.lexer(`> \t- a\nb\n> \t  ${ending}\n\tfoo\n`);
+        assert.strictEqual(quote.type, 'blockquote');
+        assert.strictEqual(outside?.type, 'code');
+        assert.strictEqual(outside.raw, '\tfoo\n');
+      }
+      assert.deepStrictEqual(seen, ['a\nb\n===', 'a\nb\n<div>\nbody</div>', 'a\nb\n| x |\n| - |']);
+    });
+
+    it('keeps a lazy line when a tokenizer disables Setext headings', () => {
+      const marked = new Marked({ tokenizer: { lheading: () => undefined } });
+      const tokens = marked.lexer('> \t- a\nb\n> \t  ===\nnext\n');
+      assert.strictEqual(tokens.length, 1);
+      assert.strictEqual(tokens[0].tokens[0].items[0].tokens[0].text, 'a\nb\n===\nnext');
+    });
+
+    it('keeps quote boundaries when a custom tokenizer handles indented code', () => {
+      const seen = [];
+      const marked = new Marked({
+        tokenizer: {
+          code(src) {
+            if (!src.startsWith('    code')) return false;
+            seen.push(src);
+            return { type: 'hr', raw: '    code' };
+          },
+        },
+      });
+      const [quote, outside] = marked.lexer('> \t- a\nb\n> \t  # h\n> \t      code\n\tfoo\n');
+      assert.deepStrictEqual(seen, ['    code']);
+      assert.strictEqual(quote.tokens[0].items[0].tokens.at(-1).type, 'hr');
+      assert.strictEqual(outside.type, 'code');
+
+      // A paragraph after a closed fence can still accept a lazy line.
+      const tokens = marked.lexer('> \t- a\nb\n> \t  ~~~\n> \t  ~~~\n> \t  text\n> \t      indented\n\tfoo\n');
+      assert.strictEqual(tokens.length, 1);
+      assert.ok(tokens[0].raw.endsWith('\tfoo\n'));
+    });
+
+    it('ignores enclosing columns when calling blockTokens directly in pedantic mode', () => {
+      const lexer = new Lexer({ pedantic: true });
+      const parent = () => assert.fail('unexpected column lookup');
+      lexer.state.inBlockquote = true;
+      lexer.state.top = false;
+      lexer.state.lineColumn = parent;
+      const tokens = lexer.blockTokens('   keep\n- a\n    keep\n> \t- a\n> \t- b\n');
+      assert.strictEqual(tokens[0].text, '   keep');
+      assert.strictEqual(lexer.state.lineColumn, parent);
+    });
+
     it('trim newline in text', () => {
       expectTokens({
         md: '> blockquote\n',

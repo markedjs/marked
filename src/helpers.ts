@@ -613,10 +613,17 @@ export function findCodeCloser(src: string, pos: number, length: number): number
   return -1;
 }
 
-export function expandTabs(line: string, indent = 0) {
+// With a limit, stop at the first non-indent character or after consuming
+// that many columns. Tabs straddling the limit leave their remaining spaces.
+export function expandTabs(line: string, indent = 0, limit?: number) {
+  if (!line.includes('\t')) return line;
   let col = indent;
   let expanded = '';
-  for (const char of line) {
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i];
+    if (limit !== undefined && (col - indent >= limit || (char !== ' ' && char !== '\t'))) {
+      return expanded + line.slice(i);
+    }
     if (char === '\t') {
       const added = 4 - (col % 4);
       expanded += ' '.repeat(added);
@@ -642,69 +649,8 @@ export function closesFence(line: string, fence: string, rules: typeof other) {
  * tab behaves in a container.
  */
 export function dedentColumns(line: string, indent: number) {
-  let col = 0;
-  let i = 0;
-  while (line[i] === ' ' || line[i] === '\t') {
-    const width = line[i] === '\t' ? 4 - (col % 4) : 1;
-    if (col + width > indent) {
-      return col < indent ? ' '.repeat(col + width - indent) + line.slice(i + 1) : line.slice(i);
-    }
-    col += width;
-    i++;
-  }
-  return line.slice(i);
-}
-
-/**
- * Expand tabs in quote markers and indentation in place, counting columns
- * from the start of the source line. Leave fenced code content intact.
- * Stop at the first list item, whose tokenizer handles its own indentation.
- */
-export function expandBlockquoteTabs(lines: string[]) {
-  let fence = '';
-  let fenceDepth = 0;
-  for (let n = 0; n < lines.length; n++) {
-    const line = lines[n];
-    let prefix = '';
-    let depth = 0;
-    let start = 0;
-    let col = 0;
-    let content = 0;
-    let i = 0;
-    // Read marker indentation up to the first possible code column.
-    for (; i < line.length && col < content + 4; i++) {
-      if (line[i] === ' ' || line[i] === '\t') {
-        col += line[i] === ' ' ? 1 : 4 - col % 4;
-      } else if (line[i] === '>' && (!fence || depth < fenceDepth)) {
-        prefix += ' '.repeat(col - prefix.length) + '>';
-        col++;
-        depth++;
-        start = i + 1;
-        content = col + Number(line[start] === ' ' || line[start] === '\t');
-      } else {
-        break;
-      }
-    }
-    if (depth !== fenceDepth) fence = '';
-    const expanded = depth ? prefix + ' '.repeat(col - prefix.length) + line.slice(i) : line;
-    const text = expanded.slice(content);
-    if (fence) {
-      if (!closesFence(text, fence, other)) {
-        // A tab straddling the optional space after '>' leaves spaces in
-        // the code. Preserve all other tabs inside the fence verbatim.
-        if (line[start] === '\t' && prefix.length % 4 !== 3) {
-          prefix += ' '.repeat(4 - prefix.length % 4);
-          start++;
-        }
-        lines[n] = prefix + line.slice(start);
-        continue;
-      }
-      fence = '';
-    } else {
-      if (other.blockquoteListItemStart.test(text)) break;
-      fence = other.blockquoteFenceOpen.exec(text)?.[1] ?? '';
-      fenceDepth = depth;
-    }
-    lines[n] = expanded;
-  }
+  const expanded = expandTabs(line, 0, indent);
+  let start = 0;
+  while (start < indent && expanded[start] === ' ') start++;
+  return expanded.slice(start);
 }

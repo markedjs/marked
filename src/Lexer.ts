@@ -159,9 +159,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
      */
     linkParenPossible: boolean;
     top: boolean;
-    /** lexing the content of a block quote, whose nested markers the outermost one has expanded */
+    /** Lexing the contents of a block quote, including nested containers. */
     inBlockquote: boolean;
-    /** Source column after container markers, or -1 for a lazy table delimiter. */
+    /** Source column after container markers, or -1 for a lazy continuation. */
     lineColumn?: (remaining: number) => number;
     /** Header and delimiter rejected before paragraph tokenization. */
     rejectedTable?: string;
@@ -1190,5 +1190,6 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 }
 
 // Tokenizer.ts only imports the type of this class, since this file imports it
+defaultBlockLexer.Lexer = _Lexer;
 defaultBlockLexer.blockTokens = _Lexer.prototype.blockTokens;
 defaultBlockLexer.inline = _Lexer.prototype.inline;

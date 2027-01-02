@@ -6,7 +6,6 @@ import {
   findAutolinkEnd,
   expandTabs,
   dedentColumns,
-  expandBlockquoteTabs,
   closesFence,
   normalizeLabel,
   decodeNumericCharacterReferences,
@@ -20,7 +19,7 @@ import {
   findCodeCloser,
   hasPossibleTagCloser,
 } from './helpers.ts';
-import { getParagraphRule, inline, type Rules } from './rules.ts';
+import { block, getParagraphRule, inline, type Rules } from './rules.ts';
 import type { _Lexer } from './Lexer.ts';
 import type { Links, Tokens, Token } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
@@ -174,9 +173,102 @@ function indentCodeCompensation(raw: string, text: string, rules: Rules, canExpa
     .join('\n');
 }
 
-// Expand only leading tabs. The rest of a line can be literal code.
-function expandIndent(line: string, column: number, other: Rules['other']) {
-  return line.includes('\t') ? line.replace(other.leadingSpaceTab, ws => expandTabs(ws, column)) : line;
+// Key each row by its position in the expanded text. Keep its source for
+// child lists and literal blocks, where only part of the indent is structural.
+type Row = { column: number; line: string; extra: number };
+type Column = NonNullable<_Lexer['state']['lineColumn']> & { row?: (remaining: number) => Row | undefined };
+
+// Do not consume a child's indentation. Only the child knows how much
+// of the remaining text is literal, especially after an empty nested item.
+function mapLines(lines: string[], origins: number[], rows: Map<number, Row>, rules: Rules, offset = 0, itemIndent = 0, lazyRows?: Set<number>) {
+  const { block, other } = rules;
+  const source = itemIndent >= 0 && lines.some(line => line.includes('<')) ? lines.join('\n') : '';
+  let htmlEnd = 0;
+  let literal = false;
+  let start = 0;
+  let fence = '';
+  let indent = itemIndent;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const column = lazyRows?.has(start) ? -1 : origins[i] ?? 0;
+    let text = line;
+    if (start < htmlEnd) {
+      // A type 7 tag can stay inline. Leave its block boundaries to the
+      // tokenizer and keep expanding indentation in the meantime.
+      if (!literal && column > 0) text = expandTabs(line, column, 4);
+    } else if (column > 0 && itemIndent >= 0) {
+      const limit = fence ? 4 : indent || 4;
+      text = expandTabs(line, column, limit);
+      const spaces = text.search(other.nonSpaceChar);
+      if (fence) {
+        if (closesFence(text, fence, other)) {
+          fence = '';
+          indent = 0;
+        } else {
+          // A closer can have up to three spaces. In code, keep tabs past the opening indent.
+          text = indent ? expandTabs(line, column, indent) : line;
+        }
+      } else if (spaces >= 0 && spaces < limit) {
+        indent = 0;
+        if (text[spaces] === '<') {
+          literal = i === 0 || other.blankLine.test(lines[i - 1]) || other.htmlBeginRegex(4).test(text);
+          const tag = start + line.indexOf('<');
+          htmlEnd = tag + (block.html.exec(source.slice(tag))?.[0].length ?? 0);
+        } else if ((fence = other.blockquoteFenceOpen.exec(text)?.[1] ?? '')) {
+          indent = spaces;
+        } else {
+          const marker = block.list.exec(text);
+          if (marker) {
+            const width = marker[1].length;
+            const pad = expandTabs(marker[2] ?? '', column + width, 5).search(other.nonSpaceChar);
+            indent = Math.min(4, width + (pad > 0 && pad <= 4 ? pad : 1));
+          }
+        }
+      }
+    }
+    rows.set(offset, { column, line, extra: text.length - line.length });
+    start += line.length + 1;
+    offset += text.length + 1;
+    lines[i] = text;
+  }
+  return { offset, indent };
+}
+
+function columnLookup(rows: Map<number, Row>, length: () => number) {
+  const row = (remaining: number) => rows.get(length() - remaining);
+  const column = (remaining: number) => row(remaining)?.column ?? 0;
+  column.row = row;
+  return column;
+}
+
+// A final list item can lose trailing whitespace before it is tokenized.
+// Restore only the source covered by this body, never the next line.
+function literalTabs(src: string, text: string, column?: Column, fence?: string) {
+  const row = column?.row;
+  if (!row || !text) return text;
+  const indent = fence ? src.indexOf(fence) : 0;
+  let remaining = src.length - (fence ? src.indexOf('\n') + 1 : 0);
+  return text.split('\n').map((line, i) => {
+    const source = row(remaining);
+    remaining -= line.length + 1;
+    // Keep the structural indentation on the HTML opening tag.
+    if (!line || !source || (!i && !fence)) return line;
+    const original = source.line.slice(0, line.length - source.extra);
+    return indent ? expandTabs(original, Math.max(0, source.column), indent) : original;
+  }).join('\n');
+}
+
+// Lookahead and child tokenization must use the same columns. The last
+// item's trailing whitespace may be trimmed before its children are lexed.
+function prepareItemColumns(item: Pick<Tokens.ListItem, 'text'>, rules: Rules, indent: number, origins?: number[], lazyRows?: Set<number>) {
+  if (!origins || !item.text.includes('\t')) {
+    return (remaining: number) => lazyRows?.has(item.text.length - remaining) ? -1 : indent;
+  }
+  const lines = item.text.split('\n');
+  const rows = new Map<number, Row>();
+  mapLines(lines, origins, rows, rules, 0, 0, lazyRows);
+  item.text = lines.join('\n');
+  return columnLookup(rows, () => item.text.length);
 }
 
 function firstLine(src: string) {
@@ -236,13 +328,12 @@ function restoreFenceTabs(tokens: Token[], text: string, itemRaw: string, itemIn
     }
     const rawLines = lines.at(-1) ? lines : lines.slice(0, -1);
     const open = other.blockquoteFenceOpen.exec(rawLines[0])?.[1];
-    const close = other.blockquoteFenceClose.exec(rawLines.at(-1)!)?.[1];
     if (!open) {
       continue;
     }
     const fenceIndent = other.indentCodeCompensation.exec(token.raw)?.[1].length ?? 0;
     const content = tabLines.slice(startLine + 1,
-      startLine + rawLines.length - (close?.[0] === open[0] && close.length >= open.length ? 1 : 0));
+      startLine + rawLines.length - (closesFence(rawLines.at(-1)!, open, other) ? 1 : 0));
     if (!content.some(line => line.includes('\t'))) {
       continue;
     }
@@ -513,7 +604,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const cap = this.rules.block.fences.exec(src);
     if (cap) {
       const raw = cap[0];
-      let text = indentCodeCompensation(raw, cap[3] || '', this.rules, this.lexer.state.top && !this.lexer.state.inBlockquote);
+      const { state } = this.lexer;
+      const body = literalTabs(src, cap[3] || '', state.lineColumn, cap[1]);
+      let text = indentCodeCompensation(raw, body, this.rules, state.top && !state.inBlockquote);
       // The fence pattern consumes the final content newline outside the capture.
       // Keep it when the captured content ends in a blank line.
       if (cap[3] !== undefined && (text === '' || text.endsWith('\n'))) {
@@ -581,9 +674,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     }
   }
 
-  blockquote(src: string): Tokens.Blockquote | undefined {
+  blockquote(src: string): Tokens.Blockquote | undefined;
+  blockquote(src: string, partial = false): Tokens.Blockquote | undefined {
     const cap = this.rules.block.blockquote.exec(src);
     if (cap) {
+      // Get the rest before lexing any children or modifying the inline queue.
+      if (partial && cap[0].length === src.length) return;
       const lines = rtrim(cap[0], '\n').split('\n');
       const total = lines.length;
       const textParts: string[] = [];
@@ -593,35 +689,50 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const { state } = this.lexer;
       const { other } = this.rules;
       const { top, lineColumn, inBlockquote, lastToken } = state;
-      const tabs = cap[0].includes('\t');
-      const columns = lineColumn && tabs ? new Map<number, number>() : undefined;
+      // Stripping an outer marker can consume the last tab in a nested quote.
+      const columns = !pedantic && ((inBlockquote && lineColumn) || cap[0].includes('\t'))
+        ? new Map<number, Row>()
+        : undefined;
       // Advance in the stripped text independently from the raw source.
-      // Both offsets keep increasing when a nested list or quote is replayed.
+      // Only a prefix and the block replaying it share their column map.
       let end = 0;
       let lineStart = 0;
       let offset = 0;
+      let itemIndent = 0;
+      let lookahead = 0;
       let replay: Tokens.List | Tokens.Blockquote | undefined;
       let trailing = '';
 
       spendLookahead(state, cap[0].length);
 
       state.inBlockquote = true;
-      state.lineColumn = columns && (remaining => columns.get(end - 1 - remaining) ?? 0);
+      state.lineColumn = columns && columnLookup(columns, () => end - 1);
       try {
         while (lineStart < total) {
-          // A lazy delimiter cannot turn preceding text into a table.
-          // Replay consumes the remaining input with the prefix's column map.
-          let i = replay ? total : lineStart;
-          while (i < total && !other.blockquoteStart.test(lines[i])) {
-            if (i > lineStart && tables && other.tableDelimiterRow.test(lines[i])) break;
-            i++;
+          let i = lineStart;
+          if (replay) {
+            // A replayed container often ends at the next quoted block.
+            // Only built-in scanners can ask for more input.
+            if (!pedantic && this[replay.type] === defaultReplay[replay.type]
+              && (replay.type === 'list' || this.rules.block.blockquote === defaultQuote)) {
+              let budget = lookahead || Math.max(64, replay.raw.length);
+              while (i < total && budget > 0) budget -= lines[i++].length + 1;
+            } else {
+              i = total;
+            }
+          } else {
+            // A lazy delimiter cannot turn preceding text into a table.
+            while (i < total && !other.blockquoteStart.test(lines[i])) {
+              if (i > lineStart && tables && other.tableDelimiterRow.test(lines[i])) break;
+              i++;
+            }
+            while (i < total && other.blockquoteStart.test(lines[i])) i++;
           }
-          while (i < total && other.blockquoteStart.test(lines[i])) i++;
 
           // The normal path strips a marker in place. Only a quote with
           // tabs needs to expand indentation or track child columns.
           const chunk = lines.slice(lineStart, i);
-          if (tabs && !replay && top && !inBlockquote) expandBlockquoteTabs(chunk);
+          const origins: number[] | undefined = columns && [];
           // Parents count original lines, children count stripped lines.
           let source = offset;
           for (let j = 0; j < chunk.length; j++) {
@@ -630,10 +741,13 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               const width = line.indexOf('>') + 1;
               line = line.slice(width);
               const space = line[0] === ' ' || line[0] === '\t';
-              if (tabs) {
+              if (origins) {
                 const col = (lineColumn?.(src.length - source) ?? 0) + width;
-                if (line[0] === '\t' && replay?.type !== 'blockquote') line = expandIndent(line, col, other);
-                columns?.set(end, col + Number(space));
+                // Only consume the tab straddling the optional space after '>'.
+                if (line[0] === '\t') {
+                  line = expandTabs(line, col, 1);
+                }
+                origins[j] = col + Number(space);
               }
               if (space) line = line.slice(1);
             } else if (!replay && j && other.listSetextUnderline.test(line)) {
@@ -642,8 +756,14 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               line = line.trimStart();
             }
             source += lines[lineStart + j].length + 1;
-            end += line.length + 1;
             chunk[j] = line;
+          }
+          const prefixEnd = end;
+          if (origins && columns) {
+            const indent = replay?.type === 'blockquote' ? -1 : replay ? itemIndent : 0;
+            const mapped = mapLines(chunk, origins, columns, this.rules, end, indent);
+            end = mapped.offset;
+            if (!replay) itemIndent = mapped.indent;
           }
           const currentText = chunk.join('\n');
 
@@ -652,7 +772,18 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
             const newText = prefix + '\n' + currentText;
             state.lastToken = tokens.at(-1);
             state.top = top;
-            const token = this[replay.type](newText)!;
+            const token = i < total
+              ? defaultReplay[replay.type].call(this, newText, true)
+              : this[replay.type](newText) ?? replay;
+            if (!token) {
+              // Grow geometrically so a long container is still scanned in linear time.
+              lookahead = 8 * (source - offset);
+              end = prefixEnd;
+              continue;
+            }
+            lookahead = 0;
+            end = 0;
+            columns?.clear();
             tokens.push(token);
 
             // Source and replay differ in marker widths, but not line counts.
@@ -689,7 +820,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           const type = tokens[index]?.type;
           if (quoteEnd.has(type)) break;
           // A lazy line only continues a paragraph, so a list whose last block is not a paragraph ends the blockquote.
-          if (type === 'list' && !pedantic && !endsInParagraph((tokens[index] as Tokens.List).items.at(-1)?.tokens)) break;
+          if (type === 'list' && !pedantic && !endsInParagraph(tokens)) break;
           if (type === 'blockquote' || type === 'list') {
             replay = tokens[index] as Tokens.Blockquote | Tokens.List;
             tokens.length = index;
@@ -710,7 +841,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     }
   }
 
-  list(src: string): Tokens.List | undefined {
+  list(src: string): Tokens.List | undefined;
+  list(src: string, partial = false): Tokens.List | undefined {
     const { block, other } = this.rules;
     let cap = block.list.exec(src);
     if (cap) {
@@ -743,15 +875,14 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         ? '\\d{1,9}\\' + bull.slice(-1)
         : pedantic ? '[*+-]' : '\\' + bull);
       const { lineColumn, top, ahead: outerAhead } = state as LookaheadState;
+      const quoteColumn: Column | undefined = !pedantic && state.inBlockquote ? lineColumn : undefined;
       const itemIndents: _Lexer['state']['lineColumn'][] = [];
       let endsWithBlankLine = false;
-      // Fenced code tabs can be restored from each item's raw source (see
-      // restoreFenceTabs), but never over a custom fences tokenizer or
-      // block extension, whose code text is its own. Only the item indents
-      // are recorded here; whether an item needs restoring is decided from
-      // the item itself once it is tokenized.
-      const canRestoreTabs = !this.options.pedantic
-        && this.fences === _Tokenizer.prototype.fences
+      // Quoted items already consumed indentation at their source columns.
+      // Restoring from column zero would expand literal tabs a second time.
+      // Leave custom fences and block extensions in control of their own text.
+      const canRestoreTabs = !quoteColumn && !this.options.pedantic
+        && this.fences === defaultBlockTokenizer.fences
         && !this.options.extensions?.block?.length;
       const fenceTabIndents: number[] = [];
       // Check if current bullet point can start a new List Item
@@ -761,7 +892,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         let lexedAhead = 0;
         let endedByRow = false;
 
-        const parentIndent = lineColumn?.(src.length) ?? 0;
+        const parentIndent = !pedantic && lineColumn ? lineColumn(src.length) : 0;
         const itemSrc = src;
         src = src.slice(cap[0].length);
 
@@ -769,13 +900,14 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         const bulletIndent = cap[1].length;
         let line = pedantic
           ? expandTabs(first, bulletIndent)
-          : expandIndent(first, parentIndent + bulletIndent, other);
+          : expandTabs(first, parentIndent + bulletIndent, Infinity);
         let blankLine = other.blankLine.test(line);
         let nextLine = blankLine ? firstLine(src) : '';
 
         let padding = blankLine ? 1 : line.search(other.nonSpaceChar);
         if (padding > 4) padding = 1; // Indented code uses one marker space.
         const indent = pedantic ? 2 : bulletIndent + padding;
+        const origins = quoteColumn ? [parentIndent + indent] : undefined;
         if (pedantic) {
           itemContents = line.replace(other.leadingSpaceTab, '');
         } else if (!blankLine) {
@@ -828,26 +960,44 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               || htmlBeginRegex.test(nextLine) || hrRegex.test(nextLine)) {
               break;
             }
-            const nextLineWithoutTabs = pedantic ? nextLine : expandIndent(nextLine, 0, other);
+            const column = quoteColumn ? Math.max(0, quoteColumn(src.length)) : 0;
+            // Quoted items can pass the original column to their children.
+            // Consume only this item's indent, preserving tabs in literal text.
+            const expandedLine = pedantic
+              ? nextLine
+              : expandTabs(quoteColumn?.row?.(src.length)?.line ?? nextLine, column, column ? indent : Infinity);
 
-            const nextLineIndent = nextLineWithoutTabs.search(other.nonSpaceChar);
-            if (nextLineIndent >= indent || other.blankLine.test(nextLine)) { // Dedent if possible
-              itemContents += '\n' + nextLineWithoutTabs.slice(indent);
+            const fourSpaces = expandedLine.startsWith('    ');
+            const unquoted = !!origins && !column;
+            const nextLineIndent = expandedLine.search(other.nonSpaceChar);
+            const canDedent = nextLineIndent >= indent || other.blankLine.test(nextLine);
+            const lazyIndent = unquoted || (!!origins && fourSpaces);
+
+            // Without a quote marker even a deeply indented line must
+            // qualify as a lazy paragraph continuation before joining the item.
+            if (!unquoted && canDedent) {
               lineIsLazy = false;
+              line = expandedLine.slice(indent);
+              itemContents += '\n' + line;
             } else {
-              // not enough indentation
               if (blankLine) {
                 break;
               }
 
               // A lazy continuation cannot start a table.
               const tableContinuation = tables && other.tableDelimiterRow.test(nextLine);
+              let confirmedOpen = false;
               // Check each line added since the last lazy line once
               if (!pedantic && !lineIsLazy) {
                 // A nested list can start a new paragraph after a code block or blank line.
                 let betweenBlocks = false;
                 let nestedFence = '';
-                for (const added of itemContents.slice(textChecked).split('\n')) {
+                const rows = itemContents.slice(textChecked).split('\n');
+                const lastColumn = origins?.at(-1) ?? 0;
+                if (lastColumn > 0) line = expandTabs(line, lastColumn, 4);
+                let row = -rows.length;
+                for (const added of rows) {
+                  const origin = origins?.at(row++);
                   fence = trackFence(fence, added, this.rules);
                   if (textCol === -2) {
                     continue;
@@ -887,18 +1037,18 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   }
                   textCol = -1;
                   // Text after list item or blockquote markers starts in a nested block
-                  const expanded = tableContinuation ? expandTabs(added, parentIndent + indent) : added;
+                  const expanded = tableContinuation || origins ? expandTabs(added, origin ?? parentIndent + indent) : added;
                   const [nested, listIndent] = expanded.includes('\t') ? [expanded, addedIndent] : skipNestedMarkers(expanded, hrRegex, this.rules);
                   const blockIndent = nested.search(other.nonSpaceChar);
                   if (blockIndent < 0) {
                     continue;
                   }
                   const text = nested.slice(blockIndent);
-                  if (blockIndent < 4 && isListText(text, other, tableContinuation)) {
+                  if (blockIndent < 4 && isListText(text, other, tableContinuation || unquoted)) {
                     textCol = expanded.length - text.length;
                     // A quote ends at a blank line. Only the enclosing list persists.
                     const quote = expanded.indexOf('>');
-                    if (tableContinuation && quote >= 0 && quote < textCol) textCol = quote;
+                    if ((tableContinuation || unquoted) && quote >= 0 && quote < textCol) textCol = quote;
                     // A nested block's tokenizer handles the underline as its own lazy line
                     textPad = nested === expanded ? textCol + 4 : 0;
                     textListIndent = listIndent;
@@ -933,25 +1083,33 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   break;
                 }
                 // A line of only markers can end in an empty list item, which leaves no paragraph open.
+                // In a replayed quote a line without a marker can only extend a paragraph.
+                // Keep trailing tabs until we know whether that line belongs to the item.
                 // Lex the item so far to find out, unless that was done for too much text already.
                 // Only one lookahead is nested in another, so that deep lists don't use up the rest
-                if (other.onlyMarkers.test(line) && (outerAhead ? outerAhead.depth < 2 : hasDefaultBlocks(this))) {
-                  const text = trimTrailingSpaceTabNewline(itemContents);
+                const replayed = unquoted && (itemContents.includes('\n') || line.includes('\t'));
+                const probe = (replayed || other.onlyMarkers.test(line)) && (outerAhead
+                  ? outerAhead.depth < 2 && this.lexer
+                  : lookaheadLexer(this, replayed));
+                if (probe) {
+                  const text = replayed ? itemContents : trimTrailingSpaceTabNewline(itemContents);
                   // Each item has its own share, so no other item can use it up. It is enough to lex the
                   // item ahead once, with one nested item or blockquote of any length
                   const share = 2 * itemContents.length + 100;
                   const spare = outerAhead ? 0 : spareLookahead.get(inlineQueue) ?? 20000;
                   const ahead = outerAhead ?? { left: share + spare - lexedAhead, depth: 0 };
                   if (text.length <= ahead.left) {
-                    const open = canContinue(this.lexer, text, ahead, lazyRows || tableContinuation || (tables && hasTabbedTable(text, other))
-                      ? remaining => lazyRows?.has(text.length - remaining) ? -1 : parentIndent + indent
-                      : undefined);
+                    const item = { text };
+                    const columns = origins || lazyRows || tableContinuation || (tables && hasTabbedTable(text, other))
+                      ? prepareItemColumns(item, this.rules, parentIndent + indent, origins, lazyRows)
+                      : undefined;
+                    confirmedOpen = canContinue(probe, item.text, ahead, columns);
                     if (!outerAhead) {
                       // The spare part is used last
                       lexedAhead = share - Math.max(ahead.left - spare, 0);
                       if (ahead.left < spare) spareLookahead.set(inlineQueue, Math.max(ahead.left, 0));
                     }
-                    if (!open) {
+                    if (!confirmedOpen) {
                       // The item's children must see the columns that were used here
                       endedByRow = !!tableContinuation && text.includes('\t');
                       break;
@@ -980,7 +1138,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               // could make it look like the start of a block, so it is not checked
               const indented = !lineIsLazy && lastBlock.replace(other.tabCharGlobal, '    ').search(other.nonSpaceChar) >= 4;
               if (!lineIsLazy) {
-                if ((indented && textCol < 0) || fencesBeginRegex.test(lastBlock) || headingBeginRegex.test(lastBlock)
+                if ((indented && textCol < 0 && !confirmedOpen) || fencesBeginRegex.test(lastBlock) || headingBeginRegex.test(lastBlock)
                   || htmlBeginRegex.test(lastBlock) || hrRegex.test(lastBlock)) {
                   break;
                 }
@@ -1000,15 +1158,20 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               const setextContinuation = !pedantic
                 && other.listSetextUnderline.test(nextLine)
                 && (indented || lineIsLazy || (!nextLine.includes('\t') && block.lheading.test(`${line}\n${nextLine}`)));
-              const nextLineText = nextLineWithoutTabs.slice(nextLineIndent);
+              const nextLineText = expandedLine.slice(nextLineIndent);
               let continuation = setextContinuation
                 ? ' '.repeat(indented ? textPad : (textCol >= 0 && !textPad ? 0 : 4)) + nextLine.trimStart()
-                : nextLine;
-              if (tableContinuation) {
-                // A child list sees the unindented row as lazy too. When this
-                // item owns the paragraph, table() checks the exact row offset.
+                : lazyIndent ? expandedLine : nextLine;
+              // A child must not reinterpret a lazy line as a new block.
+              if (tableContinuation || lazyIndent) {
                 (lazyRows ??= new Set()).add(itemContents.length + 1);
-                continuation = nextLine.trimStart();
+                if (tableContinuation) {
+                  continuation = nextLine.trimStart();
+                } else if (canDedent && !fourSpaces && !setextContinuation && this.def === defaultBlockTokenizer.def) {
+                  // A definition inside the paragraph keeps its raw text. Remove
+                  // this item's indent only after accepting the lazy line.
+                  continuation = expandedLine.slice(indent);
+                }
               } else if (textCol >= 0 && !textPad && textListIndent >= 0 && nextLineIndent >= 4 && textListIndent + 4 <= nextLineIndent + indent) {
                 // A line indented 4+ columns cannot start a block, so it continues the nested block's
                 // paragraph at textCol. Give it at least 4 columns past what the nested list items take off, so
@@ -1021,33 +1184,33 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   ? nextLineText
                   : ' '.repeat(Math.max(textListIndent + 4, textCol > textListIndent ? nextLineIndent : 0)) + nextLineText;
               } else {
-                const nestedItem = !pedantic && !lineIsLazy && nextLineWithoutTabs.startsWith('    ')
+                const nestedItem = !pedantic && !lineIsLazy && fourSpaces
                   ? block.list.exec(line)
                   : null;
                 if (nestedItem?.[2]) {
                   const markerWidth = nestedItem[1].length;
-                  const content = expandIndent(nestedItem[2], markerWidth, other);
+                  const content = expandTabs(nestedItem[2], markerWidth, Infinity);
                   const padding = content.search(other.nonSpaceChar);
                   if (padding > 0 && padding <= 4
                     && !other.nestedBlockMarker.test(content.slice(padding))
                     && nextLineIndent >= markerWidth + padding
-                    && other.listInterruptsParagraph.test(nextLineWithoutTabs.slice(markerWidth + padding))) {
+                    && other.listInterruptsParagraph.test(expandedLine.slice(markerWidth + padding))) {
                     // Removing the nested item's indent must not turn lazy text into another list.
-                    continuation = `    ${nextLineWithoutTabs}`;
+                    continuation = `    ${expandedLine}`;
                   }
                 }
                 // The nested tokenizers may be unsure after such a line, so do not pad the ones after it
                 if (!isListText(nextLineText, other)) textListIndent = -1;
               }
               itemContents += '\n' + continuation;
-              textChecked = itemContents.length + 1;
+              if (!canDedent || textCol === -2) textChecked = itemContents.length + 1;
               lineIsLazy = true;
             }
 
+            origins?.push(column ? column + indent : 0);
             blankLine = other.blankLine.test(nextLine);
 
             src = src.slice(rawLine.length + 1);
-            line = nextLineWithoutTabs.slice(indent);
           }
         }
 
@@ -1060,24 +1223,26 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           endsWithBlankLine = other.doubleBlankLine.test(raw);
         }
 
-        // The last item can lose trailing whitespace before child tokenization.
-        // Resolve offsets against its final text, including repeated identical rows.
-        if (lazyRows || endedByRow || (tables && hasTabbedTable(itemContents, other))) {
-          const index = list.items.length;
-          itemIndents[index] = remaining => lazyRows?.has(list.items[index].text.length - remaining) ? -1 : parentIndent + indent;
-        }
-        list.items.push({
+        const item: Tokens.ListItem = {
           type: 'list_item',
           raw,
           task: !!gfm && other.listIsTask.test(itemContents),
           loose: false,
           text: itemContents,
           tokens: [],
-        });
+        };
+        if (origins || lazyRows || endedByRow
+          || (itemContents.includes('\t') && (itemContents.includes('>') || (tables && hasTabbedTable(itemContents, other))))) {
+          itemIndents[list.items.length] = prepareItemColumns(item, this.rules, parentIndent + indent, origins, lazyRows);
+        }
+        list.items.push(item);
         if (canRestoreTabs) {
           fenceTabIndents.push(indent);
         }
       }
+
+      // The last item may continue in the next chunk. Retry before queuing any inline tokens.
+      if (partial && !src) return;
 
       // Do not consume newlines at end of final item. Alternatively, make itemRegex *start* with any newlines to simplify/speed up endsWithBlankLine logic
       const lastItem = list.items.at(-1);
@@ -1213,7 +1378,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         block: true,
         raw,
         pre: cap[1] === 'pre' || cap[1] === 'script' || cap[1] === 'style',
-        text,
+        text: literalTabs(src, text, this.lexer.state.lineColumn),
       };
       return token;
     }
@@ -1361,9 +1526,14 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         }
       }
       let text = raw;
-      // A link definition can end the text before an indented line, which code() leaves to this paragraph in GFM.
-      if (gfm && (more || isLazyDelimiter(src, state)
-        || (state?.lastToken?.type === 'text' && (state.inBlockquote || block.code.test(raw))))) {
+      // Trim the padding left by a tab, but preserve a new paragraph's
+      // original spaces after a blank line.
+      const column: Column | undefined = !this.options.pedantic && state?.inBlockquote ? state.lineColumn : undefined;
+      const quoted = column && (state.lastToken?.type !== 'space'
+        || other.leadingSpaceTab.exec(column.row?.(src.length)?.line ?? '')?.[0].includes('\t'));
+      // In GFM a definition can also leave an indented line to this paragraph.
+      if (quoted || (gfm && (more || isLazyDelimiter(src, state)
+        || (state?.lastToken?.type === 'text' && (state.inBlockquote || block.code.test(raw)))))) {
         text = raw.replace(other.leadingSpaceTabGlobal, '');
       } else if (more) {
         text = cap[0] + more.replace(other.codeRemoveIndent, '');
@@ -1912,7 +2082,24 @@ export const defaultBlockTokenizer = {
   text: prototype.text,
 };
 // Filled in by Lexer.ts, which imports this file
-export const defaultBlockLexer: Partial<Pick<_Lexer, 'blockTokens' | 'inline'>> = {};
+export const defaultBlockLexer: Partial<Pick<_Lexer, 'blockTokens' | 'inline'> & { Lexer: typeof _Lexer }> = {};
+
+// A custom tokenizer must only see the final item. Check block boundaries
+// in a replayed quote with the built-in block rules, without running callbacks.
+function lookaheadLexer<P, R>(tokenizer: _Tokenizer<P, R>, replayed: boolean) {
+  if (hasDefaultBlocks(tokenizer)) return tokenizer.lexer;
+  if (!replayed) return;
+  const lexer = new defaultBlockLexer.Lexer!<P, R>({ gfm: tokenizer.options.gfm });
+  lexer.state.inBlockquote = true;
+  if (!hasDefaultBlocks(lexer.tokenizer)) return;
+
+  // Keep an overridden rule from closing the item during lookahead.
+  // The extension may leave the underline, tag or table as paragraph text.
+  for (const name of ['lheading', 'html', 'table'] as const) {
+    if (tokenizer[name] !== defaultBlockTokenizer[name]) lexer.tokenizer[name] = () => undefined;
+  }
+  return lexer;
+}
 
 // Custom block handling must not see text that is only lexed ahead
 function hasDefaultBlocks<P, R>(tokenizer: _Tokenizer<P, R>) {
@@ -1928,6 +2115,9 @@ function hasDefaultBlocks<P, R>(tokenizer: _Tokenizer<P, R>) {
   }
   return true;
 }
+
+const defaultQuote = block.normal.blockquote;
+const defaultReplay: Record<'list' | 'blockquote', (src: string, partial: boolean) => Tokens.List | Tokens.Blockquote | undefined> = defaultBlockTokenizer;
 
 export function tokenizeText(src: string, rule: RegExp, escaped: boolean): Tokens.Text | undefined {
   const cap = rule.exec(src);
