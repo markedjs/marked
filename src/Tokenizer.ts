@@ -20,7 +20,7 @@ import {
   findCodeCloser,
   hasPossibleTagCloser,
 } from './helpers.ts';
-import { getParagraphRule, inline, type Rules } from './rules.ts';
+import { block, getParagraphRule, inline, type Rules } from './rules.ts';
 import type { _Lexer } from './Lexer.ts';
 import type { Links, Tokens, Token } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
@@ -31,6 +31,7 @@ export const defaultInlineTag = inline.normal.tag;
 export const defaultInlineAutolink = inline.normal.autolink;
 export const defaultInlineCode = inline.normal.code;
 export const defaultInlineAnyPunctuationOutsideCode = inline.normal.anyPunctuationOutsideCode;
+const defaultBlockFences = block.normal.fences;
 
 /**
  * Advance past a code span starting at `pos` (where `src[pos] === '`'`), or past
@@ -208,6 +209,25 @@ function trackFence(fence: string, line: string, { other }: Rules) {
   }
   if (line[i] !== '`' && line[i] !== '~') return '';
   return other.blockquoteFenceOpen.exec(line)?.[1] ?? '';
+}
+
+// The last block of a list item. The blank lines after a nested list are a token of their own
+function lastBlock(tokens: Token[] | undefined): Token | undefined {
+  const last = tokens?.at(-1);
+  return last?.type === 'space' ? tokens?.at(-2) : last;
+}
+
+// Whether a block is a code fence that is never closed, or a list whose last item ends in one
+function endsInOpenFence(last: Token | undefined, other: Rules['other']): boolean {
+  while (last?.type === 'list') {
+    last = lastBlock((last as Tokens.List).items?.at(-1)?.tokens);
+  }
+  if (last?.type !== 'code' || last.codeBlockStyle === 'indented') return false;
+  const open = other.blockquoteFenceOpen.exec(firstLine(last.raw))?.[1];
+  if (!open) return false;
+  const raw = trimTrailingSpaceTabNewline(last.raw);
+  const lastLine = raw.lastIndexOf('\n') + 1;
+  return !lastLine || !closesFence(raw.slice(lastLine), open, other);
 }
 
 // List item contents are lexed with leading tabs expanded to spaces, which
@@ -744,7 +764,6 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         : pedantic ? '[*+-]' : '\\' + bull);
       const { lineColumn, top, ahead: outerAhead } = state as LookaheadState;
       const itemIndents: _Lexer['state']['lineColumn'][] = [];
-      let endsWithBlankLine = false;
       // Fenced code tabs can be restored from each item's raw source (see
       // restoreFenceTabs), but never over a custom fences tokenizer or
       // block extension, whose code text is its own. Only the item indents
@@ -754,6 +773,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         && this.fences === _Tokenizer.prototype.fences
         && !this.options.extensions?.block?.length;
       const fenceTabIndents: number[] = [];
+      // A custom fences rule or tokenizer decides for itself where its code ends
+      const canCheckOpenFence = !pedantic
+        && this.fences === defaultBlockTokenizer.fences
+        && block.fences === defaultBlockFences;
       // Check if current bullet point can start a new List Item
       while (src && (cap = itemRegex.exec(src)) && !block.hr.test(src)) {
         let itemContents = '';
@@ -1054,12 +1077,6 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         // Slice the consumed part of the item, preserving its original tabs.
         const raw = itemSrc.slice(0, itemSrc.length - src.length);
 
-        if (!list.loose) {
-          // If the previous item ended with a blank line, the list is loose
-          list.loose = endsWithBlankLine;
-          endsWithBlankLine = other.doubleBlankLine.test(raw);
-        }
-
         // The last item can lose trailing whitespace before child tokenization.
         // Resolve offsets against its final text, including repeated identical rows.
         if (lazyRows || endedByRow || (tables && hasTabbedTable(itemContents, other))) {
@@ -1122,12 +1139,13 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         }
 
         if (!list.loose) {
-          for (const token of item.tokens) {
-            if (token.type === 'space' && other.anyLine.test(token.raw)) {
-              list.loose = true;
-              break;
-            }
-          }
+          // Blank lines between items or between the blocks of an item make the list loose, unless they are code of
+          // a fence left open before them. The last item was trimmed above, so it never ends with a blank line
+          const { tokens } = item;
+          list.loose = (i < list.items.length - 1 && other.doubleBlankLine.test(item.raw)
+              && !(canCheckOpenFence && endsInOpenFence(lastBlock(tokens), other)))
+            || tokens.some((token, j) => token.type === 'space' && other.anyLine.test(token.raw)
+              && !(canCheckOpenFence && tokens[j - 1]?.type === 'list' && endsInOpenFence(tokens[j - 1], other)));
         }
       }
 
