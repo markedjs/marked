@@ -231,15 +231,15 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * only when the raw does not already end with one (the previous endsWith
    * check). The ending is tracked for the most recently appended token
    * instead of being read back from the string, so appending stays O(1) as
-   * the raw grows.
+   * the raw grows. `sameLine` is set when `tokenRaw` continues the last line.
    */
-  #appendRaw(lastToken: Token, tokenRaw: string) {
+  #appendRaw(lastToken: Token, tokenRaw: string, sameLine = false) {
     const endsWithNewline = lastToken === this.#lastRawToken
       ? this.#lastRawEndsWithNewline
       : lastToken.raw.endsWith('\n');
-    lastToken.raw += (endsWithNewline ? '' : '\n') + tokenRaw;
+    lastToken.raw += (endsWithNewline || sameLine ? '' : '\n') + tokenRaw;
     this.#lastRawToken = lastToken;
-    this.#lastRawEndsWithNewline = tokenRaw.length > 0 ? tokenRaw.endsWith('\n') : true;
+    this.#lastRawEndsWithNewline = tokenRaw.length > 0 ? tokenRaw.endsWith('\n') : endsWithNewline || !sameLine;
   }
 
   /**
@@ -315,6 +315,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     let lheadingTableStop = 0;
     let srcLength = Infinity;
     let lastParagraph: Token | undefined;
+    // Remaining src length where an extension start clipped a paragraph inside a line
+    let clippedLineLength = -1;
+    let clippedAfterText = false;
     const gfmTable = this.options.gfm && !pedantic;
     const mergeAdjacentParagraphs = gfmTable && tokenizer.paragraph === defaultTokenizer.paragraph;
     const blockRules = tokenizer.rules.block;
@@ -366,10 +369,16 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         continue;
       }
 
+      // No extension matched where the paragraph was clipped. After text, the
+      // rest of the line cannot start a block; after indentation it still can.
+      const continuesLine = src.length === clippedLineLength;
+      const continuesText: boolean = continuesLine && clippedAfterText;
+      // An overridden rule or tokenizer turns off the first-character checks below
+      const tryAllBlocks = !useDefaultBlock && !continuesText;
       let p = 0;
       let c0 = 0;
       let c = 0;
-      if (useDefaultBlock) {
+      if (useDefaultBlock && !continuesText) {
         c0 = src.charCodeAt(0);
         if (c0 === CHAR_SPACE) {
           p = 1;
@@ -381,7 +390,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // newline
-      if ((!useDefaultBlock || c0 === CHAR_LF || c0 === CHAR_SPACE || c0 === CHAR_TAB) && (token = tokenizer.space(src))) {
+      if ((tryAllBlocks || c0 === CHAR_LF || c0 === CHAR_SPACE || c0 === CHAR_TAB) && (token = tokenizer.space(src))) {
         src = src.substring(token.raw.length);
         const lastToken = tokens.at(-1);
         if (token.raw.length === 1 && lastToken !== undefined) {
@@ -401,14 +410,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // code
-      if ((!useDefaultBlock || p === 4 || c === CHAR_TAB) && (token = tokenizer.code(src))) {
+      if ((tryAllBlocks || p === 4 || c === CHAR_TAB) && (token = tokenizer.code(src))) {
         src = src.substring(token.raw.length);
         const lastToken = tokens.at(-1);
         // An indented code block cannot interrupt a paragraph.
         if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
-          this.#appendRaw(lastToken, token.raw);
+          this.#appendRaw(lastToken, token.raw, continuesLine);
           // The code text keeps the newline that ends its last line; paragraph text does not
-          lastToken.text += '\n' + rtrim(token.text, '\n').replace(other.leadingSpaceTabGlobal, '');
+          lastToken.text += (continuesLine ? '' : '\n') + rtrim(token.text, '\n').replace(other.leadingSpaceTabGlobal, '');
           this.inlineQueue.at(-1)!.src = lastToken.text;
           if (lheadingBlocked && token.raw.includes('\n') && other.lheadingContInterrupt.test(token.raw)) {
             lheadingBlocked = false;
@@ -421,7 +430,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // fences
-      if ((!useDefaultBlock || (!pedantic && p < 4 && (c === CHAR_BACKTICK || c === CHAR_TILDE))) && (token = tokenizer.fences(src))) {
+      if ((tryAllBlocks || (!pedantic && p < 4 && (c === CHAR_BACKTICK || c === CHAR_TILDE))) && (token = tokenizer.fences(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         lheadingBlocked = false;
@@ -429,7 +438,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // heading
-      if ((!useDefaultBlock || (p < 4 && c === CHAR_HASH)) && (token = tokenizer.heading(src))) {
+      if ((tryAllBlocks || (p < 4 && c === CHAR_HASH)) && (token = tokenizer.heading(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         lheadingBlocked = false;
@@ -437,7 +446,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // hr
-      if ((!useDefaultBlock || (p < 4 && (c === CHAR_HYPHEN || c === CHAR_UNDERSCORE || c === CHAR_ASTERISK))) && (token = tokenizer.hr(src))) {
+      if ((tryAllBlocks || (p < 4 && (c === CHAR_HYPHEN || c === CHAR_UNDERSCORE || c === CHAR_ASTERISK))) && (token = tokenizer.hr(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         lheadingBlocked = false;
@@ -445,7 +454,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // blockquote
-      if ((!useDefaultBlock || (p < 4 && c === CHAR_GT)) && (token = tokenizer.blockquote(src))) {
+      if ((tryAllBlocks || (p < 4 && c === CHAR_GT)) && (token = tokenizer.blockquote(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         lheadingBlocked = false;
@@ -453,7 +462,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // list
-      if ((!useDefaultBlock || (p < 4 && (c === CHAR_ASTERISK || c === CHAR_PLUS || c === CHAR_HYPHEN || (c >= CHAR_ZERO && c <= CHAR_NINE)))) && (token = tokenizer.list(src))) {
+      if ((tryAllBlocks || (p < 4 && (c === CHAR_ASTERISK || c === CHAR_PLUS || c === CHAR_HYPHEN || (c >= CHAR_ZERO && c <= CHAR_NINE)))) && (token = tokenizer.list(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         lheadingBlocked = false;
@@ -461,7 +470,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // html
-      if ((!useDefaultBlock || (pedantic ? (p === 4 || c === CHAR_LT) : (p < 4 && c === CHAR_LT))) && (token = tokenizer.html(src))) {
+      if ((tryAllBlocks || (pedantic ? (p === 4 || c === CHAR_LT) : (p < 4 && c === CHAR_LT))) && (token = tokenizer.html(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         lheadingBlocked = false;
@@ -469,12 +478,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // def
-      if ((!useDefaultBlock || (pedantic ? (p === 4 || c === CHAR_LBRACKET) : (p < 4 && c === CHAR_LBRACKET))) && (token = tokenizer.def(src))) {
+      if ((tryAllBlocks || (pedantic ? (p === 4 || c === CHAR_LBRACKET) : (p < 4 && c === CHAR_LBRACKET))) && (token = tokenizer.def(src))) {
         src = src.substring(token.raw.length);
         const lastToken = tokens.at(-1);
         if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
-          this.#appendRaw(lastToken, token.raw);
-          lastToken.text += '\n' + token.raw.replace(other.leadingSpaceTabGlobal, '');
+          this.#appendRaw(lastToken, token.raw, continuesLine);
+          lastToken.text += (continuesLine ? '' : '\n') + token.raw.replace(other.leadingSpaceTabGlobal, '');
           this.inlineQueue.at(-1)!.src = lastToken.text;
           if (lheadingBlocked && token.raw.includes('\n') && other.lheadingContInterrupt.test(token.raw)) {
             lheadingBlocked = false;
@@ -495,7 +504,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
       // table (gfm)
       let hasNewline: boolean | undefined;
-      if ((!useDefaultBlock || (gfmTable && (hasNewline = src.indexOf('\n') !== -1))) && (token = tokenizer.table(src))) {
+      if (!continuesText && (!useDefaultBlock || (gfmTable && (hasNewline = src.indexOf('\n') !== -1))) && (token = tokenizer.table(src))) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         lheadingBlocked = false;
@@ -507,7 +516,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         lheadingBlocked = false;
         lheadingTableStop = 0;
       }
-      if (!lheadingBlocked && (!useDefaultBlock || (hasNewline ?? src.indexOf('\n') !== -1))) {
+      if (!continuesText && !lheadingBlocked && (!useDefaultBlock || (hasNewline ?? src.indexOf('\n') !== -1))) {
         if (token = tokenizer.lheading(src)) {
           src = src.substring(token.raw.length);
           tokens.push(token);
@@ -545,8 +554,16 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         // paragraph continuation, not a new block. Keep custom paragraph
         // tokenizers' choice to emit separate paragraphs unchanged.
         if ((lastParagraphClipped || (lastToken === lastParagraph && mergeAdjacentParagraphs)) && lastToken?.type === 'paragraph') {
-          this.#appendRaw(lastToken, token.raw);
-          lastToken.text += '\n' + token.text;
+          this.#appendRaw(lastToken, token.raw, continuesLine);
+          if (!continuesLine) {
+            lastToken.text += '\n';
+          } else if (continuesText) {
+            // These spaces are inside a line, so put back those that paragraph() stripped
+            const leading = other.leadingSpaceTab.exec(token.raw)?.[0] ?? '';
+            const kept = other.leadingSpaceTab.exec(token.text)?.[0].length ?? 0;
+            lastToken.text += leading.substring(0, leading.length - kept);
+          }
+          lastToken.text += token.text;
           this.inlineQueue.pop();
           this.inlineQueue.at(-1)!.src = lastToken.text;
           lastParagraph = lastToken;
@@ -556,6 +573,13 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         }
         lastParagraphClipped = cutSrc.length !== src.length;
         src = src.substring(token.raw.length);
+        clippedLineLength = -1;
+        // A custom paragraph() can stop before the clip
+        if (lastParagraphClipped && token.raw.length === cutSrc.length && !token.raw.endsWith('\n') && !blockRules.newline.test(src)) {
+          clippedLineLength = src.length;
+          const lineStart = token.raw.lastIndexOf('\n') + 1;
+          clippedAfterText = token.raw.substring(lineStart).replace(other.leadingSpaceTab, '') !== '' || (lineStart === 0 && continuesText);
+        }
         lheadingBlocked = false;
         continue;
       }

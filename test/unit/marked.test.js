@@ -511,6 +511,119 @@ describe('marked unit', () => {
       assert.strictEqual(html, '<p>Not Underlined A</p>\n<u>Underlined B</u>\n<p>Not Underlined C\n:Not Underlined D</p>\n');
     });
 
+    it('should not change a line when a block extension starts inside it but does not match', () => {
+      const markdown = 'Note: see https://example.com/a  :b\n   : c\n\n> Note: c\n: d\n\nsee  [x]: /u\n  [x]: /u\n\na      b\n      c\n';
+      const expected = marked.parse(markdown, { breaks: true });
+      const expectedCommonmark = marked.parse(markdown, { gfm: false });
+      marked.use({
+        extensions: [{
+          name: 'decline',
+          level: 'block',
+          start(src) { return src.match(/ ?:| ?\[| {4}\S/)?.index; },
+          tokenizer() { return undefined; },
+        }],
+      });
+
+      const tokens = marked.lexer(markdown);
+      assert.strictEqual(tokens[0].text, 'Note: see https://example.com/a  :b\n: c');
+      assert.strictEqual(tokens.map(token => token.raw).join(''), markdown);
+      assert.strictEqual(marked.parse(markdown, { breaks: true }), expected);
+      assert.strictEqual(marked.parse(markdown, { gfm: false }), expectedCommonmark);
+
+      // an overridden tokenizer turns off the first-character checks
+      marked.use({ tokenizer: { heading() { return false; } } });
+      assert.strictEqual(marked.parse(markdown, { breaks: true }), expected);
+      assert.strictEqual(marked.parse(markdown, { gfm: false }), expectedCommonmark);
+    });
+
+    it('should not start a block inside a line when a block extension does not match there', () => {
+      marked.use({
+        extensions: [{
+          name: 'hash',
+          level: 'block',
+          start(src) { return src.indexOf('#'); },
+          tokenizer() { return undefined; },
+        }],
+      });
+
+      assert.strictEqual(marked.parse('Issue # 5\n# Heading'), '<p>Issue # 5</p>\n<h1>Heading</h1>\n');
+      // three header cells and two delimiter cells are not a table
+      assert.strictEqual(marked.parse('a | b # c | d\n-|-'), '<p>a | b # c | d\n-|-</p>\n');
+      // the clipped `# 5\n---` does not start a Setext heading inside the line
+      assert.strictEqual(marked.parse('text\nIssue # 5\n---', { pedantic: true }), '<p>text\nIssue # 5</p>\n<hr>\n');
+      // a block can still start after indentation
+      assert.match(marked.parse('text\n # Heading'), /<h1>Heading<\/h1>/);
+
+      // the same with an overridden tokenizer
+      marked.use({ tokenizer: { code() { return false; } } });
+      assert.strictEqual(marked.parse('Issue # 5\n# Heading'), '<p>Issue # 5</p>\n<h1>Heading</h1>\n');
+      assert.match(marked.parse('text\n # Heading'), /<h1>Heading<\/h1>/);
+    });
+
+    it('should not start a block inside a line when a block extension starts at each space', () => {
+      marked.use({
+        extensions: [{
+          name: 'space',
+          level: 'block',
+          start(src) { return src.indexOf(' '); },
+          tokenizer() { return undefined; },
+        }],
+      });
+
+      assert.strictEqual(marked.parse('Issue  # 5'), '<p>Issue  # 5</p>\n');
+    });
+
+    it('should try custom tokenizers where a custom paragraph stops before a block extension start', () => {
+      marked.use({
+        tokenizer: {
+          paragraph(src) {
+            const raw = /^[^@\n]+/.exec(src)?.[0];
+            return raw && { type: 'paragraph', raw, text: raw, tokens: this.lexer.inline(raw) };
+          },
+          heading(src) {
+            const match = /^@(\w+)/.exec(src);
+            return match && { type: 'heading', raw: match[0], depth: 1, text: match[1], tokens: this.lexer.inline(match[1]) };
+          },
+        },
+        extensions: [{
+          name: 'colon',
+          level: 'block',
+          start(src) { return src.indexOf(':'); },
+          tokenizer() { return undefined; },
+        }],
+      });
+
+      assert.strictEqual(marked.parse('foo@bar:baz'), '<p>foo</p>\n<h1>bar</h1>\n<p>:baz</p>\n');
+    });
+
+    it('should not duplicate spaces that a custom paragraph keeps at a block extension start', () => {
+      let stripped;
+      marked.use({
+        tokenizer: {
+          paragraph(src) {
+            const raw = /^[^\n]+(?:\n[^\n]+)*/.exec(src)?.[0];
+            const text = raw?.replace(stripped, '');
+            return raw && { type: 'paragraph', raw, text, tokens: this.lexer.inline(text) };
+          },
+        },
+        extensions: [{
+          name: 'space',
+          level: 'block',
+          start(src) { return src.match(/[ \t]+b|#/)?.index; },
+          tokenizer() { return undefined; },
+        }],
+      });
+
+      // keep all leading spaces, strip one, strip all
+      for (stripped of ['', /^[ \t]/, /^[ \t]+/]) {
+        assert.strictEqual(marked.lexer('a\t  b')[0].text, 'a\t  b');
+      }
+
+      // kept indentation is not text, so a block can still start after it
+      stripped = '';
+      assert.strictEqual(marked.parse('a\n  # Heading'), '<p>a\n  </p>\n<h1>Heading</h1>\n');
+    });
+
     it('should not return list if no items', () => {
       const noHr = {
         tokenizer: {
