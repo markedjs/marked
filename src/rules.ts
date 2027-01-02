@@ -556,6 +556,17 @@ const _inlineLabel = edit(/(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|`+(?
   .replace('brackets', _inlineLabelBrackets)
   .getRegex();
 
+// Text, escapes and code spans with one or two backticks. A code span ends at a run
+// of as many backticks as it starts with.
+const _codeLabel = /(?:[^`\[\]\\<]|<(?![a-zA-Z\/!?])|\\[\s\S]|`[^`\[\]]+`(?!`)|``(?!`)[^`\[\]]*(?:`[^`\[\]]+)*``(?!`))*/;
+// Other link text uses the looser `_inlineLabel`. When a `code` label is followed by text,
+// there is no link, so `_inlineLabel` must not look for a later `]`. A backtick or `[` may
+// still belong to an extension's token.
+const _linkLabel = edit(/(?:code|(?!code\][^`\[])label)/)
+  .replace(/code/g, _codeLabel)
+  .replace('label', _inlineLabel)
+  .getRegex();
+
 // Bare link destinations allow balanced parentheses (CommonMark asks for at
 // least three levels of nesting) and backslash escapes, but must stop before
 // an unmatched ')' so adjacent links like `[a](b)[a](b)...` don't scan to the
@@ -578,14 +589,14 @@ const _bareHref = edit(/(?!<)(?:char|p3)+/)
   .getRegex();
 
 const link = edit(/^!?\[(label)\]\([ \t\n]*(href)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(title))?[ \t\n]*\)/)
-  .replace('label', _inlineLabel)
+  .replace('label', _linkLabel)
   .replace('href', edit(/<(?:\\.|[^\n<>\\])*>|bareHref|(?=\))/).replace('bareHref', _bareHref).getRegex())
   // Same as the definition title: the escaped character is not the closer.
   .replace('title', /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\)/)
   .getRegex();
 
 const reflink = edit(/^!?\[(label)\]\[(ref)\]/)
-  .replace('label', _inlineLabel)
+  .replace('label', _linkLabel)
   .replace('ref', _blockLabel)
   .getRegex();
 
