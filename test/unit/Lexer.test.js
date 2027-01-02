@@ -780,6 +780,74 @@ a | b
       });
     });
 
+    it('keeps an unquoted underline literal in a continued Setext heading', () => {
+      const [quote] = Lexer.lex('> Title\n==\n> ---\n> body');
+      const [heading, body] = quote.tokens;
+      assert.strictEqual(heading.type, 'heading');
+      assert.strictEqual(heading.raw, 'Title\n==\n---\n');
+      assert.strictEqual(heading.text, 'Title\n==');
+      assert.strictEqual(heading.depth, 2);
+      assert.strictEqual(body.text, 'body');
+    });
+
+    it('keeps a lazy continuation separate from the preceding paragraph in pedantic mode', () => {
+      const [quote] = Lexer.lex('> *First\nsecond*\n> ===', { pedantic: true });
+      assert.deepStrictEqual(quote.tokens.map(t => [t.type, t.text]), [['paragraph', '*First'], ['heading', 'second*']]);
+    });
+
+    it('passes a lazy continuation to a custom lheading tokenizer', () => {
+      const marked = new Marked({
+        tokenizer: {
+          lheading(src) {
+            if (src === 'bar\n===') return { type: 'heading', raw: src, depth: 3, text: 'bar', tokens: [] };
+            return false;
+          },
+        },
+      });
+      const [quote] = marked.lexer('> foo\nbar\n> ===');
+      assert.deepStrictEqual(quote.tokens.map(t => t.type), ['paragraph', 'heading']);
+      assert.strictEqual(quote.tokens[1].depth, 3);
+    });
+
+    it('passes a lazy continuation to a block extension', () => {
+      const marked = new Marked({
+        extensions: [{
+          name: 'custom',
+          level: 'block',
+          tokenizer(src) {
+            if (src === 'bar\n===') return { type: 'custom', raw: src };
+          },
+        }],
+      });
+      const [quote] = marked.lexer('> foo\nbar\n> ===');
+      assert.deepStrictEqual(quote.tokens.map(t => t.type), ['paragraph', 'custom']);
+    });
+
+    it('respects a custom lheading rule on a lazy continuation', () => {
+      const lexer = new Lexer({ gfm: false });
+      const rules = lexer.tokenizer.rules;
+      lexer.tokenizer.rules = { ...rules, block: { ...rules.block, lheading: /^never/ } };
+      const [quote] = lexer.lex('> foo\nbar\n> ===');
+      assert.strictEqual(quote.tokens[0].type, 'paragraph');
+      assert.strictEqual(quote.tokens[0].text, 'foo\nbar\n===');
+    });
+
+    it('lets a custom fence interrupt a continued Setext heading', () => {
+      for (const gfm of [false, true]) {
+        const lexer = new Lexer({ gfm });
+        const { block } = lexer.tokenizer.rules;
+        const original = block.fences;
+        try {
+          block.fences = /^ {0,3}(:{3,})([^\n]*)\n([\s\S]*?)\n {0,3}\1(?=\n|$)/;
+          const [quote] = lexer.lex('> foo\n:::\nbar\n:::\n> ===');
+          assert.deepStrictEqual(quote.tokens.map(t => t.type), ['paragraph', 'code', 'paragraph']);
+          assert.strictEqual(quote.tokens[1].text, 'bar');
+        } finally {
+          block.fences = original;
+        }
+      }
+    });
+
     it('keeps indentation on a lazy delimiter in the quote text', () => {
       const [quote] = Lexer.lex('> - a | b\n  -- | -');
       assert.strictEqual(quote.text, '- a | b\n  -- | -');
